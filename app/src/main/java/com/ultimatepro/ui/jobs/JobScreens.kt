@@ -1,5 +1,9 @@
 package com.ultimatepro.ui.jobs
 
+import com.ultimatepro.util.formatPhone
+
+import com.ultimatepro.util.asInt
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -187,7 +191,9 @@ class JobViewModel @Inject constructor(
                 repo.getJobs(
                     status       = statuses?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     type         = types?.takeIf { it.isNotEmpty() }?.joinToString(","),
-                    techId       = techIds?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    // QA#20: roster techs are keyed "r:<id>" in the same selection set (matches web).
+                    techId       = techIds?.filterNot { it.startsWith("r:") }?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    rosterTechId = techIds?.filter { it.startsWith("r:") }?.map { it.removePrefix("r:") }?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     from         = from,
                     to           = to,
                     activityFrom = activityFrom,
@@ -264,7 +270,7 @@ class JobViewModel @Inject constructor(
         _s.update { it.copy(
             beforePhotos = (before as? Result.Success)?.data?.map { m ->
                 JobPhoto(
-                    id       = (m["id"] as? Double)?.toInt() ?: 0,
+                    id       = m["id"].asInt() ?: 0,
                     filename = m["filename"] as? String ?: "",
                     url      = m["url"] as? String ?: "",
                     purpose  = m["purpose"] as? String ?: ""
@@ -272,7 +278,7 @@ class JobViewModel @Inject constructor(
             } ?: emptyList(),
             afterPhotos = (after as? Result.Success)?.data?.map { m ->
                 JobPhoto(
-                    id       = (m["id"] as? Double)?.toInt() ?: 0,
+                    id       = m["id"].asInt() ?: 0,
                     filename = m["filename"] as? String ?: "",
                     url      = m["url"] as? String ?: "",
                     purpose  = m["purpose"] as? String ?: ""
@@ -820,7 +826,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) { vm.loadTechs(); vm.loadJobTypes() } // P3.8: job-type filter options
+    LaunchedEffect(Unit) { vm.loadTechs(); vm.loadRosterTechs(); vm.loadJobTypes(); vm.loadCurrentUser() } // P3.8: job-type filter options; QA#20 roster techs; QA#40 my company
 
     val pullState = rememberPullToRefreshState()
 
@@ -949,6 +955,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
                 ) {
                     items(displayedJobs, key = { it.id }) { job ->
                         JobListCard(
+                            myCompanyId = state.currentUser?.company_id.orEmpty(),
                             job       = job,
                             onClick   = { if (job.status != "deleted") onJob(job.id) },
                             onRestore = { vm.restoreJob(job.id) }
@@ -975,6 +982,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
     if (showFilterDialog) {
         StatusTechFilterDialog(
             techs            = state.techs,
+            rosterTechs      = state.rosterTechs,
             jobTypes         = state.jobTypes,
             initialStatuses  = selectedStatuses,
             initialTechIds   = selectedTechIds,
@@ -994,7 +1002,10 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
 }
 
 @Composable
-private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
+private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, myCompanyId: String = "") {
+    // QA#40: same sender/receiver test as Job Detail (sent_by is the SENDER itself on the server).
+    val isPartnerReceiver = job.sent_to_company_id != null && job.sent_to_company_id == myCompanyId
+    val isPartnerSender   = job.sent_to_company_id != null && myCompanyId.isNotEmpty() && job.sent_to_company_id != myCompanyId
     val isDeleted = job.status == "deleted"
     val sc = if (isDeleted) AppColors.Red else AppColors.jobStatus(job.status)
     Card(
@@ -1006,7 +1017,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
         Row(Modifier.fillMaxWidth()) {
             AccentBar(sc)
             Column(Modifier.padding(14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (job.sent_by_company_name != null) {
+                if (isPartnerReceiver) {
                     Surface(color = AppColors.Green.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Inbox, null, Modifier.size(12.dp), tint = AppColors.Green)
@@ -1014,7 +1025,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
                             Text("From ${job.sent_by_company_name}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green, fontWeight = FontWeight.Medium)
                         }
                     }
-                } else if (job.sent_to_company_name != null) {
+                } else if (isPartnerSender) {
                     Surface(color = AppColors.Blue.copy(alpha = 0.10f), shape = RoundedCornerShape(8.dp)) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Sent to ${job.sent_to_company_name}", style = MaterialTheme.typography.labelSmall, color = AppColors.Blue, fontWeight = FontWeight.Medium)
@@ -1187,6 +1198,7 @@ private fun CustomDateRangeDialog(
 @Composable
 private fun StatusTechFilterDialog(
     techs: List<User>,
+    rosterTechs: List<com.ultimatepro.domain.model.RosterTech> = emptyList(),
     jobTypes: List<Pair<String, String>>,
     initialStatuses: Set<String>,
     initialTechIds: Set<String>,
@@ -1201,7 +1213,9 @@ private fun StatusTechFilterDialog(
     var ty by remember { mutableStateOf(initialTypes) }
     var pv by remember { mutableStateOf(initialPartnerView) }
 
+    // QA#19: Unscheduled added first, matching web STATUS_OPTIONS (lib/dateRanges.js).
     val statusOptions = listOf(
+        "unscheduled" to "Unscheduled",
         "scheduled" to "Scheduled",
         "en_route" to "En Route",
         "in_progress" to "In Progress",
@@ -1240,7 +1254,7 @@ private fun StatusTechFilterDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("TECHNICIAN")
-                if (techs.isEmpty()) {
+                if (techs.isEmpty() && rosterTechs.isEmpty()) {
                     Text(
                         "No technicians",
                         style = MaterialTheme.typography.bodySmall,
@@ -1256,6 +1270,17 @@ private fun StatusTechFilterDialog(
                         ) {
                             Checkbox(checked = st.contains(t.id), onCheckedChange = { c -> st = if (c) st + t.id else st - t.id })
                             Text(name)
+                        }
+                    }
+                    // QA#20: roster techs (no app login) are filterable too, keyed "r:<id>".
+                    rosterTechs.forEach { rt ->
+                        val key = "r:${rt.id}"
+                        Row(
+                            Modifier.fillMaxWidth().clickable { st = if (st.contains(key)) st - key else st + key },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = st.contains(key), onCheckedChange = { c -> st = if (c) st + key else st - key })
+                            Text(rt.name.ifBlank { rt.id.take(8) })
                         }
                     }
                 }
@@ -1326,6 +1351,15 @@ fun JobDetailScreen(
         if (deleteSuccess) { vm.clearDeleteSuccess(); onBack() }
     }
     val job             = state.selected
+    // QA#40: who is the partner SENDER vs RECEIVER. The server sets sent_by_company_id to the
+    // sending company itself (jobs.js send-to-partner), so the old "sender = sent_by == null"
+    // test made the sender see "Received from <self>" and lose Confirm/Dispute + Confirm
+    // Completion. Correct test (same as web): receiver = sent_to is MY company; sender = the
+    // job went to a partner and I'm not that partner.
+    LaunchedEffect(Unit) { vm.loadCurrentUser() }
+    val myCompanyId       = state.currentUser?.company_id.orEmpty()
+    val isPartnerReceiver = job?.sent_to_company_id != null && job.sent_to_company_id == myCompanyId
+    val isPartnerSender   = job?.sent_to_company_id != null && myCompanyId.isNotEmpty() && job.sent_to_company_id != myCompanyId
     val jobEstimates    = state.jobEstimates
     val jobInvoice      = state.jobInvoice
     val beforePhotos    = state.beforePhotos
@@ -1559,7 +1593,7 @@ fun JobDetailScreen(
                 }
             }
             // Partner banner
-            if (job.sent_by_company_name != null) {
+            if (isPartnerReceiver) {
                 item {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1579,7 +1613,7 @@ fun JobDetailScreen(
                         }
                     }
                 }
-            } else if (job.sent_to_company_name != null) {
+            } else if (isPartnerSender) {
                 item {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1667,7 +1701,7 @@ fun JobDetailScreen(
                                     Text("Job completion confirmed", fontWeight = FontWeight.SemiBold, color = AppColors.Green)
                                     if (completion.sender_earns > 0 || completion.receiver_earns > 0) {
                                         Text("Your share: ${formatMoney(
-                                            if (job.sent_by_company_id == null) completion.sender_earns else completion.receiver_earns
+                                            if (isPartnerSender) completion.sender_earns else completion.receiver_earns
                                         )}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -1813,7 +1847,7 @@ fun JobDetailScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Phone, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(ph, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(formatPhone(ph), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         IconButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ph"))) }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Phone, null, tint = AppColors.Blue, modifier = Modifier.size(17.dp))
                         }
@@ -1908,7 +1942,7 @@ fun JobDetailScreen(
                 )
             } }
             // Tech Permissions card (only show when this is a received job)
-            if (job.sent_by_company_id != null && job.tech_permissions.isNotEmpty()) {
+            if (isPartnerReceiver && job.tech_permissions.isNotEmpty()) {
                 item { CRMCard {
                     Text("Your Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
@@ -1937,7 +1971,7 @@ fun JobDetailScreen(
             }
 
             // Tech Permissions management (sender / owner of the job)
-            if (job.sent_to_company_id != null && job.sent_by_company_id == null) {
+            if (isPartnerSender) {
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -2401,7 +2435,7 @@ fun JobDetailScreen(
     if (showCompletionSheet && completion != null && job != null) {
         CompletionDetailsSheet(
             completion = completion,
-            isSender   = job.sent_by_company_id == null, // owner is sender
+            isSender   = isPartnerSender, // QA#40
             isPartnerJob = job.agreement_id != null,
             onConfirm  = { vm.confirmJobCompletion(jobId); showCompletionSheet = false },
             onDismiss  = { showCompletionSheet = false }
