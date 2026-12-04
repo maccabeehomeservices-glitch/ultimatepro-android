@@ -191,6 +191,7 @@ interface ApiService {
         @Query("status")              status: String?  = null,
         @Query("type")                type: String?    = null,
         @Query("assigned_to")         techId: String?  = null,
+        @Query("assigned_roster_tech_id") rosterTechId: String? = null, // QA#20
         @Query("customer_id")         custId: String?  = null,
         @Query("from")                from: String?    = null,
         @Query("to")                  to: String?      = null,
@@ -779,14 +780,16 @@ interface ApiService {
     @GET("network/search")
     suspend fun searchCompanies(@Query("q") q: String, @Query("type") type: String): Response<List<Map<String, Any>>>
 
-    @GET("network/connections/{id}/report")
+    // QA#53: the P2.34 settlement (/reports/partner), same source as web Reports, so totals
+    // match across platforms. It accepts the same date_from/date_to query names.
+    @GET("reports/partner/{id}")
     suspend fun getPartnerReport(
         @Path("id")        id:       String,
         @Query("date_from") dateFrom: String? = null,
         @Query("date_to")   dateTo:   String? = null
     ): Response<Map<String, Any>>
 
-    @POST("network/connections/{id}/report/send")
+    @POST("reports/partner/{id}/send")   // QA#53: body { from, to, via, format, recipient_email? }
     suspend fun sendPartnerReport(
         @Path("id") id:   String,
         @Body       body: Map<String, @JvmSuppressWildcards Any?>

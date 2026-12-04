@@ -170,7 +170,8 @@ fun CRMCard(
 
 // ── Currency formatter ────────────────────────────────────────────────────
 fun formatMoney(amount: Double, currency: String = "USD"): String =
-    NumberFormat.getCurrencyInstance(Locale.US).format(amount)
+    // QA#27: a value that rounds to zero (incl. -0.0 / -0.001) showed as "-$0.00".
+    NumberFormat.getCurrencyInstance(Locale.US).format(if (Math.abs(amount) < 0.005) 0.0 else amount)
 
 // ── Quantity formatter ─────────────────────────────────────────────────────
 fun formatQty(qty: Double): String =
