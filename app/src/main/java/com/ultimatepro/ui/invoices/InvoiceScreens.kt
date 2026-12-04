@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.invoices
 
+import com.ultimatepro.util.formatDateOnly
+
 import coil.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
@@ -299,7 +301,7 @@ fun InvoiceRow(inv: Invoice, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(inv.invoice_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(inv.customerName, fontWeight = FontWeight.SemiBold)
-                inv.due_date?.let { Text("Due: $it", style = MaterialTheme.typography.bodySmall, color = if (inv.is_overdue) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant) }
+                inv.due_date?.let { Text("Due: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall, color = if (inv.is_overdue) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (inv.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
             }
             Column(horizontalAlignment = Alignment.End) { Text(formatMoney(inv.total), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(inv.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
@@ -415,7 +417,7 @@ fun InvoiceDetailScreen(
                 item { CRMCard {
                     InfoRow(Icons.Default.Person, "Customer", i.customerName)
                     InfoRow(Icons.Default.Info, "Status", i.status.replaceFirstChar { it.uppercase() })
-                    i.due_date?.let { InfoRow(Icons.Default.CalendarToday, "Due", it) }
+                    i.due_date?.let { InfoRow(Icons.Default.CalendarToday, "Due", formatDateOnly(it)) }
                     if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.take(10) ?: "Yes")
                     i.payment_link?.let { InfoRow(Icons.Default.Link, "Payment Link", it) }
                 } }
@@ -501,15 +503,7 @@ fun InvoiceDetailScreen(
                             AppButton(onClick = { onSign(i.id) }, label = "Get Signature", leadingIcon = Icons.Default.Draw, modifier = Modifier.fillMaxWidth())
                             AppButton(onClick = { onSend(i.id) }, label = "Send Invoice", leadingIcon = Icons.Default.Send, modifier = Modifier.fillMaxWidth())
                         }
-                        "signed" -> {
-                            if (com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self"))
-                            AppButton(
-                                onClick = { showPaymentOptions = true },
-                                label = "Charge Payment",
-                                leadingIcon = Icons.Default.Payment,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        "signed" -> { /* Charge Payment is shown below for every unpaid status (QA#33) */ }
                         "paid" -> {
                             if (!i.receipt_sent) AppButton(onClick = { onReceipt(i.id) }, label = "Send Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
                             else Card(colors = CardDefaults.cardColors(containerColor = AppColors.Green.copy(alpha = 0.1f)), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green); Spacer(Modifier.width(8.dp)); Text("Payment complete — receipt sent", color = AppColors.Green, fontWeight = FontWeight.SemiBold) } }
@@ -517,6 +511,19 @@ fun InvoiceDetailScreen(
                         "partial", "partially_paid" -> {
                             AppButton(onClick = { onReceipt(i.id) }, label = "Send Partial Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
                         }
+                    }
+                    // QA#33: on-site payment (cash/check/card/QR) for ANY unpaid invoice, same as web
+                    // (InvoiceDetail "Charge Payment" when status != paid). It was only offered once the
+                    // invoice was "signed", so sent / partial / deposit-converted invoices could only
+                    // be sent a link.
+                    if (i.status !in listOf("paid", "void", "cancelled") &&
+                        com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self")) {
+                        AppButton(
+                            onClick = { showPaymentOptions = true },
+                            label = "Charge Payment",
+                            leadingIcon = Icons.Default.Payment,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     // P2.37: ScanPay payment link — available for ANY invoice with a
                     // balance due, regardless of signature state (David collects after

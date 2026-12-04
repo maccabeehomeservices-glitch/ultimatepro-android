@@ -1,4 +1,8 @@
 package com.ultimatepro.ui.estimates
+
+import com.ultimatepro.util.formatDateOnly
+
+import com.ultimatepro.util.asDouble
 import android.util.Log
 
 import coil.compose.AsyncImage
@@ -472,7 +476,7 @@ class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : V
         viewModelScope.launch {
             when (val r = repo.collectDeposit(estimateId, amount, method)) {
                 is Result.Success -> {
-                    val remaining = (r.data["remaining_balance"] as? Number)?.toDouble() ?: 0.0
+                    val remaining = r.data["remaining_balance"].asDouble() ?: 0.0
                     loadEst(estimateId)
                     onDone(remaining)
                 }
@@ -695,7 +699,7 @@ fun EstimateRow(est: Estimate, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(est.estimate_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(est.customerName, fontWeight = FontWeight.SemiBold)
-                est.valid_until?.let { Text("Valid: $it", style = MaterialTheme.typography.bodySmall) }
+                est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
                 if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
             }
             Column(horizontalAlignment = Alignment.End) { Text(formatMoney(est.total), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
@@ -800,7 +804,7 @@ fun EstimateDetailScreen(
                         e.cust_email?.let { InfoRow(Icons.Default.Email, "Email", it) }
                         e.cust_phone?.let { InfoRow(Icons.Default.Phone, "Phone", it) }
                         InfoRow(Icons.Default.Info, "Status", e.status.replaceFirstChar { it.uppercase() })
-                        e.valid_until?.let { InfoRow(Icons.Default.CalendarToday, "Valid Until", it) }
+                        e.valid_until?.let { InfoRow(Icons.Default.CalendarToday, "Valid Until", formatDateOnly(it)) }
                     }
                 }
                 // Deposit status card
@@ -1539,7 +1543,10 @@ private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edit
             onClick = {
                 val v = dollarAmount ?: return@TextButton
                 val label = if (isPercent) {
-                    "${name.ifBlank { "Discount" }} (${amount.trimEnd('0').trimEnd('.')}%)"
+                    // QA#4: trimEnd('0') on "10" gave "1" (10% showed as 1% to the customer).
+                    // Strip only zeros after a decimal point: 10 → 10, 12.50 → 12.5.
+                    val pctText = amount.trim().toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: amount.trim()
+                    "${name.ifBlank { "Discount" }} ($pctText%)"
                 } else {
                     name.ifBlank { "Discount" }
                 }
