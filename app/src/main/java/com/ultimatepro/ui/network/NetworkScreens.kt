@@ -1,5 +1,8 @@
 package com.ultimatepro.ui.network
 
+import com.ultimatepro.util.asDouble
+import com.ultimatepro.util.asInt
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -232,8 +235,8 @@ class NetworkViewModel @Inject constructor(
                 connectionId    = (this["id"] as? String) ?: "",
                 proposedBy      = (this["latest_agreement_proposed_by"] as? String) ?: "",
                 status          = (this["latest_agreement_status"] as? String) ?: "pending",
-                senderKeptPct   = (this["latest_sender_keeps_pct"] as? Number)?.toDouble() ?: 0.0,
-                receiverKeptPct = (this["latest_receiver_keeps_pct"] as? Number)?.toDouble() ?: 0.0,
+                senderKeptPct   = this["latest_sender_keeps_pct"].asDouble() ?: 0.0,
+                receiverKeptPct = this["latest_receiver_keeps_pct"].asDouble() ?: 0.0,
                 reviewGoesTo    = (this["latest_review_goes_to"] as? String) ?: "receiver"
             )
         }
@@ -254,8 +257,8 @@ class NetworkViewModel @Inject constructor(
         connectionId    = (this["connection_id"] as? String) ?: "",
         proposedBy      = (this["proposed_by"] as? String) ?: "",
         status          = (this["status"] as? String) ?: "pending",
-        senderKeptPct   = (this["sender_keeps_pct"] as? Number)?.toDouble() ?: 0.0,
-        receiverKeptPct = (this["receiver_keeps_pct"] as? Number)?.toDouble() ?: 0.0,
+        senderKeptPct   = this["sender_keeps_pct"].asDouble() ?: 0.0,
+        receiverKeptPct = this["receiver_keeps_pct"].asDouble() ?: 0.0,
         reviewGoesTo    = (this["review_goes_to"] as? String) ?: "receiver",
         notes           = this["notes"] as? String,
         createdAt       = this["created_at"] as? String,
@@ -287,11 +290,52 @@ class NetworkViewModel @Inject constructor(
 
     fun clearReportMsg() { _reportMsg.value = null }
 
+    private fun last30Days(): Pair<String, String> {
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val cal = Calendar.getInstance()
+        val to = sdf.format(cal.time)
+        cal.add(Calendar.DAY_OF_MONTH, -30)
+        return sdf.format(cal.time) to to
+    }
+
+    // QA#53 / QA#10: map the /reports/partner settlement onto the keys this screen renders
+    // (summary.total_jobs/total_invoiced/your_total/their_total/balance + jobs[]). The old
+    // legacy report used different names, so every figure read 0.
+    @Suppress("UNCHECKED_CAST")
+    private fun normalizeSettlement(raw: Map<String, Any>): Map<String, Any> {
+        val weSent   = (raw["we_sent"]   as? List<Map<String, Any?>>) ?: emptyList()
+        val theySent = (raw["they_sent"] as? List<Map<String, Any?>>) ?: emptyList()
+        val summary  = (raw["summary"] as? Map<String, Any?>) ?: emptyMap()
+        fun sum(rows: List<Map<String, Any?>>, key: String) = rows.sumOf { it[key].asDouble() ?: 0.0 }
+        val all = weSent + theySent
+        val jobs = weSent.map { it to "sender" } + theySent.map { it to "receiver" }
+        return mapOf(
+            "period" to (raw["period"] ?: emptyMap<String, Any>()),
+            "connection" to mapOf("partner_name" to ((raw["actor"] as? Map<String, Any?>)?.get("name")?.toString() ?: "Partner")),
+            "summary" to mapOf(
+                "total_jobs"     to (summary["total_jobs"].asInt() ?: all.size),
+                "total_invoiced" to sum(all, "total_sale"),
+                "your_total"     to sum(all, "our_profit"),
+                "their_total"    to sum(all, "their_profit"),
+                "balance"        to (summary["net_balance"].asDouble() ?: 0.0),
+            ),
+            "jobs" to jobs.map { (row, role) ->
+                mapOf(
+                    "description"   to listOfNotNull(row["ticket"]?.toString(), row["customer_name"]?.toString()?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Job" },
+                    "your_role"     to role,
+                    "completed_at"  to (row["closed"]?.toString() ?: row["date"]?.toString() ?: ""),
+                    "invoice_total" to (row["total_sale"].asDouble() ?: 0.0),
+                    "your_split"    to (row["our_profit"].asDouble() ?: 0.0),
+                )
+            },
+        )
+    }
+
     fun loadReport(connectionId: String, dateFrom: String? = null, dateTo: String? = null) {
         viewModelScope.launch {
             _reportLoading.value = true
             when (val r = repo.getPartnerReport(connectionId, dateFrom, dateTo)) {
-                is Result.Success -> _report.value = r.data
+                is Result.Success -> _report.value = normalizeSettlement(r.data)
                 is Result.Error   -> _error.value = r.message
             }
             _reportLoading.value = false
@@ -307,10 +351,18 @@ class NetworkViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             _reportSending.value = true
+            // QA#53: /reports/partner/:id/send requires from + to; default to the last 30 days
+            // (the same window GET /reports/partner uses when none is given).
+            val (defFrom, defTo) = last30Days()
             val body = buildMap<String, Any?> {
-                dateFrom?.let       { put("date_from", it) }
-                dateTo?.let         { put("date_to", it) }
-                recipientEmail?.let { put("recipient_email", it) }
+                put("from", dateFrom ?: defFrom)
+                put("to", dateTo ?: defTo)
+                put("via", "email")
+                put("format", "pdf")
+                // The settlement route defaults to the PARTNER owner's email. Keep the old behaviour
+                // (it comes to us unless an address is typed): default = the signed-in user's email.
+                (recipientEmail?.takeIf { it.isNotBlank() } ?: repo.getCurrentUser()?.email?.takeIf { it.isNotBlank() })
+                    ?.let { put("recipient_email", it) }
             }
             when (val r = repo.sendPartnerReport(connectionId, body)) {
                 is Result.Success -> { _reportMsg.value = "Report sent!"; onDone() }
@@ -1099,11 +1151,11 @@ fun PartnerReportScreen(
                                     }
                                 }
 
-                                val totalJobs     = (summary["total_jobs"]     as? Number)?.toInt()    ?: 0
-                                val totalInvoiced = (summary["total_invoiced"] as? Number)?.toDouble() ?: 0.0
-                                val yourTotal     = (summary["your_total"]     as? Number)?.toDouble() ?: 0.0
-                                val theirTotal    = (summary["their_total"]    as? Number)?.toDouble() ?: 0.0
-                                val balance       = (summary["balance"]        as? Number)?.toDouble() ?: 0.0
+                                val totalJobs     = summary["total_jobs"].asInt()    ?: 0
+                                val totalInvoiced = summary["total_invoiced"].asDouble() ?: 0.0
+                                val yourTotal     = summary["your_total"].asDouble() ?: 0.0
+                                val theirTotal    = summary["their_total"].asDouble() ?: 0.0
+                                val balance       = summary["balance"].asDouble() ?: 0.0
                                 sRow("Total Jobs",      totalJobs.toString())
                                 sRow("Total Invoiced",  "$${"%.2f".format(totalInvoiced)}")
                                 sRow("Your Earnings",   "$${"%.2f".format(yourTotal)}")
@@ -1171,9 +1223,9 @@ fun PartnerReportScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Invoice: $${"%.2f".format((job["invoice_total"] as? Number)?.toDouble() ?: 0.0)}",
+                                    Text("Invoice: $${"%.2f".format(job["invoice_total"].asDouble() ?: 0.0)}",
                                         style = MaterialTheme.typography.bodySmall)
-                                    Text("Your split: $${"%.2f".format((job["your_split"] as? Number)?.toDouble() ?: 0.0)}",
+                                    Text("Your split: $${"%.2f".format(job["your_split"].asDouble() ?: 0.0)}",
                                         style      = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color      = AppColors.Green)
@@ -1260,14 +1312,14 @@ fun SendReportSheet(
                 style      = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
 
-            Text("The report will be emailed to your office's registered address as a PDF attachment.",
+            Text("The settlement PDF is emailed to you (your login email). Enter a partner address to send it to them instead.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             OutlinedTextField(
                 value         = recipientEmail,
                 onValueChange = { recipientEmail = it },
-                label         = { Text("Additional recipient (optional)") },
+                label         = { Text("Send to instead (optional)") },
                 singleLine    = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 modifier      = Modifier.fillMaxWidth()
