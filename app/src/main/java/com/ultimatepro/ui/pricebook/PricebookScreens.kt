@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.pricebook
 
+import com.ultimatepro.util.asDouble
+
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -650,8 +652,8 @@ fun PricebookItemListScreen(
                         name        = data["name"] as? String ?: "",
                         sku         = data["sku"] as? String,
                         description = data["description"] as? String,
-                        unit_price  = (data["unit_price"] as? Double) ?: 0.0,
-                        cost_price  = (data["cost_price"] as? Double) ?: 0.0,
+                        unit_price  = data["unit_price"].asDouble() ?: 0.0,
+                        cost_price  = data["cost_price"].asDouble() ?: 0.0,
                         item_type   = (data["item_type"] as? String) ?: "service",
                         taxable     = (data["taxable"] as? Boolean) ?: false
                     ))

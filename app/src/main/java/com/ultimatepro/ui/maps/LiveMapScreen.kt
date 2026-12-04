@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.maps
 
+import com.ultimatepro.util.asDouble
+
 import android.net.Uri
 import android.util.Log
 import androidx.compose.foundation.layout.*
@@ -132,8 +134,8 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
                     ?.get("geometry") as? Map<String, Any>)
                     ?.get("location") as? Map<String, Any>
                     ?: return@withContext null
-                val lat = location["lat"] as? Double ?: return@withContext null
-                val lng = location["lng"] as? Double ?: return@withContext null
+                val lat = location["lat"].asDouble() ?: return@withContext null
+                val lng = location["lng"].asDouble() ?: return@withContext null
                 LatLng(lat, lng).also { geocodeCache[address] = it }
             } catch (e: Exception) {
                 Log.e("MapVM", "Geocode exception for '$address': ${e.message}")

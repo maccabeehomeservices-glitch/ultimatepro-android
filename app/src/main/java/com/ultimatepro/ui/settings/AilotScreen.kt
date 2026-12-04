@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.util.asInt
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -105,7 +107,7 @@ class AilotViewModel @Inject constructor(private val repo: CrmRepository) : View
             trigger_event   = m["trigger_event"] as? String ?: "",
             type            = m["type"] as? String ?: "",
             active          = m["active"] as? Boolean ?: true,
-            delay_minutes   = (m["delay_minutes"] as? Number)?.toInt() ?: 0,
+            delay_minutes   = m["delay_minutes"].asInt() ?: 0,
             notify_customer = m["notify_customer"] as? Boolean,
             notify_tech     = m["notify_tech"] as? Boolean,
             notify_owner    = m["notify_owner"] as? Boolean,

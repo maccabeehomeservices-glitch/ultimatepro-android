@@ -1,5 +1,8 @@
 ﻿package com.ultimatepro.ui.phone
 
+import com.ultimatepro.util.asDouble
+import com.ultimatepro.util.asInt
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.*
@@ -88,11 +91,11 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
                             first_name        = m["first_name"]?.toString() ?: "",
                             last_name         = m["last_name"]?.toString() ?: "",
                             color             = m["color"]?.toString() ?: "#1565C0",
-                            total_calls       = (m["total_calls"] as? Number)?.toInt() ?: 0,
-                            booked_calls      = (m["booked_calls"] as? Number)?.toInt() ?: 0,
-                            missed_calls      = (m["missed_calls"] as? Number)?.toInt() ?: 0,
-                            booking_rate_pct  = (m["booking_rate_pct"] as? Number)?.toDouble(),
-                            avg_duration_sec  = (m["avg_duration_sec"] as? Number)?.toInt(),
+                            total_calls       = m["total_calls"].asInt() ?: 0,
+                            booked_calls      = m["booked_calls"].asInt() ?: 0,
+                            missed_calls      = m["missed_calls"].asInt() ?: 0,
+                            booking_rate_pct  = m["booking_rate_pct"].asDouble(),
+                            avg_duration_sec  = m["avg_duration_sec"].asInt(),
                         )
                     })}
                 }
@@ -334,7 +337,8 @@ private fun CsrStatsTab(stats: List<CsrStats>) {
             val color = try { Color(android.graphics.Color.parseColor(csr.color)) } catch (e: Exception) { AppColors.Blue }
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AvatarCircle(csr.fullName.take(2), color)
+                    // QA#17: initials of first + last name (was the first 2 letters: "Jo" for John Smith)
+                    AvatarCircle(csr.fullName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "?" }, color)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(csr.fullName, fontWeight = FontWeight.SemiBold)
