@@ -141,7 +141,7 @@ fun MembershipPlansScreen(
                 vm.addMembership(customerId, plan.id, plan.name, startDate, endDate, renewalDate, notes) { ok, jobCount ->
                     if (ok) {
                         assigningPlan = null
-                        assignSuccessMessage = "Membership assigned and $jobCount job${if (jobCount == 1) "" else "s"} created"
+                        assignSuccessMessage = "Membership assigned"  // QA#37: no auto-created jobs
                         assignSuccess = true
                         vm.searchCustomers("")
                     } else {

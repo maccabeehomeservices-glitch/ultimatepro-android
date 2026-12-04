@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.customers
 
+import com.ultimatepro.util.formatPhone
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -276,7 +278,7 @@ fun CustomerListScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(c.fullName, fontWeight = FontWeight.SemiBold)
                                     c.phone?.let {
-                                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(formatPhone(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     c.fullAddress.takeIf { it.isNotBlank() }?.let {
                                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -453,7 +455,7 @@ fun CustomerDetailScreen(
                     // ── Phones ──────────────────────────────────────────────
                     c.phone?.let { ph ->
                         ContactDetailRow(
-                            value = ph,
+                            value = formatPhone(ph),
                             label = null,
                             actionIcon = Icons.Default.Phone,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ph"))) },
