@@ -184,7 +184,10 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                         depositAmount = est.deposit_amount,
                         presentationMode = est.presentationMode
                     )}
-                    est.job_id?.let { loadJob(it) }
+                    // QA#58: an estimate with no job (customer-only) must still know its customer,
+                    // or save() has no customer_id and silently does nothing.
+                    if (!est.job_id.isNullOrBlank()) loadJob(est.job_id)
+                    else if (est.customer_id.isNotBlank() && _s.value.customer == null) loadCustomer(est.customer_id)
                     // Load existing tiers for GBB estimates
                     if (est.presentationMode == "gbb") {
                         val crashlytics = FirebaseCrashlytics.getInstance()
@@ -318,7 +321,11 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
 
     fun save(jobId: String, estimateId: String? = null, onDone: (String) -> Unit) {
         val st = _s.value
-        val customerId = st.customer?.id ?: st.job?.customer_id ?: return
+        val customerId = st.customer?.id ?: st.job?.customer_id
+        if (customerId.isNullOrBlank()) {   // QA#58: say why instead of doing nothing
+            _s.update { it.copy(error = "Customer not loaded yet. Please try again.") }
+            return
+        }
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
             // For GBB, use first tier's items (or empty) as the base estimate line_items
@@ -998,10 +1005,8 @@ fun EstimateDetailScreen(
                             AppButton(onClick = { onSend(e.id) }, label = "Send for Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
                         } else if (!e.isGbb) {
                             AppButton(onClick = { onSign(e.id) }, label = "Get Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AppButton(onClick = { onSend(e.id) }, label = "For Signature", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Draw)
-                                AppButton(onClick = { converting = true; vm.convert(e.id) { onConvertToInvoice(it) } }, label = "→ Invoice", modifier = Modifier.weight(1f), enabled = !converting)
-                            }
+                            // QA#63 (David 2026-12-05): no Convert to Invoice until signed (same as web).
+                            AppButton(onClick = { onSend(e.id) }, label = "Send for Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
                         } else {
                             // GBB unsigned — additional send for signature option
                             AppButton(onClick = { onSend(e.id) }, label = "Send for Remote Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
