@@ -327,7 +327,7 @@ private fun RuleEditorDialog(
                     put("notify_customer", toCustomer); put("notify_tech", toTech); put("notify_owner", toOwner)
                     put("sms_template", sms.ifBlank { null }); put("email_subject", emailSubject.ifBlank { null })
                     put("email_template", emailBody.ifBlank { null }); put("active", active)
-                    if (rule == null) put("type", if (sms.isNotBlank()) "send_sms" else "send_email")
+                    if (rule == null) put("type", "alert")   // joby_rules_type_check: auto_dispatch | alert | reminder | cancel_flow
                 })
             }) { Text(if (saving) "Saving…" else "Save") }
         },
