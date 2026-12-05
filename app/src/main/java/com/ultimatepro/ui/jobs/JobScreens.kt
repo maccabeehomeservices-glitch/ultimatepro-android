@@ -122,6 +122,10 @@ data class SendToRecipient(
 data class JobsState(
     val loading:            Boolean         = true,
     val jobs:               List<Job>       = emptyList(),
+    val jobsPage:           Int             = 1,     // QA#70 paging
+    val jobsPages:          Int             = 1,
+    val jobsTotal:          Int             = 0,
+    val loadingMore:        Boolean         = false,
     val selected:           Job?            = null,
     val error:              String?         = null,
     val saved:              Boolean         = false,
@@ -181,12 +185,15 @@ class JobViewModel @Inject constructor(
         activityTo: String? = null,
         partnerView: Boolean = false,
         search: String? = null,
-        sort: String = "upcoming"
+        sort: String = "upcoming",
+        page: Int = 1
     ) {
+        // QA#70: remember the query so Load more fetches the next page of the SAME list.
+        lastLoad = { p -> load(statuses, types, techIds, from, to, activityFrom, activityTo, partnerView, search, sort, p) }
         viewModelScope.launch {
-            _s.update { it.copy(loading = true) }
+            _s.update { if (page == 1) it.copy(loading = true) else it.copy(loadingMore = true) }
             val r = if (partnerView) {
-                repo.getJobs(partnerView = true, sort = sort)
+                repo.getJobs(partnerView = true, sort = sort, search = search, page = page)
             } else {
                 repo.getJobs(
                     status       = statuses?.takeIf { it.isNotEmpty() }?.joinToString(","),
@@ -200,11 +207,23 @@ class JobViewModel @Inject constructor(
                     activityTo   = activityTo,
                     search       = search,
                     sort         = sort,
+                    page         = page,
                     includeAllStatuses = statuses?.contains("deleted") == true
                 )
             }
-            _s.update { it.copy(loading = false, jobs = (r as? Result.Success)?.data?.jobs ?: emptyList(), error = (r as? Result.Error)?.message) }
+            val data = (r as? Result.Success)?.data
+            _s.update { st -> st.copy(
+                loading = false, loadingMore = false,
+                jobs = if (page == 1) data?.jobs ?: emptyList() else (st.jobs + (data?.jobs ?: emptyList())).distinctBy { it.id },
+                jobsPage = data?.page ?: page, jobsPages = data?.pages ?: 1, jobsTotal = data?.total ?: 0,
+                error = (r as? Result.Error)?.message) }
         }
+    }
+    private var lastLoad: ((Int) -> Unit)? = null
+    fun loadMore() {
+        val st = _s.value
+        if (st.loading || st.loadingMore || st.jobsPage >= st.jobsPages) return
+        lastLoad?.invoke(st.jobsPage + 1)
     }
     fun deleteJob(id: String) {
         viewModelScope.launch {
@@ -290,7 +309,8 @@ class JobViewModel @Inject constructor(
     }
     fun loadPhotos(jobId: String) { viewModelScope.launch { fetchPhotos(jobId) } }
     fun updateNotes(jobId: String, notes: String) {
-        viewModelScope.launch { repo.updateJob(jobId, mapOf("notes" to notes.ifBlank { null })) }
+        // QA#71: send "" (not null) when cleared; the server COALESCEs null back to the old notes.
+        viewModelScope.launch { repo.updateJob(jobId, mapOf("notes" to notes)) }
     }
     fun uploadPhoto(jobId: String, purpose: String, bytes: ByteArray, localUri: Uri? = null) {
         viewModelScope.launch {
@@ -625,7 +645,8 @@ class JobViewModel @Inject constructor(
     // backend notify-tech route, which carries the P3.6 content contract. The
     // backend now handles method 'both' directly, so no client-side fan-out.
     fun notifyTech(jobId: String, techId: String, techType: String, method: String, techName: String) {
-        viewModelScope.launch {
+        // QA#67: NonCancellable so the send still completes when Save & Send closes the form right after.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             when (val r = repo.notifyTech(jobId, techId, techType, method)) {
                 is Result.Success -> _s.update { it.copy(sendToMsg = "Job details sent to $techName") }
                 is Result.Error   -> _s.update { it.copy(error = r.message) }
@@ -839,24 +860,19 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
             activityFrom = from,
             activityTo   = to,
             partnerView  = partnerView,
+            search       = search.trim().takeIf { it.isNotEmpty() },   // QA#70: server search (all pages)
             sort         = sortFor(dateRange, customTo)
         )
     }
-    LaunchedEffect(dateRange, customFrom, customTo, selectedStatuses, selectedTechIds, selectedTypes, partnerView, resumeKey) { doLoad() }
+    // QA#70: debounce typing, then search on the server instead of filtering the first 50 only.
+    var searchKey by remember { mutableStateOf("") }
+    LaunchedEffect(search) { kotlinx.coroutines.delay(400); searchKey = search.trim() }
+    LaunchedEffect(dateRange, customFrom, customTo, selectedStatuses, selectedTechIds, selectedTypes, partnerView, resumeKey, searchKey) { doLoad() }
     if (pullState.isRefreshing) { LaunchedEffect(Unit) { doLoad() } }
     LaunchedEffect(state.loading) { if (!state.loading && pullState.isRefreshing) pullState.endRefresh() }
 
-    val displayedJobs = remember(state.jobs, search) {
-        if (search.isBlank()) state.jobs
-        else state.jobs.filter { job ->
-            val q = search.trim()
-            job.title.contains(q, ignoreCase = true) ||
-            job.job_number.contains(q, ignoreCase = true) ||
-            job.customerName.contains(q, ignoreCase = true) ||
-            job.cust_phone?.contains(q, ignoreCase = true) == true ||
-            job.fullAddress.contains(q, ignoreCase = true)
-        }
-    }
+    // QA#70: the server already applied the search (all pages), so show what it returned.
+    val displayedJobs = state.jobs
 
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
@@ -960,6 +976,10 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
                             onClick   = { if (job.status != "deleted") onJob(job.id) },
                             onRestore = { vm.restoreJob(job.id) }
                         )
+                    }
+                    if (state.jobsPage < state.jobsPages) item {
+                        AppButton(onClick = { vm.loadMore() }, label = "Load more (${state.jobs.size} of ${state.jobsTotal})",
+                            loading = state.loadingMore, fillMaxWidth = true)
                     }
                     item { Spacer(Modifier.height(80.dp)) }
                 }
@@ -1332,6 +1352,7 @@ fun JobDetailScreen(
     val state         by vm.state.collectAsState()
     val deleteSuccess by vm.deleteSuccess.collectAsState()
     val ctx = LocalContext.current
+    var photoToDelete       by remember { mutableStateOf<String?>(null) }   // QA#72
     var selectedTab         by remember { mutableStateOf(0) }
     var showStatus          by remember { mutableStateOf(false) }
     var showPaymentPrompt   by remember { mutableStateOf(false) }
@@ -2096,7 +2117,7 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
-                                    IconButton(onClick = { vm.deletePhoto(jobId, photo.filename) },
+                                    IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
                                         Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -2135,7 +2156,7 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
-                                    IconButton(onClick = { vm.deletePhoto(jobId, photo.filename) },
+                                    IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
                                         Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -2364,6 +2385,16 @@ fun JobDetailScreen(
         }
     }
     // TASK 2B: Process payment prompt when job is marked completed
+    // QA#72: confirm before deleting a Before/After photo (web asks too).
+    photoToDelete?.let { fn ->
+        AlertDialog(
+            onDismissRequest = { photoToDelete = null },
+            title = { Text("Delete photo?") },
+            text = { Text("This removes the photo from the job. This cannot be undone.") },
+            confirmButton = { TextButton(onClick = { vm.deletePhoto(jobId, fn); photoToDelete = null }) { Text("Delete", color = AppColors.Red) } },
+            dismissButton = { TextButton(onClick = { photoToDelete = null }) { Text("Cancel") } }
+        )
+    }
     if (showPaymentPrompt && jobInvoice != null) {
         AlertDialog(
             onDismissRequest = { showPaymentPrompt = false },
@@ -3057,7 +3088,8 @@ fun CompleteJobScreen(
     var completionNotes    by remember { mutableStateOf("") }
 
     // Live calculation
-    val partsAmt  = partsAmount.toDoubleOrNull()  ?: 0.0
+    // QA#66: "No Parts" means 0 parts, even if an amount was typed before switching (same as web).
+    val partsAmt  = if (partsPaidBy == "none") 0.0 else (partsAmount.toDoubleOrNull() ?: 0.0)
     val ccAmt     = if (hasCcFee) ccFeeAmount.toDoubleOrNull() ?: 0.0 else 0.0
     val net       = invoiceTotal - partsAmt - ccAmt
     val senderPct = job?.sender_keeps_pct   ?: 0.0
@@ -3414,7 +3446,23 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     }
 
     // ── Actual save — calls VM directly, customerId must already be resolved ─
-    fun doSaveNow(forceCustomerId: String? = null, sendToTech: Boolean = false, forceNewCustomer: Boolean = false) {
+    // QA#67: Save & Send must notify the picked tech in every path, same as web: a roster tech OR
+    // a team member, in edit mode too, and also on the save that runs after the duplicate-phone
+    // check (the flag is remembered across that async hop).
+    var pendingSendToTech by remember { mutableStateOf(false) }
+    fun notifyAssignedTech(jobId: String) {
+        if (assignCat == "self" || !(notifySms || notifyEmail)) return
+        val method = when { notifySms && notifyEmail -> "both"; notifySms -> "sms"; else -> "email" }
+        val rosterId = assignedRosterTechId
+        val userId = assignedTo
+        when {
+            rosterId != null -> vm.notifyTech(jobId, rosterId, "roster_tech", method, state.rosterTechs.find { it.id == rosterId }?.name ?: "Tech")
+            userId != null   -> vm.notifyTech(jobId, userId, "app_user", method, state.techs.find { it.id == userId }?.fullName ?: "Tech")
+        }
+    }
+    fun doSaveNow(forceCustomerId: String? = null, sendToTechArg: Boolean = false, forceNewCustomer: Boolean = false) {
+        val sendToTech = sendToTechArg || pendingSendToTech
+        pendingSendToTech = false
         // forceNewCustomer (P2.21 "Create New") → resolve to null so a brand-new customer is
         // created from the parsed fields, never the matched duplicate (avoids state-timing).
         val resolvedCustomerId = if (forceNewCustomer) null else (forceCustomerId ?: customerId)
@@ -3448,7 +3496,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "source_type"             to sourceType,
                 "job_source_id"           to jobSourceId,
                 "ad_channel_id"           to adChannelId
-            )) { onSaved() }
+            )) { if (sendToTech) notifyAssignedTech(editJobId); onSaved() }
             return
         }
         val nameParts = custName.trim().split(" ", limit = 2)
@@ -3506,15 +3554,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             extraPhones = if (resolvedCustomerId == null && custName.isNotBlank()) extraCustPhones.drop(1) else extraCustPhones.toList(),
             extraEmails = extraCustEmails.toList()
         ) { newJobId ->
-            if (sendToTech && localRosterTechId != null && (notifySms || notifyEmail)) {
-                val method = when {
-                    notifySms && notifyEmail -> "both"
-                    notifySms -> "sms"
-                    else -> "email"
-                }
-                val techName = state.rosterTechs.find { it.id == localRosterTechId }?.name ?: "Tech"
-                vm.notifyTech(newJobId, localRosterTechId, "roster_tech", method, techName)
-            }
+            if (sendToTech) notifyAssignedTech(newJobId)
             onSaved()
         }
     }
@@ -3522,19 +3562,20 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     // ── Save entry point — checks for duplicate first if needed ───────────
     fun doSave(sendToTech: Boolean = false) {
         // Edit mode has a fixed customer — skip the create-only duplicate flow.
-        if (isEdit) { doSaveNow(); return }
+        if (isEdit) { doSaveNow(sendToTechArg = sendToTech); return }
         // If duplicate sheet is already showing, re-show it instead of saving
         if (state.duplicateCustomer != null) { showDuplicateSheet = true; return }
         // Already have a customer ID (from paste ticket or prior sheet selection) → save
-        if (customerId != null) { doSaveNow(sendToTech = sendToTech); return }
+        if (customerId != null) { doSaveNow(sendToTechArg = sendToTech); return }
         // Manual entry with phone → check for duplicate first
         if (custPhone.isNotBlank()) {
             autoSavePending = true
+            pendingSendToTech = sendToTech
             vm.checkDuplicateByPhone(custPhone)
             return
         }
         // No phone, no existing customer → just save (new customer with name only)
-        doSaveNow(sendToTech = sendToTech)
+        doSaveNow(sendToTechArg = sendToTech)
     }
 
     // ── When phone-check returns no duplicate, proceed with auto-save ─────
@@ -4058,6 +4099,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 doSaveNow(forceNewCustomer = true)
             },
             onCancel = {
+                pendingSendToTech = false
                 showDuplicateSheet = false
                 vm.clearDuplicateCustomer()
                 notes = ""; address = ""; city = ""; stateCode = ""; zip = ""
