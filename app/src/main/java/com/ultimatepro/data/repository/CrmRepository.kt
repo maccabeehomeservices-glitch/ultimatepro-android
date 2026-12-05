@@ -227,6 +227,8 @@ class CrmRepository @Inject constructor(
     suspend fun deleteCustomField(id: String) = call { api.deleteCustomField(id) }
     suspend fun getJobyRules()                          = call { api.getJobyRules() }
     suspend fun updateJobyRule(id: String, data: Map<String, Any?>) = call { api.updateJobyRule(id, data) }
+    suspend fun createJobyRule(data: Map<String, Any?>) = call { api.createJobyRule(data) }   // QA#22
+    suspend fun deleteJobyRule(id: String) = call { api.deleteJobyRule(id) }   // QA#22
 
     // ── Users ─────────────────────────────────────────────────────────────
 

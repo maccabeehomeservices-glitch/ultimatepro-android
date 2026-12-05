@@ -1390,6 +1390,7 @@ data class JobyRule(
     val notify_owner: Boolean? = null,
     val dispatch_logic: String? = null,
     val sms_template: String? = null,
+    val email_subject: String? = null,   // QA#22
     val email_template: String? = null,
     val created_at: String = ""
 )

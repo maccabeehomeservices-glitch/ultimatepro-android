@@ -113,6 +113,13 @@ interface ApiService {
     @DELETE("company/job-types/{id}")
     suspend fun deleteJobType(@retrofit2.http.Path("id") id: String): Response<Map<String, Any?>>
 
+    // QA#22: rule editor
+    @POST("company/joby-rules")
+    suspend fun createJobyRule(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
+    @DELETE("company/joby-rules/{id}")
+    suspend fun deleteJobyRule(@Path("id") id: String): Response<Map<String, Any>>
+
     @PUT("company/joby-rules/{id}")
     suspend fun updateJobyRule(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 
