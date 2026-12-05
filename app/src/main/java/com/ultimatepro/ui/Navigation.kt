@@ -678,7 +678,7 @@ fun App(
                     onSent    = { navController.popBackStack() }
                 )
             }
-            composable(Route.PAYMENTS) { PaymentsScreen(onBack = { navController.popBackStack() }) }
+            composable(Route.PAYMENTS) { PaymentsScreen(onBack = { navController.popBackStack() }, onInvoice = { id -> navController.navigate("invoices/$id") }) }
             composable(Route.SECOND_CHANCE) {
                 SecondChanceScreen(onBack = { navController.popBackStack() },
                     onCustomer = { navController.navigate("customers/$it") })

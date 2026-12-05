@@ -451,7 +451,9 @@ interface ApiService {
         @Query("invoice_id")  invoiceId: String?  = null,
         @Query("customer_id") customerId: String? = null,
         @Query("status")      status: String?     = null,
-        @Query("page")        page: Int           = 1
+        @Query("page")        page: Int           = 1,
+        @Query("from")        from: String?       = null,
+        @Query("to")          to: String?         = null
     ): Response<Map<String, Any>>
 
     @POST("payments")

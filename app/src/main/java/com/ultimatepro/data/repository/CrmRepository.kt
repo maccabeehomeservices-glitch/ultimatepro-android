@@ -498,8 +498,8 @@ class CrmRepository @Inject constructor(
 
     // ── Payments ─────────────────────────────────────────────────────────
 
-    suspend fun getPayments(invoiceId: String? = null, customerId: String? = null, status: String? = null, page: Int = 1) =
-        call { api.getPayments(invoiceId, customerId, status, page) }
+    suspend fun getPayments(invoiceId: String? = null, customerId: String? = null, status: String? = null, page: Int = 1, from: String? = null, to: String? = null) =
+        call { api.getPayments(invoiceId, customerId, status, page, from, to) }
     suspend fun recordPayment(data: Map<String, Any?>)              = call { api.recordPayment(data) }
     // P2.5: scanpayCharge removed — phantom (no backend payments/scanpay/charge route, no caller).
     suspend fun createScanPayQr(invoiceId: String, amount: Double)  =

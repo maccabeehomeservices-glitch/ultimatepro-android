@@ -488,6 +488,19 @@ fun InvoiceDetailScreen(
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance Due", fontWeight = FontWeight.Bold); Text(formatMoney(i.balance_due), fontWeight = FontWeight.Bold, color = if (i.balance_due > 0) AppColors.Red else AppColors.Green) }
                 } }
+                // QA#62: payment history, same as web (GET /invoices/:id returns payments[]).
+                if (i.payments.isNotEmpty()) item { CRMCard {
+                    SectionLabel("PAYMENT HISTORY")
+                    i.payments.forEach { p ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text(p.method.replace("_", " ").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Medium)
+                                Text(com.ultimatepro.util.formatJobInstant(p.processed_at ?: p.created_at, null, "MMM d, yyyy"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(formatMoney(p.amount), color = AppColors.Green, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } }
                 // Notes
                 i.notes?.takeIf { it.isNotBlank() }?.let { notes ->
                     item { CRMCard { SectionLabel("NOTES"); Text(notes, style = MaterialTheme.typography.bodyMedium) } }
@@ -843,7 +856,12 @@ fun PaymentScreen(
         PayMethod("cash",         "Cash",           Icons.Default.AttachMoney,  Color(0xFF2e7d32)),
         PayMethod("credit_card",  "Credit Card",   Icons.Default.CreditCard,    Color(0xFF1976D2)),
         PayMethod("check",        "Check",          Icons.Default.Description,  Color(0xFF5D4037)),
-        PayMethod("venmo",        "Venmo/CashApp",  Icons.Default.PhoneAndroid, Color(0xFF6A1B9A))
+        // QA#65: one entry per server method (zelle / venmo / cashapp are separate), same list as web.
+        PayMethod("ach",          "ACH / Bank",     Icons.Default.AccountBalance, Color(0xFF00695C)),
+        PayMethod("zelle",        "Zelle",          Icons.Default.PhoneAndroid, Color(0xFF6A1B9A)),
+        PayMethod("venmo",        "Venmo",          Icons.Default.PhoneAndroid, Color(0xFF1E88E5)),
+        PayMethod("cashapp",      "Cash App",       Icons.Default.PhoneAndroid, Color(0xFF00C853)),
+        PayMethod("other",        "Other",          Icons.Default.MoreHoriz,    Color(0xFF616161))
     )
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
