@@ -767,6 +767,10 @@ interface ApiService {
     @PUT("network/connections/{id}/pause")
     suspend fun pauseConnection(@Path("id") id: String): Response<Map<String, Any>>
 
+    // QA#41: per-partner job permissions (money / edits)
+    @PUT("network/connections/{id}/partner-permissions")
+    suspend fun setPartnerPermissions(@Path("id") id: String, @Body body: Map<String, Boolean>): Response<Map<String, Any>>
+
     @POST("network/agreements")
     suspend fun proposeAgreement(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 

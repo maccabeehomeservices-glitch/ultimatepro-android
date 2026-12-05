@@ -33,6 +33,7 @@ import com.ultimatepro.domain.model.CompanySearchResult
 import com.ultimatepro.domain.model.ContractorAgreement
 import com.ultimatepro.domain.model.ContractorConnection
 import com.ultimatepro.ui.common.AppButton
+import com.ultimatepro.ui.common.AppSwitch
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.CRMCard
 import com.ultimatepro.ui.common.ErrorView
@@ -152,6 +153,16 @@ class NetworkViewModel @Inject constructor(
         }
     }
 
+    // QA#41: save one partner permission toggle, then reload the connection.
+    fun setPartnerPermission(id: String, key: String, value: Boolean) {
+        viewModelScope.launch {
+            when (val r = repo.setPartnerPermissions(id, mapOf(key to value))) {
+                is Result.Success -> { loadConnection(id); _msg.value = "Partner permissions saved" }
+                is Result.Error   -> _error.value = r.message
+            }
+        }
+    }
+
     fun pauseConnection(id: String) {
         viewModelScope.launch {
             when (val r = repo.pauseConnection(id)) {
@@ -248,7 +259,10 @@ class NetworkViewModel @Inject constructor(
             status               = (this["status"] as? String) ?: "pending",
             invitedBy            = this["invited_by"] as? String,
             latestAgreement      = la,
-            createdAt            = this["created_at"] as? String
+            createdAt            = this["created_at"] as? String,
+            partnerPermissions   = (this["my_partner_permissions"] as? Map<*, *>)
+                ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? Boolean)?.let { key to it } } }?.toMap()
+                ?: mapOf("collect_payments" to true, "edit_details" to false, "cancel_job" to false)
         )
     }
 
@@ -585,6 +599,23 @@ fun NetworkDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // ── QA#41: partner job permissions (same toggles on web) ──
+                if (c.status in listOf("active", "paused")) item {
+                    CRMCard {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel("PARTNER PERMISSIONS")
+                            Text("On jobs you send this partner. Notes, photos and job history are always allowed.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf("collect_payments" to "Collect payments", "edit_details" to "Edit job details", "cancel_job" to "Cancel the job").forEach { (key, label) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(label)
+                                    AppSwitch(checked = c.partnerPermissions[key] == true,
+                                        onCheckedChange = { v -> vm.setPartnerPermission(connectionId, key, v) })
+                                }
+                            }
+                        }
+                    }
+                }
                 // ── Connection status card ─────────────────────────────
                 item {
                     CRMCard {

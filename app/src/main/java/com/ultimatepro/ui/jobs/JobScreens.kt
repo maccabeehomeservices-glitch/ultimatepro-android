@@ -2439,11 +2439,13 @@ fun JobDetailScreen(
                 showSendToDialog = false
             },
             onSendToPartner = { partnerId ->
-                val fullPerms = mapOf(
+                // QA#41 (David 2026-12-05: match web): the server now applies this partner's
+                // setup-screen toggles; send the same conservative set web sends.
+                val perms = mapOf(
                     "collect_payments" to true, "add_notes" to true, "take_photos" to true,
-                    "edit_details" to true, "cancel_job" to true, "view_history" to true
+                    "edit_details" to false, "cancel_job" to false, "view_history" to true
                 )
-                vm.sendJobToPartner(jobId, partnerId, fullPerms)
+                vm.sendJobToPartner(jobId, partnerId, perms)
                 showSendToDialog = false
             },
             onDismiss = { showSendToDialog = false }

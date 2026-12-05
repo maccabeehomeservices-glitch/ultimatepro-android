@@ -638,6 +638,7 @@ class CrmRepository @Inject constructor(
     suspend fun inviteConnection(body: Map<String, Any?>)          = call { api.inviteConnection(body) }
     suspend fun respondConnection(id: String, action: String)      = call { api.respondConnection(id, mapOf("action" to action)) }
     suspend fun pauseConnection(id: String)                        = call { api.pauseConnection(id) }
+    suspend fun setPartnerPermissions(id: String, body: Map<String, Boolean>) = call { api.setPartnerPermissions(id, body) }   // QA#41
     suspend fun proposeAgreement(body: Map<String, Any?>)          = call { api.proposeAgreement(body) }
     suspend fun getAgreements(connectionId: String)                = call { api.getAgreements(connectionId) }
     suspend fun respondAgreement(id: String, body: Map<String, Any?>) = call { api.respondAgreement(id, body) }

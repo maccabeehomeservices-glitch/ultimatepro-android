@@ -961,7 +961,9 @@ data class ContractorConnection(
     val status: String = "pending",        // pending, active, paused, declined
     val invitedBy: String? = null,
     val latestAgreement: ContractorAgreement? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    // QA#41: what this company lets the partner do on jobs it sends (money / edits only).
+    val partnerPermissions: Map<String, Boolean> = mapOf("collect_payments" to true, "edit_details" to false, "cancel_job" to false)
 )
 
 data class SimpleConnection(
