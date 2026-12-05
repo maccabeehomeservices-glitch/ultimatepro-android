@@ -117,6 +117,9 @@ data class EstimateBuildState(
     val error: String? = null, val lineItems: List<EditableLineItem> = emptyList(),
     val notes: String = "", val terms: String = "",
     val defaultTaxRate: Double = 0.0, val taxLabel: String = "Sales Tax",
+    // QA#57: applied tax rate (null = no tax) + company tax settings
+    val appliedTax: Double? = null,
+    val taxSettings: com.ultimatepro.ui.settings.TaxSettings = com.ultimatepro.ui.settings.TaxSettings(),
     val depositRequired: Boolean = false,
     val depositType: String = "fixed",
     val depositAmount: Double = 0.0,
@@ -135,6 +138,38 @@ data class EstimateBuildState(
 @HiltViewModel
 class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
     private val _s = MutableStateFlow(EstimateBuildState()); val state = _s.asStateFlow()
+
+    // QA#57 (David 2026-12-05): "Add tax" applies the company rules to EVERY line however it
+    // was added: parts/materials taxed, labor only when Settings > Tax Rates says so, discounts
+    // never. Same as web EstimateBuilder.jsx withTax(). A collector keeps the state normalized.
+    private fun retaxLine(li: EditableLineItem, rate: Double?, labor: Boolean): EditableLineItem {
+        val r = rate ?: 0.0
+        val on = when (li.item_type) { "discount" -> false; "material", "part" -> true; else -> labor }
+        val tr = if (on) r else 0.0
+        return if (li.tax_rate == tr && li.taxable == (tr > 0)) li else li.copy(tax_rate = tr, taxable = tr > 0)
+    }
+    private fun retax(st: EstimateBuildState): EstimateBuildState {
+        val labor = st.taxSettings.laborTaxable
+        return st.copy(
+            lineItems = st.lineItems.map { retaxLine(it, st.appliedTax, labor) },
+            tiers = st.tiers.map { t -> t.copy(lineItems = t.lineItems.map { retaxLine(it, st.appliedTax, labor) }) },
+        )
+    }
+    private fun maxRate(items: List<EditableLineItem>): Double? = items.maxOfOrNull { it.tax_rate }?.takeIf { it > 0 }
+
+    init {
+        viewModelScope.launch {
+            when (val r = repo.getTaxSettings()) {
+                is Result.Success -> _s.update { it.copy(taxSettings = r.data) }
+                else -> {}
+            }
+        }
+        viewModelScope.launch {
+            _s.collect { st -> val n = retax(st); if (n != st) _s.value = n }
+        }
+    }
+
+    fun setAppliedTax(rate: Double?) { _s.update { it.copy(appliedTax = rate?.takeIf { r -> r > 0 }) } }
 
     fun loadJob(jobId: String) {
         viewModelScope.launch {
@@ -176,8 +211,10 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                             tax_rate = li.tax_rate, image_url = li.image_url,
                             pricebook_id = li.pricebook_id, price_overridden = li.price_overridden)
                     }
+                    val loadedItems = est.line_items.orEmpty().map(toEditable)
                     _s.update { it.copy(
-                        lineItems = est.line_items.orEmpty().map(toEditable), // P24LOG below
+                        appliedTax = maxRate(loadedItems),   // QA#57: same update as the lines
+                        lineItems = loadedItems, // P24LOG below
                         notes = est.notes ?: "", terms = est.terms ?: "",
                         depositRequired = est.deposit_required,
                         depositType = est.deposit_type,
@@ -202,7 +239,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                                     }
                                     crashlytics.log("GBB build-load OK: estimate=$estimateId tiers_count=${tr.data.size}")
                                     if (editableTiers.isNotEmpty()) {
-                                        _s.update { it.copy(tiers = editableTiers) }
+                                        _s.update { it.copy(tiers = editableTiers,
+                                            appliedTax = it.appliedTax ?: maxRate(editableTiers.flatMap { t -> t.lineItems })) }
                                     }
                                 }
                                 is Result.Error -> {
@@ -1137,6 +1175,7 @@ fun EstimateBuildScreen(
     // it worked). Stale picks are now cleared at NAVIGATION time (onAddFromPricebook in
     // Navigation.kt) instead, so a returned pick is always consumed by LaunchedEffect(picked).
     var showDiscount by remember { mutableStateOf(false) }
+    var showTaxPicker by remember { mutableStateOf(false) }   // QA#57
     var depositAmtText by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -1345,13 +1384,44 @@ fun EstimateBuildScreen(
             // Notes & Terms
             CRMCard { SectionLabel("NOTES"); OutlinedTextField(st.notes, { vm.setNotes(it) }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
             CRMCard { SectionLabel("TERMS"); OutlinedTextField(st.terms, { vm.setTerms(it) }, label = { Text("Terms & Conditions") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
+            // QA#57: Add tax (company rules), same as web
+            CRMCard {
+                SectionLabel("TAX")
+                val labor = st.taxSettings.laborTaxable
+                val rateName = st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name
+                Text(if (st.appliedTax == null) "No tax on this estimate"
+                     else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
+                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (st.appliedTax != null) AppButton(onClick = { vm.setAppliedTax(null) }, label = "Remove", modifier = Modifier.weight(1f))
+                    AppButton(onClick = { showTaxPicker = true }, label = if (st.appliedTax == null) "Add tax" else "Change", modifier = Modifier.weight(1f))
+                }
+            }
+            if (showTaxPicker) AlertDialog(
+                onDismissRequest = { showTaxPicker = false },
+                title = { Text("Add tax") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (st.taxSettings.rates.isEmpty()) Text("No tax rates set up yet. Add them in Settings, Tax Rates.")
+                        st.taxSettings.rates.forEach { r ->
+                            AppButton(onClick = { vm.setAppliedTax(r.rate); showTaxPicker = false },
+                                label = "${r.name}${if (r.id == st.taxSettings.defaultRateId) " (default)" else ""}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%",
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are taxed. Labor is ${if (st.taxSettings.laborTaxable) "" else "not "}taxed (Settings, Tax Rates).",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                confirmButton = { AppButton(onClick = { showTaxPicker = false }, label = "Close") },
+            )
             // Totals (standard mode only)
             if (!isGbb) {
                 CRMCard {
                     SectionLabel("SUMMARY")
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(formatMoney(vm.subtotal)) }
                     if (vm.discountTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Potential Savings", color = AppColors.Orange); Text("-${formatMoney(vm.discountTotal)}", color = AppColors.Orange) }
-                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(st.taxLabel); Text(formatMoney(vm.taxTotal)) }
+                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Tax" + (st.appliedTax?.let { " (${com.ultimatepro.ui.settings.fmtRate(it)}%)" } ?: "")); Text(formatMoney(vm.taxTotal)) }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Grand Total", fontWeight = FontWeight.Bold); Text(formatMoney(vm.grandTotal), fontWeight = FontWeight.Bold, color = AppColors.Blue, style = MaterialTheme.typography.titleMedium) }
                 }

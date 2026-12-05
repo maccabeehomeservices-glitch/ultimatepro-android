@@ -44,6 +44,7 @@ import com.ultimatepro.ui.settings.JobSourcesScreen
 import com.ultimatepro.ui.settings.RosterTechsScreen
 import com.ultimatepro.ui.settings.CustomFieldsScreen
 import com.ultimatepro.ui.settings.AilotScreen
+import com.ultimatepro.ui.settings.TaxSettingsScreen
 import com.ultimatepro.ui.settings.CompanyProfileScreen
 import com.ultimatepro.ui.settings.TeamMembersScreen
 import com.ultimatepro.ui.settings.QuickBooksScreen
@@ -135,6 +136,7 @@ object Route {
     const val TEAM_MEMBERS       = "settings/team-members"
     const val CUSTOM_FIELDS      = "settings/custom-fields"
     const val AILOT              = "settings/ailot"
+    const val TAX_SETTINGS       = "settings/tax"
     const val INTEGRATIONS       = "settings/integrations"
     const val COMPANY_PROFILE    = "settings/company-profile"
     const val TIMESHEET_REPORT   = "reports/timesheets"
@@ -306,6 +308,7 @@ fun App(
                         onOnlineBooking    = { navController.navigate(Route.ONLINE_BOOKING) },
                         onJobSources       = { navController.navigate(Route.JOB_SOURCES) },
                         onJobTypes         = { navController.navigate(Route.JOB_TYPES) },
+                        onTaxSettings      = { navController.navigate(Route.TAX_SETTINGS) },
                         onMembershipPlans  = { navController.navigate(Route.MEMBERSHIP_PLANS) },
                         onInventory        = { navController.navigate(Route.INVENTORY) },
                         onTechnicians      = { navController.navigate(Route.ROSTER_TECHS) },
@@ -368,6 +371,7 @@ fun App(
             composable(Route.CUSTOM_FIELDS) {
                 CustomFieldsScreen(onBack = { navController.popBackStack() })
             }
+            composable(Route.TAX_SETTINGS) { TaxSettingsScreen(onBack = { navController.popBackStack() }) }
             composable(Route.AILOT) {
                 AilotScreen(onBack = { navController.popBackStack() })
             }

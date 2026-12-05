@@ -226,6 +226,15 @@ class CrmRepository @Inject constructor(
     suspend fun updateCustomField(id: String, data: Map<String, Any?>) = call { api.updateCustomField(id, data) }
     suspend fun deleteCustomField(id: String) = call { api.deleteCustomField(id) }
     suspend fun getJobyRules()                          = call { api.getJobyRules() }
+    // QA#57
+    suspend fun getTaxSettings(): Result<com.ultimatepro.ui.settings.TaxSettings> = when (val r = call { api.getTaxSettings() }) {
+        is Result.Success -> Result.Success(com.ultimatepro.ui.settings.TaxSettings.fromMap(r.data))
+        is Result.Error -> r
+    }
+    suspend fun updateTaxSettings(t: com.ultimatepro.ui.settings.TaxSettings): Result<com.ultimatepro.ui.settings.TaxSettings> = when (val r = call { api.updateTaxSettings(t.toMap()) }) {
+        is Result.Success -> Result.Success(com.ultimatepro.ui.settings.TaxSettings.fromMap(r.data))
+        is Result.Error -> r
+    }
     suspend fun updateJobyRule(id: String, data: Map<String, Any?>) = call { api.updateJobyRule(id, data) }
     suspend fun createJobyRule(data: Map<String, Any?>) = call { api.createJobyRule(data) }   // QA#22
     suspend fun deleteJobyRule(id: String) = call { api.deleteJobyRule(id) }   // QA#22

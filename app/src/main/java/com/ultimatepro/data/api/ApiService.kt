@@ -94,6 +94,13 @@ interface ApiService {
     @GET("company/custom-fields")
     suspend fun getCustomFields(@Query("entity") entity: String? = null): Response<List<Map<String, Any>>>
 
+    // QA#57: tax rates per area + labor taxable
+    @GET("company/tax-settings")
+    suspend fun getTaxSettings(): Response<Map<String, Any>>
+
+    @PUT("company/tax-settings")
+    suspend fun updateTaxSettings(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
     @GET("company/joby-rules")
     suspend fun getJobyRules(): Response<List<Map<String, Any>>>
 
