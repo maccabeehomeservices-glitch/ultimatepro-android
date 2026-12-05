@@ -281,6 +281,10 @@ data class Job(
     val ad_channel_name: String? = null,
     val ad_channel_custom: String? = null,
     val resolved_commission_pct: Double? = null,
+    // QA#73: profit allocation override (same fields web edits via PUT /jobs/:id)
+    val profit_override: Boolean? = null,
+    val override_source_pct: Double? = null,
+    val override_tech_pct: Double? = null,
     val membership_id: String? = null,
     val assigned_roster_tech_id: String? = null,
     val tech_notify_method: String? = null,

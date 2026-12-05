@@ -508,6 +508,45 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch { repo.deleteJobPart(jobId, partId); loadParts(jobId) }
     }
 
+    // QA#73: inline Add Charge on Job Detail (web parity): append one line to the job's invoice.
+    fun addChargeToJobInvoice(jobId: String, invoiceId: String, name: String, qty: Double, unitPrice: Double, onDone: () -> Unit) {
+        viewModelScope.launch {
+            when (val cur = repo.getInvoice(invoiceId)) {
+                is Result.Success -> {
+                    val existing = cur.data.line_items.map { li ->
+                        mapOf("name" to li.name, "description" to li.description,
+                            "quantity" to li.quantity, "unit_price" to li.unit_price,
+                            "item_type" to li.item_type, "taxable" to li.taxable,
+                            "tax_rate" to li.tax_rate, "image_url" to li.image_url,
+                            "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
+                            "total" to li.total)
+                    }
+                    val added = mapOf("name" to name, "quantity" to qty, "unit_price" to unitPrice,
+                        "item_type" to "service", "total" to qty * unitPrice)
+                    when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existing + listOf(added)))) {
+                        is Result.Success -> { _s.update { it.copy(jobInvoice = r.data, sendToMsg = "Charge added") }; onDone() }
+                        is Result.Error   -> _s.update { it.copy(error = r.message) }
+                    }
+                }
+                is Result.Error -> _s.update { it.copy(error = cur.message) }
+            }
+        }
+    }
+
+    // QA#73: Profit Allocation edit (web parity), office roles only.
+    fun saveProfitAllocation(jobId: String, override: Boolean, sourcePct: Double?, techPct: Double?, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val body = buildMap<String, Any?> {
+                put("profit_override", override)
+                if (override) { put("override_source_pct", sourcePct); put("override_tech_pct", techPct) }
+            }
+            when (val r = repo.updateJob(jobId, body)) {
+                is Result.Success -> { loadJob(jobId); _s.update { it.copy(sendToMsg = "Profit allocation saved") }; onDone() }
+                is Result.Error   -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+
     fun createJobInvoice(jobId: String, customerId: String) {
         viewModelScope.launch {
             val r = repo.createInvoice(mapOf(
@@ -1353,6 +1392,8 @@ fun JobDetailScreen(
     val deleteSuccess by vm.deleteSuccess.collectAsState()
     val ctx = LocalContext.current
     var photoToDelete       by remember { mutableStateOf<String?>(null) }   // QA#72
+    var showAddCharge       by remember { mutableStateOf(false) }           // QA#73
+    var showProfitEdit      by remember { mutableStateOf(false) }           // QA#73
     var selectedTab         by remember { mutableStateOf(0) }
     var showStatus          by remember { mutableStateOf(false) }
     var showPaymentPrompt   by remember { mutableStateOf(false) }
@@ -1940,7 +1981,7 @@ fun JobDetailScreen(
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Total", fontWeight = FontWeight.Bold)
-                        Text(formatMoney(job.subtotal ?: 0.0), fontWeight = FontWeight.Bold, color = AppColors.Blue)
+                        Text(formatMoney(job.subtotal ?: job.line_items.sumOf { it.total }), fontWeight = FontWeight.Bold, color = AppColors.Blue)   // QA#73: detail has no subtotal
                     }
                 } }
             }
@@ -2089,6 +2130,10 @@ fun JobDetailScreen(
                                     AppButton(onClick = { onViewInvoice(jobInvoice.id) }, label = "View Invoice", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Receipt)
                                 }
                             }
+                            // QA#73: inline Add Charge to the job's invoice (web parity)
+                            if (jobInvoice != null && jobInvoice.status !in listOf("paid", "void", "voided") && job.status !in listOf("deleted", "cancelled")) {
+                                AppButton(onClick = { showAddCharge = true }, label = "+ Add Charge", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Add)
+                            }
                         }
                     }
                     // Add to Invoice button
@@ -2104,6 +2149,24 @@ fun JobDetailScreen(
                     }
                 }
             }
+            // QA#73: Profit Allocation (web parity). Money field: owner / admin / manager only.
+            if (!isTech) item { CRMCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Profit Allocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        val src = job.override_source_pct; val tech = job.override_tech_pct
+                        val line = if (job.profit_override == true && src != null && tech != null) {
+                            val sum = src + tech
+                            fun f(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.2f".format(d)
+                            if (sum > 100) "Source ${f(src)}% + Tech ${f(tech)}% = ${f(sum)}% (exceeds 100%). Adjust before completing."
+                            else "Custom split: Source ${f(src)}% · Tech ${f(tech)}% · Company ${f(100 - sum)}%"
+                        } else "Default split: from source + tech defaults"
+                        Text(line, style = MaterialTheme.typography.bodySmall,
+                            color = if (line.contains("exceeds")) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppButton(onClick = { showProfitEdit = true }, label = "Edit")
+                }
+            } }
             // Before/After photos — side by side
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2385,6 +2448,66 @@ fun JobDetailScreen(
         }
     }
     // TASK 2B: Process payment prompt when job is marked completed
+    // QA#73: Add Charge dialog (AlertDialog per house rule; quantity via QtyStepperRow)
+    if (showAddCharge && jobInvoice != null) {
+        var chName by remember { mutableStateOf("") }
+        var chQty by remember { mutableStateOf(1) }
+        var chPrice by remember { mutableStateOf("") }
+        var chSaving by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!chSaving) showAddCharge = false },
+            title = { Text("Add Charge") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(chName, { chName = it }, label = { Text("Item") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    QtyStepperRow(qty = chQty, onDecrement = { if (chQty > 1) chQty-- }, onIncrement = { chQty++ }, minQty = 1)
+                    OutlinedTextField(chPrice, { chPrice = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Unit price") },
+                        prefix = { Text("$") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                }
+            },
+            confirmButton = { TextButton(enabled = chName.isNotBlank() && !chSaving, onClick = {
+                chSaving = true
+                vm.addChargeToJobInvoice(jobId, jobInvoice.id, chName.trim(), chQty.toDouble(), chPrice.toDoubleOrNull() ?: 0.0) { showAddCharge = false }
+            }) { Text("Add") } },
+            dismissButton = { TextButton(onClick = { showAddCharge = false }) { Text("Cancel") } }
+        )
+    }
+    // QA#73: Profit Allocation editor (same rules as web: both % required when on; warn over 100%)
+    if (showProfitEdit) {
+        val jb = state.selected
+        var on by remember { mutableStateOf(jb?.profit_override == true) }
+        var srcT by remember { mutableStateOf(jb?.override_source_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
+        var techT by remember { mutableStateOf(jb?.override_tech_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
+        val sum = (srcT.toDoubleOrNull() ?: 0.0) + (techT.toDoubleOrNull() ?: 0.0)
+        val bad = on && (srcT.toDoubleOrNull() == null || techT.toDoubleOrNull() == null)
+        AlertDialog(
+            onDismissRequest = { showProfitEdit = false },
+            title = { Text("Profit Allocation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Custom split for this job")
+                        AppSwitch(checked = on, onCheckedChange = { on = it })
+                    }
+                    if (on) {
+                        OutlinedTextField(srcT, { srcT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Source %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                        OutlinedTextField(techT, { techT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Tech %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                        Text(if (sum > 100) "Source + Tech = ${"%.2f".format(sum)}% (over 100%)" else "Company keeps ${"%.2f".format(100 - sum)}%",
+                            style = MaterialTheme.typography.bodySmall, color = if (sum > 100) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("Uses the source and tech default rates.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = !bad, onClick = {
+                vm.saveProfitAllocation(jobId, on, srcT.toDoubleOrNull(), techT.toDoubleOrNull()) { showProfitEdit = false }
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { showProfitEdit = false }) { Text("Cancel") } }
+        )
+    }
     // QA#72: confirm before deleting a Before/After photo (web asks too).
     photoToDelete?.let { fn ->
         AlertDialog(
