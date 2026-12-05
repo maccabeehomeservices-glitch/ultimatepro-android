@@ -168,7 +168,7 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
                 OutlinedTextField(s.commissionPct,{vm.update{copy(commissionPct=it)}},label={Text("Commission (%)")},singleLine=true,modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
             }
             val rH=s.hourlyRate.toDoubleOrNull()?:0.0;val rC=s.commissionPct.toDoubleOrNull()?:0.0
-            val desc=when{rH>0&&rC==0.0->"✓ Hourly: earns \$${"%.2f".format(rH)}/hr";rC>0&&rH==0.0->"✓ Commission: earns ${rC.toInt()}% of net profit";rH>0&&rC>0->"⚠️ Both set — commission takes priority";else->"No rate set — tech earns \$0"}
+            val desc=when{rH>0&&rC==0.0->"✓ Hourly: earns \$${"%.2f".format(rH)}/hr";rC>0&&rH==0.0->"✓ Commission: earns ${rC.toBigDecimal().stripTrailingZeros().toPlainString()}% of net profit";rH>0&&rC>0->"⚠️ Both set — commission takes priority";else->"No rate set — tech earns \$0"}
             Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(.07f))){Text(desc,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(12.dp))}
         } else {
             SectionLabel("SUBCONTRACTOR RATE")

@@ -1,6 +1,7 @@
 package com.ultimatepro.ui.customers
 
 import com.ultimatepro.util.formatPhone
+import com.ultimatepro.util.formatDateOnly
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -464,7 +465,7 @@ fun CustomerDetailScreen(
                     }
                     extraPhones.forEach { contact ->
                         ContactDetailRow(
-                            value = contact.value,
+                            value = formatPhone(contact.value),
                             label = contact.label?.replaceFirstChar { it.uppercase() },
                             actionIcon = Icons.Default.Phone,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.value}"))) },
@@ -1282,7 +1283,7 @@ private fun MembershipRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             mem.nextJobDate?.let {
-                Text("Next: $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Next: ${formatDateOnly(it)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         StatusBadge(
