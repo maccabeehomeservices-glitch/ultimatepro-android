@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.animation.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -861,6 +862,8 @@ private fun ScaffoldWithNav(navController: NavHostController, current: String,
             }
         }
     }) { padding ->
-        androidx.compose.foundation.layout.Box(Modifier.padding(padding)) { content() }
+        // QA#27: consume the insets this outer Scaffold already padded, so each screen's own TopAppBar
+        // does not add the status-bar height a second time (the blank band above every tab title).
+        androidx.compose.foundation.layout.Box(Modifier.padding(padding).consumeWindowInsets(padding)) { content() }
     }
 }
