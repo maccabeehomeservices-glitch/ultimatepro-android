@@ -98,6 +98,7 @@ data class User(
     // Emergency
     val emergency_name: String? = null,
     val emergency_phone: String? = null,
+    val internal_notes: String? = null,      // QA#44 (server column 0045)
     // Granular permissions overrides (Phase 1: stored; null = use role template).
     val permissions: Map<String, String>? = null,
     val last_login: String? = null,

@@ -152,12 +152,14 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    BadgedBox(
-                        badge = {
-                            if (notifUnread > 0) Badge { Text(if (notifUnread > 99) "99+" else notifUnread.toString()) }
-                        }
-                    ) {
-                        IconButton(onClick = onNotifications) {
+                    // QA#27: the badge sits on the bell icon itself (BadgedBox inside the 48dp
+                    // touch target), not on the corner of the touch target.
+                    IconButton(onClick = onNotifications) {
+                        BadgedBox(
+                            badge = {
+                                if (notifUnread > 0) Badge { Text(if (notifUnread > 99) "99+" else notifUnread.toString()) }
+                            }
+                        ) {
                             Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_bell), "Notifications")
                         }
                     }

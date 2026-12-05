@@ -48,7 +48,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
 
     fun load(userId:String){viewModelScope.launch{_s.update{it.copy(loading=true)}
         when(val r=repo.getUser(userId)){
-            is Result.Success->{val u=r.data; _s.update{it.copy(firstName=u.first_name,lastName=u.last_name,email=u.email,phone=u.phone?:"",phone2=u.phone2?:"",address=u.address?:"",city=u.city?:"",stateCode=u.state?:"",zip=u.zip?:"",emergencyName=u.emergency_name?:"",emergencyPhone=u.emergency_phone?:"",workerType=u.worker_type?:"employee",materialPolicy=u.material_policy?:"company_supplied",commissionPct=u.commission_pct.toString(),hourlyRate=u.hourly_rate.toString(),subPct=u.sub_pct.toString(),preferredPay=u.preferred_pay_method?:"check")}}
+            is Result.Success->{val u=r.data; _s.update{it.copy(firstName=u.first_name,lastName=u.last_name,email=u.email,phone=u.phone?:"",phone2=u.phone2?:"",address=u.address?:"",city=u.city?:"",stateCode=u.state?:"",zip=u.zip?:"",emergencyName=u.emergency_name?:"",emergencyPhone=u.emergency_phone?:"",workerType=u.worker_type?:"employee",materialPolicy=u.material_policy?:"company_supplied",commissionPct=u.commission_pct.toString(),hourlyRate=u.hourly_rate.toString(),subPct=u.sub_pct.toString(),preferredPay=u.preferred_pay_method?:"check",internalNotes=u.internal_notes?:"")}}
             is Result.Error->_s.update{it.copy(loading=false,error=r.message)}
         }
         // QA#44: GET /users/:id doesn't return the pay fields; read them from the pay route.
