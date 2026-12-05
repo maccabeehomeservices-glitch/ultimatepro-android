@@ -860,6 +860,83 @@ data class DepositStatusResponse(
     val amount:               Double  = 0.0
 )
 
+// ─── Branded Email Alias (P3.10) ──────────────────────────────────────────
+// Company's <slug>@ultimatepro.pro claim in the shared namespace. All fields
+// nullable — alias/address are null when the company has not claimed one.
+data class EmailAlias(
+    val alias:   String? = null,
+    val address: String? = null,   // <slug>@ultimatepro.pro
+    val domain:  String? = null
+)
+
+// Live availability probe result for a candidate slug. reason (when unavailable):
+// required | length | format | reserved | taken | cooldown.
+data class EmailAliasCheck(
+    val available: Boolean = false,
+    val reason:    String? = null,
+    val slug:      String? = null,
+    val address:   String? = null
+)
+
+// ─── BYO Sender Email (P3.10 Tier 2) ──────────────────────────────────────
+// Company's own verified sending identity (SendGrid single-sender). status:
+// none | pending | verified. `message` is the success hint returned by POST;
+// `error`/`reason` are populated when the POST is rejected (reason: format |
+// address_required | sendgrid | no_key).
+data class EmailSender(
+    val email:    String? = null,
+    val name:     String? = null,
+    val verified: Boolean = false,
+    val status:   String? = null,
+    val message:  String? = null,
+    val error:    String? = null,
+    val reason:   String? = null
+)
+
+// ─── Dedicated Phone Number (P3.5, Twilio self-serve) ─────────────────────
+// A company's own number for calls + texts. status: none | subaccount |
+// number_selected | active. `configured` false → provisioning not available.
+// No money is spent from the app: SELECT only PREPARES the purchase; the actual
+// buy is platform-approved off-app.
+data class PhoneProvision(
+    val status:          String?  = null,
+    val subaccount:      Boolean  = false,
+    val number:          String?  = null,   // the active, purchased number
+    val selected_number: String?  = null,   // a prepared (pending) selection
+    val a2p_status:      String?  = null,
+    val configured:      Boolean  = false
+)
+
+// One available local number returned by the area-code search.
+data class PhoneNumberOption(
+    val phoneNumber:  String? = null,
+    val friendlyName: String? = null,
+    val locality:     String? = null,
+    val region:       String? = null
+)
+
+// Area-code search result: candidate numbers + the recurring monthly price.
+data class PhoneSearch(
+    val numbers:           List<PhoneNumberOption> = emptyList(),
+    val monthly_price_usd: Double? = null
+)
+
+// SELECT (prepare purchase) result — records the choice; spends nothing.
+data class PhoneSelect(
+    val selected_number:   String? = null,
+    val monthly_price_usd: Double? = null,
+    val status:            String? = null,
+    val message:           String? = null
+)
+
+// Per-subaccount usage metering for the active number (this month).
+data class PhoneUsage(
+    val subaccount: Boolean = false,
+    val sms:        Int     = 0,
+    val calls:      Int     = 0,
+    val cost_usd:   Double  = 0.0
+)
+
 // ─── Contractor Network ───────────────────────────────────────────────────
 
 data class ContractorAgreement(

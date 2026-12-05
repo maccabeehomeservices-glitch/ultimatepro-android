@@ -1,5 +1,8 @@
 ﻿package com.ultimatepro.ui.phone
 
+import com.ultimatepro.util.asDouble
+import com.ultimatepro.util.asInt
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.*
@@ -88,11 +91,11 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
                             first_name        = m["first_name"]?.toString() ?: "",
                             last_name         = m["last_name"]?.toString() ?: "",
                             color             = m["color"]?.toString() ?: "#1565C0",
-                            total_calls       = (m["total_calls"] as? Number)?.toInt() ?: 0,
-                            booked_calls      = (m["booked_calls"] as? Number)?.toInt() ?: 0,
-                            missed_calls      = (m["missed_calls"] as? Number)?.toInt() ?: 0,
-                            booking_rate_pct  = (m["booking_rate_pct"] as? Number)?.toDouble(),
-                            avg_duration_sec  = (m["avg_duration_sec"] as? Number)?.toInt(),
+                            total_calls       = m["total_calls"].asInt() ?: 0,
+                            booked_calls      = m["booked_calls"].asInt() ?: 0,
+                            missed_calls      = m["missed_calls"].asInt() ?: 0,
+                            booking_rate_pct  = m["booking_rate_pct"].asDouble(),
+                            avg_duration_sec  = m["avg_duration_sec"].asInt(),
                         )
                     })}
                 }
@@ -208,15 +211,18 @@ fun PhoneScreen(
     }
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text("Phone System", fontWeight = FontWeight.Bold) },
             actions = {
                 IconButton(onClick = onQueue) {
                     BadgedBox(badge = {}) { Icon(Icons.Default.LiveTv, "Live Queue") }
                 }
-                IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, null) }
+                IconButton(onClick = { vm.load() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
             }
         )
+        ShineHairline()
+        }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
 
@@ -331,7 +337,8 @@ private fun CsrStatsTab(stats: List<CsrStats>) {
             val color = try { Color(android.graphics.Color.parseColor(csr.color)) } catch (e: Exception) { AppColors.Blue }
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AvatarCircle(csr.fullName.take(2), color)
+                    // QA#17: initials of first + last name (was the first 2 letters: "Jo" for John Smith)
+                    AvatarCircle(csr.fullName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "?" }, color)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(csr.fullName, fontWeight = FontWeight.SemiBold)
@@ -392,11 +399,14 @@ fun SecondChanceScreen(
     val context = LocalContext.current
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text("Second Chance Leads", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-            actions = { IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, null) } }
+            actions = { IconButton(onClick = { vm.load() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) } }
         )
+        ShineHairline()
+        }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
 
@@ -486,28 +496,13 @@ private fun SecondChanceCard(
             if (lead.status == "new" || lead.status == "assigned") {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = onCallBack, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        Icon(Icons.Default.Phone, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Call", fontSize = 12.sp)
-                    }
-                    Button(onClick = onSendSms, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Purple),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        Icon(Icons.Default.Sms, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("SMS", fontSize = 12.sp)
-                    }
-                    OutlinedButton(onClick = onBook, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        Text("Booked", fontSize = 12.sp)
-                    }
-                    OutlinedButton(onClick = onLost, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        Text("Lost", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                    }
+                    AppButton(onClick = onCallBack, label = "Call", modifier = Modifier.weight(1f),
+                        leadingIcon = Icons.Default.Phone)
+                    AppButton(onClick = onSendSms, label = "SMS", modifier = Modifier.weight(1f),
+                        leadingIcon = Icons.Default.Sms)
+                    AppButton(onClick = onBook, label = "Booked", modifier = Modifier.weight(1f))
+                    AppButton(onClick = onLost, label = "Lost", modifier = Modifier.weight(1f),
+                        labelColor = AppColors.Red)
                 }
             }
         }
@@ -525,11 +520,14 @@ fun LiveQueueScreen(onBack: () -> Unit, vm: PhoneViewModel = hiltViewModel()) {
     LaunchedEffect(Unit) { vm.loadLiveQueue() }
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text("Live Call Queue", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-            actions = { IconButton(onClick = { vm.loadLiveQueue() }) { Icon(Icons.Default.Refresh, null) } }
+            actions = { IconButton(onClick = { vm.loadLiveQueue() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) } }
         )
+        ShineHairline()
+        }
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -712,6 +710,7 @@ fun SmsThreadScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
+            Column {
             TopAppBar(
                 title = {
                     Column {
@@ -723,6 +722,8 @@ fun SmsThreadScreen(
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
             )
+            ShineHairline()
+            }
         },
         bottomBar = {
             Row(
@@ -794,15 +795,12 @@ fun SmsMessagesList(
             }
         }
         if (onOpenThread != null && conversationId != null) {
-            Button(
+            AppButton(
                 onClick  = { onOpenThread(conversationId) },
+                label    = "Open Conversation",
                 modifier = Modifier.fillMaxWidth().padding(12.dp).height(48.dp),
-                shape    = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.Sms, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Open Conversation", fontWeight = FontWeight.Bold)
-            }
+                leadingIcon = Icons.Default.Sms
+            )
         }
     }
 }

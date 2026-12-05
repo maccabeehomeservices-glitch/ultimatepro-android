@@ -99,7 +99,7 @@ fun SettingsScreen(
     val notifNewBookings   by (notifPrefs?.newBookings   ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
     val notifEstimates     by (notifPrefs?.estimateSigned ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
 
-    Scaffold(topBar = { TopAppBar(title = { Text("More", fontWeight = FontWeight.Bold) }) }) { padding ->
+    Scaffold(topBar = { Column { TopAppBar(title = { Text("More", fontWeight = FontWeight.Bold) }); ShineHairline() } }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(8.dp))
 
@@ -191,7 +191,7 @@ fun SettingsScreen(
 
             // ── My UltimatePro ID ──────────────────────────────────────────
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text("MY ULTRAPRO ID", style = MaterialTheme.typography.labelSmall,
+                Text("ULTIMATEPRO ID", style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold, color = AppColors.Blue,
                     letterSpacing = 0.6.sp,
                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp))

@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.util.asInt
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,7 +19,9 @@ import androidx.lifecycle.viewModelScope
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.JobyRule
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppSwitch
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,7 +107,7 @@ class AilotViewModel @Inject constructor(private val repo: CrmRepository) : View
             trigger_event   = m["trigger_event"] as? String ?: "",
             type            = m["type"] as? String ?: "",
             active          = m["active"] as? Boolean ?: true,
-            delay_minutes   = (m["delay_minutes"] as? Number)?.toInt() ?: 0,
+            delay_minutes   = m["delay_minutes"].asInt() ?: 0,
             notify_customer = m["notify_customer"] as? Boolean,
             notify_tech     = m["notify_tech"] as? Boolean,
             notify_owner    = m["notify_owner"] as? Boolean,
@@ -127,21 +131,24 @@ fun AilotScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("⚡ Ailot", fontWeight = FontWeight.SemiBold)
-                        Text("Smart Automation Rules", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("⚡ Ailot", fontWeight = FontWeight.SemiBold)
+                            Text("Smart Automation Rules", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
+                    },
+                    actions = {
+                        IconButton(onClick = { vm.load() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), "Refresh") }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
-                },
-                actions = {
-                    IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, "Refresh") }
-                }
-            )
+                )
+                ShineHairline()
+            }
         }
     ) { padding ->
         when {
@@ -152,7 +159,7 @@ fun AilotScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state.error!!, color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { vm.load() }) { Text("Retry") }
+                    AppButton(onClick = { vm.load() }, label = "Retry")
                 }
             }
             state.rules.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {

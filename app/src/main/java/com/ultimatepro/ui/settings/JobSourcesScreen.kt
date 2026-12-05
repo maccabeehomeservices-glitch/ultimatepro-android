@@ -25,8 +25,10 @@ import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.AdChannel
 import com.ultimatepro.domain.model.CommissionRule
 import com.ultimatepro.domain.model.JobSource
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppSwitch
 import com.ultimatepro.ui.common.AppColors
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -197,10 +199,13 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Job Sources", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Job Sources", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
+                )
+                ShineHairline()
+            }
         },
         floatingActionButton = {
             if (selectedTab == 0) {
@@ -397,7 +402,7 @@ private fun SourceContactCard(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (contact.profitAllocationPct > 0) {
-                    Text("${contact.profitAllocationPct.toInt()}% profit allocation",
+                    Text("${jsPct(contact.profitAllocationPct)}% profit allocation",
                         style = MaterialTheme.typography.labelSmall, color = AppColors.Green)
                 }
             }
@@ -443,15 +448,12 @@ private fun AdChannelsTab(
         item {
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                OutlinedButton(
+                AppButton(
                     onClick = onAddCustom,
+                    label = "Add Custom Channel",
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Custom Channel")
-                }
+                    leadingIcon = Icons.Default.Add
+                )
             }
         }
     }
@@ -472,7 +474,7 @@ private fun AddEditContactDialog(
     var company      by remember(initial) { mutableStateOf(initial?.companyName ?: "") }
     var phone        by remember(initial) { mutableStateOf(initial?.phone ?: "") }
     var email        by remember(initial) { mutableStateOf(initial?.email ?: "") }
-    var profitPct    by remember(initial) { mutableStateOf(initial?.profitAllocationPct?.toString() ?: "0") }
+    var profitPct    by remember(initial) { mutableStateOf(initial?.profitAllocationPct?.let { jsPct(it) } ?: "0") }
     var sendUpdates  by remember(initial) { mutableStateOf(initial?.sendUpdates ?: true) }
     var sendClosings by remember(initial) { mutableStateOf(initial?.sendClosings ?: true) }
     var notes        by remember(initial) { mutableStateOf(initial?.notes ?: "") }
@@ -575,7 +577,7 @@ private fun CommissionRulesTab(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         if (defaultRule != null) {
-                            Text("Tech keeps ${defaultRule.techCommissionPct.toInt()}%",
+                            Text("Tech keeps ${jsPct(defaultRule.techCommissionPct)}%",
                                 fontWeight = FontWeight.SemiBold)
                             Text("Applied to all jobs with no specific source rule",
                                 style = MaterialTheme.typography.bodySmall,
@@ -642,7 +644,7 @@ private fun CommissionRulesTab(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(sourceName, fontWeight = FontWeight.SemiBold)
-                            Text("Tech keeps ${rule.techCommissionPct.toInt()}%",
+                            Text("Tech keeps ${jsPct(rule.techCommissionPct)}%",
                                 style = MaterialTheme.typography.bodySmall, color = AppColors.Purple)
                             rule.notes?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall,
@@ -689,7 +691,7 @@ private fun CommissionRuleDialog(
     var applyTo      by remember(initial) { mutableIntStateOf(initApplyTo) }
     var sourceId     by remember(initial) { mutableStateOf(initial?.jobSourceId ?: "") }
     var channelId    by remember(initial) { mutableStateOf(initial?.adChannelId ?: "") }
-    var pctText      by remember(initial) { mutableStateOf(initial?.techCommissionPct?.toInt()?.toString() ?: "") }
+    var pctText      by remember(initial) { mutableStateOf(initial?.techCommissionPct?.let { jsPct(it) } ?: "") }  // QA#46: keep decimals
     var notes        by remember(initial) { mutableStateOf(initial?.notes ?: "") }
     var contactOpen  by remember { mutableStateOf(false) }
     var channelOpen  by remember { mutableStateOf(false) }
@@ -813,3 +815,6 @@ private fun CommissionRuleDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+// QA#46: 12.5 -> "12.5", 40.0 -> "40" (was toInt(): decimals were cut off)
+private fun jsPct(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

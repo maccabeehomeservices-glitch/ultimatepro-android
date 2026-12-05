@@ -90,28 +90,10 @@ class MembershipViewModel @Inject constructor(
             is Result.Success -> {
                 android.util.Log.d("MembershipVM", "createCustomerMembership success id=${result.data.id}")
                 loadCustomerMemberships(customerId)
-                var jobsCreated = 0
-                val jobTitle = "$planName — Membership Service"
-                val jobNotes = "Auto-created from membership plan assignment"
-                val j1 = repo.createJob(buildMap {
-                    put("customer_id", customerId)
-                    put("title", jobTitle)
-                    put("status", "scheduled")
-                    put("notes", jobNotes)
-                    if (startDate != null) put("scheduled_start", startDate)
-                })
-                if (j1 is Result.Success) jobsCreated++
-                if (!renewalDate.isNullOrBlank()) {
-                    val j2 = repo.createJob(buildMap {
-                        put("customer_id", customerId)
-                        put("title", "$jobTitle (Renewal)")
-                        put("status", "scheduled")
-                        put("notes", "$jobNotes (renewal)")
-                        put("scheduled_start", renewalDate)
-                    })
-                    if (j2 is Result.Success) jobsCreated++
-                }
-                onDone(true, jobsCreated)
+                // QA#37: enrolling no longer auto-creates job(s). It made a "scheduled" job with no
+                // date (and a second one for the renewal) on every enrolment; web never did. Service
+                // jobs come from "Schedule next" (POST /memberships/:id/create-next-job), same as web.
+                onDone(true, 0)
             }
             is Result.Error -> {
                 android.util.Log.e("MembershipVM", "createCustomerMembership failed: ${result.message} (code ${result.code})")

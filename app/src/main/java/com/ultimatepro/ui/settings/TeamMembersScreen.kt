@@ -29,6 +29,7 @@ import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.User
 import com.ultimatepro.ui.common.AppColors
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -221,19 +222,22 @@ fun TeamMembersScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Team Members", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            Column {
+                TopAppBar(
+                    title = { Text("Team Members", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showAdd = true }) {
+                            Icon(Icons.Default.PersonAdd, "Add member")
+                        }
                     }
-                },
-                actions = {
-                    IconButton(onClick = { showAdd = true }) {
-                        Icon(Icons.Default.PersonAdd, "Add member")
-                    }
-                }
-            )
+                )
+                ShineHairline()
+            }
         },
         snackbarHost = {
             s.snack?.let { msg ->
@@ -244,7 +248,7 @@ fun TeamMembersScreen(
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (s.snackError) Color(0xFFDC2626) else Color(0xFF16A34A)
+                            containerColor = if (s.snackError) MaterialTheme.colorScheme.error else AppColors.Green
                         )
                     ) {
                         Text(msg, color = Color.White,
@@ -361,10 +365,10 @@ private fun UserCard(
     onReactivate: () -> Unit,
 ) {
     val roleColor = when (user.role) {
-        "owner"      -> Color(0xFF7C3AED)
+        "owner"      -> AppColors.Purple
         "admin"      -> AppColors.Blue
-        "manager"    -> Color(0xFF16A34A)
-        "technician" -> Color(0xFFD97706)
+        "manager"    -> AppColors.Green
+        "technician" -> AppColors.Orange
         "dispatcher" -> Color(0xFF4338CA)
         else         -> MaterialTheme.colorScheme.onSurfaceVariant
     }

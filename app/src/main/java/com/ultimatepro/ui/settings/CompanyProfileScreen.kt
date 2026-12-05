@@ -32,8 +32,15 @@ import coil.compose.AsyncImage
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.Company
+import com.ultimatepro.domain.model.PhoneNumberOption
+import com.ultimatepro.domain.model.PhoneUsage
+import com.ultimatepro.domain.model.canUi
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -61,7 +68,43 @@ data class CompanyProfileState(
     val ucmId:         String   = "",
     val snack:         String?  = null,
     val snackError:    Boolean  = false,
+    // ── P3.10 branded email alias (<slug>@ultimatepro.pro) ──
+    val canManageAlias: Boolean  = false,
+    val aliasLoading:   Boolean  = true,
+    val aliasCurrent:   String?  = null,    // claimed slug, null if none
+    val aliasAddress:   String?  = null,    // current <slug>@ultimatepro.pro
+    val aliasEditing:   Boolean  = false,   // field open (re-opened via Edit)
+    val aliasInput:     String   = "",      // brand name being typed
+    val aliasChecking:  Boolean  = false,   // debounced probe in flight
+    val aliasAvailable: Boolean? = null,    // null = not yet checked
+    val aliasReason:    String?  = null,    // reason code when unavailable
+    val aliasBusy:      Boolean  = false,   // claim / remove in progress
+    val showAliasRemove: Boolean = false,   // confirm-release dialog
+    // ── P3.10 Tier 2: BYO sender email (verify your own address) ──
+    val senderLoading:   Boolean = true,
+    val senderStatus:    String  = "none",  // none | pending | verified
+    val senderEmail:     String? = null,    // pending/verified address on file
+    val senderInput:     String  = "",      // email being typed (status none)
+    val senderBusy:      Boolean = false,   // verify / refresh / remove in progress
+    val showSenderRemove: Boolean = false,  // confirm-remove dialog
+    // ── P3.5 dedicated phone number (Twilio self-serve; no money spent here) ──
+    val canManagePhone:  Boolean = false,   // team_settings:full gate for phone actions
+    val phoneLoading:    Boolean = true,
+    val phoneConfigured: Boolean = true,    // false → provisioning unavailable, hide section
+    val phoneStatus:     String  = "none",  // none | subaccount | number_selected | active
+    val phoneNumber:     String? = null,    // the active, purchased number
+    val phoneSelected:   String? = null,    // a prepared (pending) selection
+    val phonePriceUsd:   Double? = null,    // monthly price (from search/select)
+    val phoneAreaCode:   String  = "",      // 3-digit search box
+    val phoneSearching:  Boolean = false,   // search in flight
+    val phoneSearched:   Boolean = false,   // a search has completed (show results/empty)
+    val phoneResults:    List<PhoneNumberOption> = emptyList(),
+    val phoneBusy:       Boolean = false,   // select / reset in progress
+    val phoneSelecting:  String? = null,    // phoneNumber whose Select button is spinning
+    val phoneUsage:      PhoneUsage? = null,// this-month usage (active state)
 )
+
+const val ALIAS_DOMAIN_SUFFIX = "@ultimatepro.pro"
 
 @HiltViewModel
 class CompanyProfileViewModel @Inject constructor(
@@ -71,7 +114,10 @@ class CompanyProfileViewModel @Inject constructor(
     private val _s = MutableStateFlow(CompanyProfileState())
     val state = _s.asStateFlow()
 
-    init { load() }
+    // P3.10: cancel/restart the availability probe on every keystroke (debounce).
+    private var aliasCheckJob: Job? = null
+
+    init { load(); loadAlias(); loadSenderEmail(); loadPhone() }
 
     fun load() {
         viewModelScope.launch {
@@ -162,6 +208,304 @@ class CompanyProfileViewModel @Inject constructor(
     }
 
     fun clearSnack() = _s.update { it.copy(snack = null) }
+
+    // ── P3.10 branded email alias ───────────────────────────────────────────
+
+    fun loadAlias() {
+        viewModelScope.launch {
+            _s.update { it.copy(aliasLoading = true) }
+            // Same gate the settings nav uses for company/team management.
+            val canManage = canUi(repo.getStoredRole(), repo.getStoredPermissions(), "team_settings", "full")
+            when (val r = repo.getEmailAlias()) {
+                is Result.Success -> _s.update { it.copy(
+                    aliasLoading   = false,
+                    canManageAlias = canManage,
+                    aliasCurrent   = r.data.alias,
+                    aliasAddress   = r.data.address,
+                    aliasEditing   = false,
+                    aliasInput     = "",
+                    aliasAvailable = null,
+                    aliasReason    = null,
+                )}
+                is Result.Error -> _s.update { it.copy(aliasLoading = false, canManageAlias = canManage) }
+            }
+        }
+    }
+
+    fun onAliasInput(value: String) {
+        // Shared namespace is lowercase; normalize as they type so the preview + claim match.
+        val v = value.lowercase().trim()
+        _s.update { it.copy(aliasInput = v) }
+        aliasCheckJob?.cancel()
+        if (v.isBlank()) {
+            _s.update { it.copy(aliasChecking = false, aliasAvailable = null, aliasReason = null) }
+            return
+        }
+        aliasCheckJob = viewModelScope.launch {
+            _s.update { it.copy(aliasChecking = true, aliasAvailable = null, aliasReason = null) }
+            delay(400)
+            when (val r = repo.checkEmailAlias(v)) {
+                is Result.Success -> _s.update { it.copy(
+                    aliasChecking  = false,
+                    aliasAvailable = r.data.available,
+                    aliasReason    = r.data.reason,
+                )}
+                is Result.Error -> _s.update { it.copy(aliasChecking = false, aliasAvailable = null, aliasReason = null) }
+            }
+        }
+    }
+
+    fun startEditAlias() = _s.update {
+        // Pre-fill with the current slug so the owner can tweak it; availability re-checks on change.
+        it.copy(aliasEditing = true, aliasInput = it.aliasCurrent ?: "", aliasChecking = false, aliasAvailable = null, aliasReason = null)
+    }
+
+    fun cancelEditAlias() {
+        aliasCheckJob?.cancel()
+        _s.update { it.copy(aliasEditing = false, aliasInput = "", aliasChecking = false, aliasAvailable = null, aliasReason = null) }
+    }
+
+    fun claimAlias() {
+        val slug = _s.value.aliasInput.trim()
+        if (slug.isBlank()) return
+        aliasCheckJob?.cancel()
+        viewModelScope.launch {
+            _s.update { it.copy(aliasBusy = true, aliasChecking = false) }
+            when (val r = repo.setEmailAlias(slug)) {
+                is Result.Success -> _s.update { it.copy(
+                    aliasBusy      = false,
+                    aliasCurrent   = r.data.alias,
+                    aliasAddress   = r.data.address,
+                    aliasEditing   = false,
+                    aliasInput     = "",
+                    aliasAvailable = null,
+                    aliasReason    = null,
+                    snack          = "Branded email set!",
+                    snackError     = false,
+                )}
+                is Result.Error -> _s.update { it.copy(aliasBusy = false, snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun removeAlias() {
+        viewModelScope.launch {
+            _s.update { it.copy(aliasBusy = true, showAliasRemove = false) }
+            when (val r = repo.deleteEmailAlias()) {
+                is Result.Success -> _s.update { it.copy(
+                    aliasBusy      = false,
+                    aliasCurrent   = null,
+                    aliasAddress   = null,
+                    aliasEditing   = false,
+                    aliasInput     = "",
+                    aliasAvailable = null,
+                    aliasReason    = null,
+                    snack          = "Branded email released",
+                    snackError     = false,
+                )}
+                is Result.Error -> _s.update { it.copy(aliasBusy = false, snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun setAliasRemoveDialog(show: Boolean) = _s.update { it.copy(showAliasRemove = show) }
+
+    // ── P3.10 Tier 2: BYO sender email ──────────────────────────────────────
+
+    fun loadSenderEmail() {
+        viewModelScope.launch {
+            _s.update { it.copy(senderLoading = true) }
+            when (val r = repo.getSenderEmail()) {
+                is Result.Success -> _s.update { it.copy(
+                    senderLoading = false,
+                    senderStatus  = r.data.status ?: "none",
+                    senderEmail   = r.data.email,
+                    senderInput   = "",
+                )}
+                is Result.Error -> _s.update { it.copy(senderLoading = false) }
+            }
+        }
+    }
+
+    fun onSenderInput(value: String) = _s.update { it.copy(senderInput = value.trim()) }
+
+    fun verifySenderEmail() {
+        val email = _s.value.senderInput.trim()
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            _s.update { it.copy(senderBusy = true) }
+            when (val r = repo.setSenderEmail(email)) {
+                is Result.Success -> _s.update { it.copy(
+                    senderBusy   = false,
+                    senderStatus = r.data.status ?: "pending",
+                    senderEmail  = r.data.email ?: email,
+                    snack        = r.data.message ?: "Verification email sent — check your inbox.",
+                    snackError   = false,
+                )}
+                is Result.Error -> _s.update { it.copy(
+                    senderBusy = false,
+                    snack      = senderErrorText(r.code, r.reason, r.message),
+                    snackError = true,
+                )}
+            }
+        }
+    }
+
+    fun refreshSenderStatus() {
+        viewModelScope.launch {
+            _s.update { it.copy(senderBusy = true) }
+            when (val r = repo.getSenderEmailStatus()) {
+                is Result.Success -> _s.update { it.copy(
+                    senderBusy   = false,
+                    senderStatus = r.data.status ?: "none",
+                    senderEmail  = r.data.email,
+                    snack        = if (r.data.status == "verified")
+                        "Verified! Emails now send from ${r.data.email ?: "your address"}."
+                    else "Not confirmed yet — click the link in the email, then Refresh.",
+                    snackError   = false,
+                )}
+                is Result.Error -> _s.update { it.copy(senderBusy = false, snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun removeSenderEmail() {
+        viewModelScope.launch {
+            _s.update { it.copy(senderBusy = true, showSenderRemove = false) }
+            when (val r = repo.deleteSenderEmail()) {
+                is Result.Success -> _s.update { it.copy(
+                    senderBusy   = false,
+                    senderStatus = "none",
+                    senderEmail  = null,
+                    senderInput  = "",
+                    snack        = "Sender email removed",
+                    snackError   = false,
+                )}
+                is Result.Error -> _s.update { it.copy(senderBusy = false, snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun setSenderRemoveDialog(show: Boolean) = _s.update { it.copy(showSenderRemove = show) }
+
+    // ── P3.5 dedicated phone number (Twilio self-serve) ─────────────────────
+    // Nothing here spends money: SELECT only PREPARES the purchase; the actual
+    // buy is platform-approved off-app, so the UI ends at "pending activation".
+
+    fun loadPhone() {
+        viewModelScope.launch {
+            _s.update { it.copy(phoneLoading = true) }
+            // Same gate the alias/sender controls use for company management.
+            val canManage = canUi(repo.getStoredRole(), repo.getStoredPermissions(), "team_settings", "full")
+            when (val r = repo.getPhoneProvision()) {
+                is Result.Success -> {
+                    val d = r.data
+                    _s.update { it.copy(
+                        phoneLoading    = false,
+                        canManagePhone  = canManage,
+                        phoneConfigured = d.configured,
+                        phoneStatus     = d.status ?: "none",
+                        phoneNumber     = d.number,
+                        phoneSelected   = d.selected_number,
+                    )}
+                    if (d.configured && d.status == "active") loadPhoneUsage()
+                }
+                is Result.Error -> _s.update { it.copy(phoneLoading = false, canManagePhone = canManage) }
+            }
+        }
+    }
+
+    fun onPhoneAreaCode(value: String) = _s.update {
+        // Digits only, max 3 — matches the server's 3-digit area-code rule.
+        it.copy(phoneAreaCode = value.filter { c -> c.isDigit() }.take(3))
+    }
+
+    fun searchPhoneNumbers() {
+        val ac = _s.value.phoneAreaCode.trim()
+        if (ac.length != 3) {
+            _s.update { it.copy(snack = "Enter a 3-digit area code", snackError = true) }
+            return
+        }
+        viewModelScope.launch {
+            _s.update { it.copy(phoneSearching = true, phoneSearched = false, phoneResults = emptyList()) }
+            when (val r = repo.searchPhoneNumbers(ac)) {
+                is Result.Success -> _s.update { it.copy(
+                    phoneSearching = false,
+                    phoneSearched  = true,
+                    phoneResults   = r.data.numbers,
+                    phonePriceUsd  = r.data.monthly_price_usd ?: it.phonePriceUsd,
+                )}
+                is Result.Error -> _s.update { it.copy(
+                    phoneSearching = false,
+                    snack          = phoneErrorText(r.code, r.reason, r.message),
+                    snackError     = true,
+                )}
+            }
+        }
+    }
+
+    fun selectPhoneNumber(number: String) {
+        if (number.isBlank()) return
+        viewModelScope.launch {
+            _s.update { it.copy(phoneBusy = true, phoneSelecting = number) }
+            // 1) Ensure the (free) subaccount exists — idempotent; `already` is fine.
+            when (val sub = repo.createPhoneSubaccount()) {
+                is Result.Success -> { /* proceed to select */ }
+                is Result.Error -> {
+                    _s.update { it.copy(
+                        phoneBusy = false, phoneSelecting = null,
+                        snack = phoneErrorText(sub.code, sub.reason, sub.message), snackError = true,
+                    )}
+                    return@launch
+                }
+            }
+            // 2) PREPARE the purchase (records the choice + price; spends nothing).
+            when (val r = repo.selectPhoneNumber(number)) {
+                is Result.Success -> _s.update { it.copy(
+                    phoneBusy      = false,
+                    phoneSelecting = null,
+                    phoneStatus    = r.data.status ?: "number_selected",
+                    phoneSelected  = r.data.selected_number ?: number,
+                    phonePriceUsd  = r.data.monthly_price_usd ?: it.phonePriceUsd,
+                    phoneResults   = emptyList(),
+                    phoneSearched  = false,
+                    phoneAreaCode  = "",
+                    snack          = r.data.message ?: "Number requested — pending activation.",
+                    snackError     = false,
+                )}
+                is Result.Error -> _s.update { it.copy(
+                    phoneBusy = false, phoneSelecting = null,
+                    snack = phoneErrorText(r.code, r.reason, r.message), snackError = true,
+                )}
+            }
+        }
+    }
+
+    fun clearPhoneSelection() {
+        viewModelScope.launch {
+            _s.update { it.copy(phoneBusy = true) }
+            when (val r = repo.clearPhoneSelection()) {
+                // A selection always implies the subaccount was created, so we drop back to it.
+                is Result.Success -> _s.update { it.copy(
+                    phoneBusy     = false,
+                    phoneStatus   = "subaccount",
+                    phoneSelected = null,
+                    phoneResults  = emptyList(),
+                    phoneSearched = false,
+                )}
+                is Result.Error -> _s.update { it.copy(phoneBusy = false, snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun loadPhoneUsage() {
+        viewModelScope.launch {
+            when (val r = repo.getPhoneUsage()) {
+                is Result.Success -> _s.update { it.copy(phoneUsage = r.data) }
+                is Result.Error   -> { /* usage is best-effort; ignore */ }
+            }
+        }
+    }
 }
 
 // ── Screen ─────────────────────────────────────────────────────────────────
@@ -203,14 +547,17 @@ fun CompanyProfileScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Company Profile", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            Column {
+                TopAppBar(
+                    title = { Text("Company Profile", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
                     }
-                }
-            )
+                )
+                ShineHairline()
+            }
         },
         snackbarHost = {
             s.snack?.let { msg ->
@@ -223,7 +570,7 @@ fun CompanyProfileScreen(
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (s.snackError) Color(0xFFDC2626) else Color(0xFF16A34A)
+                            containerColor = if (s.snackError) MaterialTheme.colorScheme.error else AppColors.Green
                         )
                     ) {
                         Text(
@@ -290,7 +637,7 @@ fun CompanyProfileScreen(
                         Text(
                             "Share with contractors to connect on the network",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF3B82F6)
+                            color = AppColors.Blue
                         )
                     }
                 }
@@ -303,7 +650,7 @@ fun CompanyProfileScreen(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                         .background(Color.White),
                     contentAlignment = Alignment.Center
                 ) {
@@ -318,7 +665,7 @@ fun CompanyProfileScreen(
                         Icon(
                             Icons.Default.Business,
                             contentDescription = null,
-                            tint = Color(0xFF9CA3AF),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(40.dp)
                         )
                     }
@@ -327,25 +674,18 @@ fun CompanyProfileScreen(
                 Spacer(Modifier.width(16.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    AppButton(
                         onClick = { photoLauncher.launch("image/*") },
-                        enabled = !s.uploading,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text(if (s.uploading) "Uploading..." else "Upload Logo")
-                    }
+                        label = if (s.uploading) "Uploading..." else "Upload Logo",
+                        enabled = !s.uploading
+                    )
 
                     if (s.logoUrl.isNotEmpty()) {
-                        OutlinedButton(
+                        AppButton(
                             onClick = { vm.removeLogo() },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.height(44.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444))
-                        ) {
-                            Text("Remove Logo")
-                        }
+                            label = "Remove Logo",
+                            labelColor = AppColors.Red
+                        )
                     }
                 }
             }
@@ -362,6 +702,572 @@ fun CompanyProfileScreen(
             CompanyField("Phone", s.phone, { vm.setField("phone", it) }, keyboardType = KeyboardType.Phone)
             CompanyField("Email", s.email, { vm.setField("email", it) }, keyboardType = KeyboardType.Email)
             CompanyField("Website", s.website, { vm.setField("website", it) }, keyboardType = KeyboardType.Uri)
+
+            // ── BRANDED EMAIL (P3.10) ───────────────────────────────────
+            SectionLabel("BRANDED EMAIL")
+
+            when {
+                s.aliasLoading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Claim (no alias) OR change (Edit re-opened the field).
+                s.canManageAlias && (s.aliasCurrent == null || s.aliasEditing) -> {
+                    OutlinedTextField(
+                        value = s.aliasInput,
+                        onValueChange = { vm.onAliasInput(it) },
+                        label = { Text("Brand name") },
+                        placeholder = { Text("yourbrand") },
+                        suffix = {
+                            Text(
+                                ALIAS_DOMAIN_SUFFIX,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        isError = s.aliasInput.isNotBlank() && s.aliasAvailable == false,
+                        trailingIcon = {
+                            when {
+                                s.aliasChecking -> CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp), strokeWidth = 2.dp
+                                )
+                                s.aliasInput.isBlank() -> {}
+                                s.aliasAvailable == true -> Icon(
+                                    Icons.Default.CheckCircle, "Available", tint = AppColors.Green
+                                )
+                                s.aliasAvailable == false -> Icon(
+                                    Icons.Default.ErrorOutline, "Unavailable",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+
+                    // Inline live status, else the naming rules as helper text.
+                    val rules = "3–32 characters · lowercase letters, numbers, dots or dashes"
+                    val statusText: String
+                    val statusColor: Color
+                    when {
+                        s.aliasChecking -> {
+                            statusText = "Checking availability…"
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        s.aliasInput.isBlank() -> {
+                            statusText = rules
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        s.aliasAvailable == true -> {
+                            statusText = "Available ✓"
+                            statusColor = AppColors.Green
+                        }
+                        s.aliasAvailable == false -> {
+                            statusText = aliasReasonText(s.aliasReason)
+                            statusColor = MaterialTheme.colorScheme.error
+                        }
+                        else -> {
+                            statusText = rules
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    }
+                    Text(
+                        statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                        fontWeight = if (s.aliasAvailable == true) FontWeight.Medium else FontWeight.Normal
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppButton(
+                            onClick = { vm.claimAlias() },
+                            label = if (s.aliasCurrent == null) "Claim" else "Save",
+                            enabled = s.aliasAvailable == true && !s.aliasBusy && !s.aliasChecking,
+                            loading = s.aliasBusy
+                        )
+                        if (s.aliasCurrent != null) {
+                            AppButton(
+                                onClick = { vm.cancelEditAlias() },
+                                label = "Cancel",
+                                ghost = true,
+                                enabled = !s.aliasBusy
+                            )
+                        }
+                    }
+                }
+
+                // An alias exists and we're not editing — show it prominently.
+                s.aliasCurrent != null -> {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.AlternateEmail, null,
+                                    tint = AppColors.Blue, modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    s.aliasAddress ?: "",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Customer replies to this address go straight to your company inbox.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (s.canManageAlias) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppButton(
+                                onClick = { vm.startEditAlias() },
+                                label = "Edit",
+                                leadingIcon = Icons.Default.Edit,
+                                enabled = !s.aliasBusy
+                            )
+                            AppButton(
+                                onClick = { vm.setAliasRemoveDialog(true) },
+                                label = "Remove",
+                                labelColor = AppColors.Red,
+                                enabled = !s.aliasBusy
+                            )
+                        }
+                    }
+                }
+
+                // No alias and the viewer can't manage it.
+                else -> {
+                    Text(
+                        "No branded email set yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (s.showAliasRemove) {
+                AlertDialog(
+                    onDismissRequest = { vm.setAliasRemoveDialog(false) },
+                    title = { Text("Release branded email?") },
+                    text = {
+                        Text(
+                            "Releasing ${s.aliasAddress ?: "this address"} starts a cooldown " +
+                            "before it can be claimed again. Customer replies will stop routing " +
+                            "to your inbox."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { vm.removeAlias() }) {
+                            Text("Release", color = AppColors.Red)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { vm.setAliasRemoveDialog(false) }) { Text("Keep") }
+                    }
+                )
+            }
+
+            // ── Tier 2: verify your OWN email as the sending identity ────
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Or use your own email address",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            when {
+                s.senderLoading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Verified — emails now send from the company's own address.
+                s.senderStatus == "verified" -> {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = AppColors.Green.copy(alpha = 0.12f)
+                        )
+                    ) {
+                        Row(
+                            Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.CheckCircle, null,
+                                tint = AppColors.Green, modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Verified — emails now send from ${s.senderEmail ?: ""}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (s.canManageAlias) {
+                        AppButton(
+                            onClick = { vm.setSenderRemoveDialog(true) },
+                            label = "Remove",
+                            labelColor = AppColors.Red,
+                            enabled = !s.senderBusy
+                        )
+                    }
+                }
+
+                // Pending — SendGrid link sent, waiting for the owner to confirm.
+                s.senderStatus == "pending" -> {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "Verification sent to ${s.senderEmail ?: "your address"}. Open it, click " +
+                                "the SendGrid \"Verify Single Sender\" button, then tap Refresh status below. " +
+                                "If a login page appears after clicking, close it — no SendGrid account needed.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Even before you confirm, your estimates and invoices already send with " +
+                                "replies going to ${s.senderEmail ?: "that address"} — nothing is blocked. " +
+                                "Confirming just lets them send from that address too.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (s.canManageAlias) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppButton(
+                                onClick = { vm.refreshSenderStatus() },
+                                label = "Refresh status",
+                                leadingIcon = Icons.Default.Refresh,
+                                enabled = !s.senderBusy,
+                                loading = s.senderBusy
+                            )
+                            AppButton(
+                                onClick = { vm.setSenderRemoveDialog(true) },
+                                label = "Remove",
+                                labelColor = AppColors.Red,
+                                enabled = !s.senderBusy
+                            )
+                        }
+                    }
+                }
+
+                // status == none, viewer can manage — offer the verify field.
+                s.canManageAlias -> {
+                    OutlinedTextField(
+                        value = s.senderInput,
+                        onValueChange = { vm.onSenderInput(it) },
+                        label = { Text("Your email address") },
+                        placeholder = { Text("you@yourcompany.com") },
+                        leadingIcon = { Icon(Icons.Default.Email, null) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+                    Text(
+                        "You'll get a confirmation email from SendGrid. Open it and click the " +
+                        "\"Verify Single Sender\" button. If a login page appears afterward, just close " +
+                        "it — you don't need a SendGrid account. Then tap Refresh status here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AppButton(
+                        onClick = { vm.verifySenderEmail() },
+                        label = "Verify this address",
+                        enabled = s.senderInput.isNotBlank() && !s.senderBusy,
+                        loading = s.senderBusy
+                    )
+                }
+
+                // status == none, viewer can't manage.
+                else -> {
+                    Text(
+                        "No custom sending address set.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (s.showSenderRemove) {
+                AlertDialog(
+                    onDismissRequest = { vm.setSenderRemoveDialog(false) },
+                    title = { Text("Remove sender email?") },
+                    text = {
+                        Text(
+                            "Emails will go back to sending from your branded alias (or the default " +
+                            "address). You can verify it again later."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { vm.removeSenderEmail() }) {
+                            Text("Remove", color = AppColors.Red)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { vm.setSenderRemoveDialog(false) }) { Text("Keep") }
+                    }
+                )
+            }
+
+            // ── PHONE NUMBER (P3.5) ─────────────────────────────────────
+            SectionLabel("PHONE NUMBER")
+
+            when {
+                s.phoneLoading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Provisioning not wired up on this deployment — muted note, stop.
+                !s.phoneConfigured -> {
+                    Text(
+                        "Phone provisioning isn't available yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // ACTIVE — the number is live; show it prominently + usage.
+                s.phoneStatus == "active" && s.phoneNumber != null -> {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = AppColors.Green.copy(alpha = 0.12f)
+                        )
+                    ) {
+                        Row(
+                            Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Phone, null,
+                                tint = AppColors.Green, modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    s.phoneNumber ?: "",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Your dedicated number for calls and texts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    s.phoneUsage?.let { u ->
+                        Text(
+                            "This month: ${u.sms} texts · ${u.calls} calls · ${usdLabel(u.cost_usd)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // NUMBER_SELECTED — requested, pending platform activation.
+                s.phoneStatus == "number_selected" -> {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Phone, null,
+                                    tint = AppColors.Blue, modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    s.phoneSelected ?: "",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            val priceStr = priceLabel(s.phonePriceUsd)
+                            Text(
+                                if (priceStr != null)
+                                    "Requested · $priceStr. Pending activation by the UltimatePro team."
+                                else
+                                    "Requested. Pending activation by the UltimatePro team.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (s.canManagePhone) {
+                        AppButton(
+                            onClick = { vm.clearPhoneSelection() },
+                            label = "Choose a different number",
+                            ghost = true,
+                            enabled = !s.phoneBusy,
+                            loading = s.phoneBusy
+                        )
+                    }
+                }
+
+                // NONE / SUBACCOUNT (no selection), viewer can manage → search + pick.
+                s.canManagePhone -> {
+                    Text(
+                        "Get a dedicated number for calls and texts.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = s.phoneAreaCode,
+                            onValueChange = { vm.onPhoneAreaCode(it) },
+                            label = { Text("Area code") },
+                            placeholder = { Text("757") },
+                            modifier = Modifier.width(130.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        AppButton(
+                            onClick = { vm.searchPhoneNumbers() },
+                            label = "Search",
+                            enabled = s.phoneAreaCode.length == 3 && !s.phoneSearching,
+                            loading = s.phoneSearching
+                        )
+                    }
+
+                    if (s.phoneSearched) {
+                        if (s.phoneResults.isEmpty()) {
+                            Text(
+                                "No numbers found for that area code. Try another.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            priceLabel(s.phonePriceUsd)?.let { p ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        p,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        " + usage",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            s.phoneResults.forEach { n ->
+                                Card(
+                                    Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                n.friendlyName ?: n.phoneNumber ?: "",
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            val place = listOfNotNull(
+                                                n.locality?.takeIf { it.isNotBlank() },
+                                                n.region?.takeIf { it.isNotBlank() }
+                                            ).joinToString(", ")
+                                            if (place.isNotBlank()) {
+                                                Text(
+                                                    place,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        AppButton(
+                                            onClick = { vm.selectPhoneNumber(n.phoneNumber ?: "") },
+                                            label = "Request this number",
+                                            enabled = !s.phoneBusy,
+                                            loading = s.phoneSelecting == n.phoneNumber
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // NONE / SUBACCOUNT, viewer can't manage.
+                else -> {
+                    Text(
+                        "No dedicated number set yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             // ── DOCUMENT DEFAULTS ───────────────────────────────────────
             SectionLabel("DEFAULT TERMS & CONDITIONS")
@@ -403,28 +1309,52 @@ fun CompanyProfileScreen(
             Spacer(Modifier.height(8.dp))
 
             // ── SAVE BUTTON ─────────────────────────────────────────────
-            Button(
+            AppButton(
                 onClick = { vm.save() },
+                label = "Save Changes",
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 enabled = !s.saving,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Blue)
-            ) {
-                if (s.saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text("Save Changes", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-            }
+                loading = s.saving
+            )
 
             Spacer(Modifier.height(32.dp))
         }
     }
 }
+
+// P3.10: map the API's unavailable `reason` code to friendly inline text.
+private fun aliasReasonText(reason: String?): String = when (reason) {
+    "required" -> "Enter a name"
+    "length"   -> "3–32 characters"
+    "format"   -> "lowercase letters, numbers, dots or dashes only"
+    "reserved" -> "That name is reserved"
+    "taken"    -> "Already taken"
+    "cooldown" -> "Recently released — available again after a cooldown"
+    else       -> "Not available"
+}
+
+// P3.10 Tier 2: map a rejected sender-email POST (code + reason) to friendly text.
+// 503/no_key = verification not configured; the two 400 reasons get distinct copy;
+// everything else (e.g. a SendGrid rejection) falls back to the server's message.
+private fun senderErrorText(code: Int, reason: String?, fallback: String): String = when {
+    code == 503 || reason == "no_key" -> "Email verification isn't set up"
+    reason == "address_required"      -> "Add your company street + city first"
+    reason == "format"                -> "Enter a valid email"
+    else                              -> fallback
+}
+
+// P3.5: map a rejected phone-provisioning call (code + reason) to friendly text.
+// 503/not_configured = provisioning off; a search 400 carries reason `area_code`;
+// everything else (e.g. a bad number `format`) falls back to the server's message.
+private fun phoneErrorText(code: Int, reason: String?, fallback: String): String = when {
+    code == 503 || reason == "not_configured" -> "Phone provisioning isn't available yet"
+    reason == "area_code"                     -> "Enter a 3-digit area code"
+    else                                      -> fallback
+}
+
+// P3.5: USD money label (e.g. "$1.15"); `priceLabel` appends "/mo" for the monthly rate.
+private fun usdLabel(v: Double?): String = "\$%.2f".format(v ?: 0.0)
+private fun priceLabel(v: Double?): String? = v?.let { "${usdLabel(it)}/mo" }
 
 @Composable
 private fun SectionLabel(text: String) {

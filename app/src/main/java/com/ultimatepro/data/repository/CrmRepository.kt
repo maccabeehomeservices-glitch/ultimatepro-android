@@ -1,5 +1,8 @@
 package com.ultimatepro.data.repository
 
+import com.ultimatepro.util.asDouble
+import com.ultimatepro.util.asInt
+
 import com.google.gson.Gson
 import com.ultimatepro.data.api.ApiService
 import com.ultimatepro.data.local.TokenStore
@@ -17,7 +20,7 @@ import javax.inject.Singleton
 // Sealed result - every API call returns one of these
 sealed class Result<out T> {
     data class Success<T>(val data: T) : Result<T>()
-    data class Error(val message: String, val code: Int = 0) : Result<Nothing>()
+    data class Error(val message: String, val code: Int = 0, val reason: String? = null) : Result<Nothing>()
 }
 
 @Singleton
@@ -54,10 +57,11 @@ class CrmRepository @Inject constructor(
                 Result.Success(resp.body()!!)
             } else {
                 val errorStr = resp.errorBody()?.string() ?: "Unknown error"
-                val msg = try {
-                    Gson().fromJson(errorStr, Map::class.java)["error"]?.toString() ?: errorStr
-                } catch (e: Exception) { errorStr }
-                Result.Error(msg, resp.code())
+                val parsed = try { Gson().fromJson(errorStr, Map::class.java) } catch (e: Exception) { null }
+                val msg = parsed?.get("error")?.toString() ?: errorStr
+                // P3.10: machine `reason` code (e.g. format|address_required|no_key) for the UI to localize.
+                val reason = parsed?.get("reason")?.toString()
+                Result.Error(msg, resp.code(), reason)
             }
         } catch (e: Exception) {
             Result.Error(e.message ?: "Network error — check your connection")
@@ -154,6 +158,29 @@ class CrmRepository @Inject constructor(
     suspend fun getCompany()                             = call { api.getCompany() }
     suspend fun updateCompany(data: Map<String, Any?>)  = call { api.updateCompany(data) }
 
+    // P3.10: branded email alias (<slug>@ultimatepro.pro) claim/check/change/release.
+    suspend fun getEmailAlias()                  = call { api.getEmailAlias() }
+    suspend fun checkEmailAlias(slug: String)    = call { api.checkEmailAlias(slug) }
+    suspend fun setEmailAlias(slug: String)      = call { api.setEmailAlias(mapOf("slug" to slug)) }
+    suspend fun deleteEmailAlias()               = call { api.deleteEmailAlias() }
+
+    // P3.10 Tier 2: BYO sender email (verify your own address). POST rejection reason is
+    // surfaced via Result.Error.reason (format | address_required | sendgrid | no_key).
+    suspend fun getSenderEmail()                 = call { api.getSenderEmail() }
+    suspend fun setSenderEmail(email: String)    = call { api.setSenderEmail(mapOf("email" to email)) }
+    suspend fun getSenderEmailStatus()           = call { api.getSenderEmailStatus() }
+    suspend fun deleteSenderEmail()              = call { api.deleteSenderEmail() }
+
+    // P3.5: self-serve Twilio phone number (calls + texts). Writes gate team_settings:full
+    // server-side. SELECT only PREPARES the purchase — the app never spends money. Error
+    // reason surfaces via Result.Error.reason (area_code | not_configured | format).
+    suspend fun getPhoneProvision()              = call { api.getPhoneProvision() }
+    suspend fun createPhoneSubaccount()          = call { api.createPhoneSubaccount() }
+    suspend fun searchPhoneNumbers(areaCode: String) = call { api.searchPhoneNumbers(areaCode) }
+    suspend fun selectPhoneNumber(number: String) = call { api.selectPhoneNumber(mapOf("phone_number" to number)) }
+    suspend fun clearPhoneSelection()            = call { api.clearPhoneSelection() }
+    suspend fun getPhoneUsage()                  = call { api.getPhoneUsage() }
+
     // P3.8: the company's active job types as (key, label) pairs. Empty on error.
     suspend fun getJobTypes(): List<Pair<String, String>> =
         when (val r = call { api.getJobTypes() }) {
@@ -229,7 +256,7 @@ class CrmRepository @Inject constructor(
                     ?.map { e -> com.ultimatepro.domain.model.EstimateSummary(
                         id             = e["id"] as? String ?: "",
                         estimateNumber = e["estimate_number"] as? String ?: "",
-                        total          = (e["total"] as? Number)?.toDouble() ?: 0.0,
+                        total          = e["total"].asDouble() ?: 0.0,
                         status         = e["status"] as? String ?: "",
                         createdAt      = e["created_at"] as? String,
                         jobId          = e["job_id"] as? String
@@ -238,7 +265,7 @@ class CrmRepository @Inject constructor(
                     ?.map { i -> com.ultimatepro.domain.model.InvoiceSummary(
                         id            = i["id"] as? String ?: "",
                         invoiceNumber = i["invoice_number"] as? String ?: "",
-                        total         = (i["total"] as? Number)?.toDouble() ?: 0.0,
+                        total         = i["total"].asDouble() ?: 0.0,
                         status        = i["status"] as? String ?: "",
                         createdAt     = i["created_at"] as? String,
                         jobId         = i["job_id"] as? String
@@ -269,7 +296,7 @@ class CrmRepository @Inject constructor(
                         status         = j["status"] as? String ?: "",
                         scheduledStart = j["scheduled_start"] as? String,
                         address        = j["address"] as? String,
-                        totalCharged   = (j["total_charged"] as? Number)?.toDouble()
+                        totalCharged   = j["total_charged"].asDouble()
                     ) } ?: emptyList()
                 Result.Success(com.ultimatepro.domain.model.CustomerHistory(estimates, invoices, photos, notes, jobs))
             }
@@ -292,8 +319,9 @@ class CrmRepository @Inject constructor(
         activityFrom: String? = null, activityTo: String? = null,
         priority: String? = null, search: String? = null,
         sort: String? = null, page: Int = 1, includeAllStatuses: Boolean = false,
-        partnerView: Boolean = false
-    ) = call { api.getJobs(status = status, type = type, techId = techId, custId = custId,
+        partnerView: Boolean = false,
+        rosterTechId: String? = null   // QA#20: roster-tech filter (server ORs it with assigned_to)
+    ) = call { api.getJobs(status = status, type = type, techId = techId, rosterTechId = rosterTechId, custId = custId,
         from = from, to = to, activityFrom = activityFrom, activityTo = activityTo,
         priority = priority, search = search, sort = sort, page = page,
         includeAllStatuses = if (includeAllStatuses) true else null,
@@ -702,7 +730,7 @@ class CrmRepository @Inject constructor(
         val serviceAreas = rawServiceAreas.filterIsInstance<Map<String, Any>>().map { sa ->
             ServiceArea(
                 zipCode     = sa["zip_code"] as? String ?: "",
-                radiusMiles = (sa["radius_miles"] as? Double)?.toInt() ?: 25,
+                radiusMiles = sa["radius_miles"].asInt() ?: 25,
                 label       = sa["label"] as? String
             )
         }
@@ -716,19 +744,19 @@ class CrmRepository @Inject constructor(
             primaryColor         = m["primary_color"] as? String ?: "#1A73E8",
             workingDays          = rawDays.filterIsInstance<String>(),
             timeWindows          = windows,
-            maxBookingsPerWindow = (m["max_bookings_per_window"] as? Double)?.toInt() ?: 3,
+            maxBookingsPerWindow = m["max_bookings_per_window"].asInt() ?: 3,
             serviceAreaZips      = m["service_area_zips"] as? String ?: "",
             serviceAreas         = serviceAreas,
             services             = rawServices.filterIsInstance<String>(),
             confirmationMessage  = m["confirmation_message"] as? String
                                    ?: "Thank you! We will confirm your appointment shortly.",
             reminderEnabled      = m["reminder_enabled"] as? Boolean ?: true,
-            reminderHoursBefore  = (m["reminder_hours_before"] as? Double)?.toInt() ?: 24,
+            reminderHoursBefore  = m["reminder_hours_before"].asInt() ?: 24,
             reminderMethod       = m["reminder_method"] as? String ?: "email",
             followupEnabled      = m["followup_enabled"] as? Boolean ?: false,
-            followupDaysAfter    = (m["followup_days_after"] as? Double)?.toInt() ?: 3,
-            followupRepeatEvery  = (m["followup_repeat_every"] as? Double)?.toInt() ?: 7,
-            followupMaxReminders = (m["followup_max_reminders"] as? Double)?.toInt() ?: 3,
+            followupDaysAfter    = m["followup_days_after"].asInt() ?: 3,
+            followupRepeatEvery  = m["followup_repeat_every"].asInt() ?: 7,
+            followupMaxReminders = m["followup_max_reminders"].asInt() ?: 3,
             followupMethod       = m["followup_method"] as? String ?: "email"
         )
     }
@@ -791,7 +819,7 @@ class CrmRepository @Inject constructor(
         companyName         = m["company_name"] as? String,
         phone               = m["phone"] as? String,
         email               = m["email"] as? String,
-        profitAllocationPct = (m["profit_allocation_pct"] as? Number)?.toDouble() ?: 0.0,
+        profitAllocationPct = m["profit_allocation_pct"].asDouble() ?: 0.0,
         sendUpdates         = m["send_updates"] as? Boolean ?: true,
         sendClosings        = m["send_closings"] as? Boolean ?: true,
         notes               = m["notes"] as? String,
@@ -839,7 +867,7 @@ class CrmRepository @Inject constructor(
         name         = m["name"] as? String ?: "",
         isCustom     = m["is_custom"] as? Boolean ?: false,
         isActive     = m["is_active"] as? Boolean ?: true,
-        displayOrder = (m["display_order"] as? Number)?.toInt() ?: 0
+        displayOrder = m["display_order"].asInt() ?: 0
     )
 
     suspend fun createAdChannel(name: String): Result<AdChannel> {
@@ -878,7 +906,7 @@ class CrmRepository @Inject constructor(
         jobSourceName     = m["job_source_name"] as? String,
         adChannelId       = m["ad_channel_id"] as? String,
         adChannelName     = m["ad_channel_name"] as? String,
-        techCommissionPct = (m["tech_commission_pct"] as? Number)?.toDouble() ?: 0.0,
+        techCommissionPct = m["tech_commission_pct"].asDouble() ?: 0.0,
         notes             = m["notes"] as? String
     )
 
@@ -907,7 +935,7 @@ class CrmRepository @Inject constructor(
             is Result.Success -> {
                 val m = r.data
                 Result.Success(ResolvedCommission(
-                    pct        = (m["pct"] as? Number)?.toDouble(),
+                    pct        = m["pct"].asDouble(),
                     ruleType   = m["rule_type"] as? String,
                     sourceName = m["source_name"] as? String,
                     isDefault  = m["is_default"] as? Boolean ?: false
@@ -928,10 +956,10 @@ class CrmRepository @Inject constructor(
                     (m[key] as? List<*>)?.filterIsInstance<Map<String, Any>>()?.map { row ->
                         SourceReportRow(
                             sourceName          = row["source_name"] as? String ?: "",
-                            jobCount            = (row["job_count"] as? Number)?.toInt() ?: 0,
-                            totalRevenue        = (row["total_revenue"] as? Number)?.toDouble() ?: 0.0,
-                            avgTicket           = (row["avg_ticket"] as? Number)?.toDouble() ?: 0.0,
-                            profitAllocationPct = if (includePct) (row["profit_allocation_pct"] as? Number)?.toDouble() else null
+                            jobCount            = row["job_count"].asInt() ?: 0,
+                            totalRevenue        = row["total_revenue"].asDouble() ?: 0.0,
+                            avgTicket           = row["avg_ticket"].asDouble() ?: 0.0,
+                            profitAllocationPct = if (includePct) row["profit_allocation_pct"].asDouble() else null
                         )
                     } ?: emptyList()
                 Result.Success(SourceReport(
@@ -995,8 +1023,8 @@ class CrmRepository @Inject constructor(
         assignedToType   = m["assigned_to_type"] as? String,
         assignedToName   = m["assigned_to_name"] as? String,
         isActive         = m["is_active"] as? Boolean ?: true,
-        itemCount        = (m["item_count"] as? Number)?.toInt() ?: 0,
-        lowStockCount    = (m["low_stock_count"] as? Number)?.toInt() ?: 0
+        itemCount        = m["item_count"].asInt() ?: 0,
+        lowStockCount    = m["low_stock_count"].asInt() ?: 0
     )
 
     suspend fun createTruck(name: String, assignedToId: String?, assignedToType: String?, assignedToName: String?): Result<Truck> {
@@ -1029,9 +1057,9 @@ class CrmRepository @Inject constructor(
         pricebookItemId = m["pricebook_item_id"] as? String ?: "",
         itemName        = m["item_name"] as? String ?: "",
         sku             = m["sku"] as? String,
-        unitCost        = (m["unit_cost"] as? Number)?.toDouble() ?: 0.0,
-        qtyOnHand       = (m["qty_on_hand"] as? Number)?.toInt() ?: 0,
-        minQty          = (m["min_qty"] as? Number)?.toInt() ?: 0,
+        unitCost        = m["unit_cost"].asDouble() ?: 0.0,
+        qtyOnHand       = m["qty_on_hand"].asInt() ?: 0,
+        minQty          = m["min_qty"].asInt() ?: 0,
         isPermanent     = m["is_permanent"] as? Boolean ?: false,
         isLowStock      = m["is_low_stock"] as? Boolean ?: false
     )
@@ -1073,8 +1101,8 @@ class CrmRepository @Inject constructor(
                 id               = item["id"] as? String ?: "",
                 pricebookItemId  = item["pricebook_item_id"] as? String ?: "",
                 itemName         = item["item_name"] as? String ?: "",
-                qtyRequested     = (item["qty_requested"] as? Number)?.toInt() ?: 0,
-                qtyFulfilled     = (item["qty_fulfilled"] as? Number)?.toInt() ?: 0
+                qtyRequested     = item["qty_requested"].asInt() ?: 0,
+                qtyFulfilled     = item["qty_fulfilled"].asInt() ?: 0
             )
         } ?: emptyList()
     )
@@ -1112,7 +1140,7 @@ class CrmRepository @Inject constructor(
         name        = m["name"] as? String ?: "",
         description = m["description"] as? String,
         frequency   = m["frequency"] as? String ?: "monthly",
-        price       = (m["price"] as? Number)?.toDouble() ?: 0.0,
+        price       = m["price"].asDouble() ?: 0.0,
         isActive    = m["is_active"] as? Boolean ?: true
     )
 
@@ -1149,7 +1177,7 @@ class CrmRepository @Inject constructor(
         planId        = m["plan_id"] as? String,
         planName      = m["plan_name"] as? String ?: "",
         planFrequency = m["plan_frequency"] as? String ?: "monthly",
-        planPrice     = (m["plan_price"] as? Number)?.toDouble() ?: 0.0,
+        planPrice     = m["plan_price"].asDouble() ?: 0.0,
         status        = m["status"] as? String ?: "active",
         startDate     = m["start_date"] as? String ?: "",
         nextJobDate   = m["next_job_date"] as? String,

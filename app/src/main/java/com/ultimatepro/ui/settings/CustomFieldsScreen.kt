@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.util.asInt
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,7 +19,9 @@ import androidx.lifecycle.viewModelScope
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.CustomField
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +64,7 @@ class CustomFieldsViewModel @Inject constructor(private val repo: CrmRepository)
             val body: Map<String, Any?> = buildMap {
                 put("label", label.trim())
                 put("field_key", fieldKey)
-                put("field_type", fieldType)
+                put("field_type", apiType(fieldType))  // QA#48: server CHECK wants 'select', not 'dropdown'
                 put("entity", entity)
                 put("required", required)
                 if (fieldType == "dropdown" && options.isNotEmpty()) put("options", options)
@@ -80,11 +84,13 @@ class CustomFieldsViewModel @Inject constructor(private val repo: CrmRepository)
             _state.update { it.copy(saving = true, saveError = null) }
             val body: Map<String, Any?> = buildMap {
                 put("label", label.trim())
-                put("field_type", fieldType)
+                put("field_type", apiType(fieldType))
                 put("entity", entity)
                 put("required", required)
                 put("active", active)
-                if (fieldType == "dropdown") put("options", options) else put("options", emptyList<String>())
+                // QA#48: only a dropdown sends options. Sending [] for every other type (and web's
+                // 'select' fields never matched "dropdown") erased the choices on save.
+                if (fieldType == "dropdown") put("options", options)
             }
             when (val r = repo.updateCustomField(id, body)) {
                 is Result.Success -> {
@@ -105,6 +111,9 @@ class CustomFieldsViewModel @Inject constructor(private val repo: CrmRepository)
 
     fun clearSaveError() { _state.update { it.copy(saveError = null) } }
 
+    // UI "dropdown" <-> server 'select' (company.js custom_fields CHECK; web uses 'select').
+    private fun apiType(uiType: String) = if (uiType == "dropdown") "select" else uiType
+
     @Suppress("UNCHECKED_CAST")
     private fun parseFields(raw: List<Map<String, Any>>) = raw.map { m ->
         CustomField(
@@ -112,11 +121,12 @@ class CustomFieldsViewModel @Inject constructor(private val repo: CrmRepository)
             company_id = m["company_id"] as? String ?: "",
             label      = m["label"] as? String ?: "",
             field_key  = m["field_key"] as? String ?: "",
-            field_type = m["field_type"] as? String ?: "text",
+            // QA#48: the server (and web) call a dropdown 'select'; this screen calls it "dropdown".
+            field_type = (m["field_type"] as? String ?: "text").let { if (it == "select") "dropdown" else it },
             entity     = m["entity"] as? String ?: "job",
             options    = (m["options"] as? List<*>)?.filterIsInstance<String>(),
             required   = m["required"] as? Boolean ?: false,
-            sort_order = (m["sort_order"] as? Number)?.toInt() ?: 0,
+            sort_order = m["sort_order"].asInt() ?: 0,
             active     = m["active"] as? Boolean ?: true,
             created_at = m["created_at"] as? String ?: ""
         )
@@ -148,15 +158,18 @@ fun CustomFieldsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Custom Fields", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
-                actions = {
-                    IconButton(onClick = { editingField = null; showDialog = true }) {
-                        Icon(Icons.Default.Add, "Add Field")
+            Column {
+                TopAppBar(
+                    title = { Text("Custom Fields", fontWeight = FontWeight.SemiBold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
+                    actions = {
+                        IconButton(onClick = { editingField = null; showDialog = true }) {
+                            Icon(Icons.Default.Add, "Add Field")
+                        }
                     }
-                }
-            )
+                )
+                ShineHairline()
+            }
         }
     ) { padding ->
         when {
@@ -167,7 +180,7 @@ fun CustomFieldsScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state.error!!, color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { vm.load() }) { Text("Retry") }
+                    AppButton(onClick = { vm.load() }, label = "Retry")
                 }
             }
             else -> {

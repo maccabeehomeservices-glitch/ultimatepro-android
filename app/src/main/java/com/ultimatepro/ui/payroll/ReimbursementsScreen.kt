@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.payroll
 
+import com.ultimatepro.util.asDouble
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -94,7 +96,7 @@ class ReimbursementsViewModel @Inject constructor(private val repo: CrmRepositor
     @Suppress("UNCHECKED_CAST")
     private fun parseItem(m: Map<String, Any>) = ReimbursementItem(
         id          = m["id"]?.toString() ?: "",
-        amount      = (m["amount"] as? Number)?.toDouble() ?: (m["amount"] as? String)?.toDoubleOrNull() ?: 0.0,
+        amount      = m["amount"].asDouble() ?: 0.0,
         description = m["description"]?.toString() ?: "",
         status      = m["status"]?.toString() ?: "pending",
         job_number  = m["job_number"]?.toString(),
@@ -124,11 +126,14 @@ fun ReimbursementsScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("Material Reimbursements", fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                actions = { IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, null) } }
+                actions = { IconButton(onClick = { vm.load() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) } }
             )
+            ShineHairline()
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -252,28 +257,20 @@ private fun ReimbursementCard(
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (item.status == "pending") {
-                        Button(
+                        AppButton(
                             onClick = onApprove,
+                            label = "Approve",
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Blue)
-                        ) {
-                            Icon(Icons.Default.Check, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Approve")
-                        }
+                            leadingIcon = Icons.Default.Check
+                        )
                     }
                     if (item.status == "approved") {
-                        Button(
+                        AppButton(
                             onClick = onPay,
+                            label = "Mark Paid",
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Green)
-                        ) {
-                            Icon(Icons.Default.Payments, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Mark Paid")
-                        }
+                            leadingIcon = Icons.Default.Payments
+                        )
                     }
                 }
             }

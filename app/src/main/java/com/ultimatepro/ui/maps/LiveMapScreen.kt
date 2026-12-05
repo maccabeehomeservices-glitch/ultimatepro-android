@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.maps
 
+import com.ultimatepro.util.asDouble
+
 import android.net.Uri
 import android.util.Log
 import androidx.compose.foundation.layout.*
@@ -132,8 +134,8 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
                     ?.get("geometry") as? Map<String, Any>)
                     ?.get("location") as? Map<String, Any>
                     ?: return@withContext null
-                val lat = location["lat"] as? Double ?: return@withContext null
-                val lng = location["lng"] as? Double ?: return@withContext null
+                val lat = location["lat"].asDouble() ?: return@withContext null
+                val lng = location["lng"].asDouble() ?: return@withContext null
                 LatLng(lat, lng).also { geocodeCache[address] = it }
             } catch (e: Exception) {
                 Log.e("MapVM", "Geocode exception for '$address': ${e.message}")
@@ -190,6 +192,7 @@ fun LiveMapScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("Live Map", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
@@ -203,16 +206,23 @@ fun LiveMapScreen(
                     )
                 }
             )
+            ShineHairline()
+            }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
 
+            val mapCtx = androidx.compose.ui.platform.LocalContext.current
+            val darkMap = MaterialTheme.colorScheme.background == androidx.compose.ui.graphics.Color(0xFF141419)
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = camState,
                 properties = MapProperties(
                     mapType = MapType.NORMAL,
-                    isMyLocationEnabled = false
+                    isMyLocationEnabled = false,
+                    mapStyleOptions = com.google.android.gms.maps.model.MapStyleOptions.loadRawResourceStyle(
+                        mapCtx, if (darkMap) com.ultimatepro.R.raw.map_style_obsidian else com.ultimatepro.R.raw.map_style_light
+                    )
                 ),
                 uiSettings = MapUiSettings(
                     zoomControlsEnabled = true,

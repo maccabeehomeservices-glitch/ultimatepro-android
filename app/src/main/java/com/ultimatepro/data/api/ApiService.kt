@@ -45,6 +45,52 @@ interface ApiService {
         @Part logo: MultipartBody.Part
     ): Response<Map<String, String>>
 
+    // P3.10: branded email alias — company's <slug>@ultimatepro.pro claim.
+    @GET("company/email-alias")
+    suspend fun getEmailAlias(): Response<EmailAlias>
+
+    @GET("company/email-alias/check")
+    suspend fun checkEmailAlias(@Query("slug") slug: String): Response<EmailAliasCheck>
+
+    @PUT("company/email-alias")
+    suspend fun setEmailAlias(@Body body: Map<String, String>): Response<EmailAlias>
+
+    @DELETE("company/email-alias")
+    suspend fun deleteEmailAlias(): Response<EmailAlias>
+
+    // P3.10 Tier 2: BYO sender email — verify the company's own address as the From identity.
+    @GET("company/sender-email")
+    suspend fun getSenderEmail(): Response<EmailSender>
+
+    @POST("company/sender-email")
+    suspend fun setSenderEmail(@Body body: Map<String, String>): Response<EmailSender>
+
+    @GET("company/sender-email/status")
+    suspend fun getSenderEmailStatus(): Response<EmailSender>
+
+    @DELETE("company/sender-email")
+    suspend fun deleteSenderEmail(): Response<EmailSender>
+
+    // P3.5: self-serve Twilio phone number (calls + texts). Writes gate team_settings:full.
+    // SELECT only PREPARES the purchase — no money is spent from the app.
+    @GET("provisioning/phone")
+    suspend fun getPhoneProvision(): Response<PhoneProvision>
+
+    @POST("provisioning/phone/subaccount")
+    suspend fun createPhoneSubaccount(): Response<PhoneProvision>
+
+    @GET("provisioning/phone/search")
+    suspend fun searchPhoneNumbers(@Query("area_code") areaCode: String): Response<PhoneSearch>
+
+    @POST("provisioning/phone/select")
+    suspend fun selectPhoneNumber(@Body body: Map<String, String>): Response<PhoneSelect>
+
+    @DELETE("provisioning/phone/select")
+    suspend fun clearPhoneSelection(): Response<PhoneProvision>
+
+    @GET("provisioning/phone/usage")
+    suspend fun getPhoneUsage(): Response<PhoneUsage>
+
     @GET("company/custom-fields")
     suspend fun getCustomFields(@Query("entity") entity: String? = null): Response<List<Map<String, Any>>>
 
@@ -145,6 +191,7 @@ interface ApiService {
         @Query("status")              status: String?  = null,
         @Query("type")                type: String?    = null,
         @Query("assigned_to")         techId: String?  = null,
+        @Query("assigned_roster_tech_id") rosterTechId: String? = null, // QA#20
         @Query("customer_id")         custId: String?  = null,
         @Query("from")                from: String?    = null,
         @Query("to")                  to: String?      = null,
@@ -733,14 +780,16 @@ interface ApiService {
     @GET("network/search")
     suspend fun searchCompanies(@Query("q") q: String, @Query("type") type: String): Response<List<Map<String, Any>>>
 
-    @GET("network/connections/{id}/report")
+    // QA#53: the P2.34 settlement (/reports/partner), same source as web Reports, so totals
+    // match across platforms. It accepts the same date_from/date_to query names.
+    @GET("reports/partner/{id}")
     suspend fun getPartnerReport(
         @Path("id")        id:       String,
         @Query("date_from") dateFrom: String? = null,
         @Query("date_to")   dateTo:   String? = null
     ): Response<Map<String, Any>>
 
-    @POST("network/connections/{id}/report/send")
+    @POST("reports/partner/{id}/send")   // QA#53: body { from, to, via, format, recipient_email? }
     suspend fun sendPartnerReport(
         @Path("id") id:   String,
         @Body       body: Map<String, @JvmSuppressWildcards Any?>

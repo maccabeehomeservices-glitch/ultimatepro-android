@@ -1,5 +1,8 @@
 package com.ultimatepro.ui.customers
 
+import com.ultimatepro.util.formatPhone
+import com.ultimatepro.util.formatDateOnly
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -242,13 +245,14 @@ fun CustomerListScreen(
                 onValueChange = { search = it; vm.load(it.ifBlank { null }) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
             )
+            ShineHairline()
         }
     }, floatingActionButton = {
         if (com.ultimatepro.domain.model.canUi(role, perms, "customers", "edit_self")) {
-            ExtendedFloatingActionButton(
+            AppButton(
                 onClick = onNewCustomer,
-                icon = { Icon(Icons.Default.PersonAdd, null) },
-                text = { Text("New") }
+                label = "New",
+                leadingIcon = Icons.Default.PersonAdd
             )
         }
     }) { padding ->
@@ -275,7 +279,7 @@ fun CustomerListScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(c.fullName, fontWeight = FontWeight.SemiBold)
                                     c.phone?.let {
-                                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(formatPhone(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     c.fullAddress.takeIf { it.isNotBlank() }?.let {
                                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -354,15 +358,18 @@ fun CustomerDetailScreen(
 
     val c = state.selected
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(c?.fullName ?: "Customer", fontWeight = FontWeight.Bold) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-            actions = {
-                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit") }
-                IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, "New Job") }
-                // P2.1l Part A: customers are permanent — no delete/archive overflow menu.
-            }
-        )
+        Column {
+            TopAppBar(
+                title = { Text(c?.fullName ?: "Customer", fontWeight = FontWeight.Bold) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                actions = {
+                    IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit") }
+                    IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, "New Job") }
+                    // P2.1l Part A: customers are permanent — no delete/archive overflow menu.
+                }
+            )
+            ShineHairline()
+        }
     }) { padding ->
         if (c == null) { LoadingView(); return@Scaffold }
 
@@ -449,7 +456,7 @@ fun CustomerDetailScreen(
                     // ── Phones ──────────────────────────────────────────────
                     c.phone?.let { ph ->
                         ContactDetailRow(
-                            value = ph,
+                            value = formatPhone(ph),
                             label = null,
                             actionIcon = Icons.Default.Phone,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ph"))) },
@@ -458,7 +465,7 @@ fun CustomerDetailScreen(
                     }
                     extraPhones.forEach { contact ->
                         ContactDetailRow(
-                            value = contact.value,
+                            value = formatPhone(contact.value),
                             label = contact.label?.replaceFirstChar { it.uppercase() },
                             actionIcon = Icons.Default.Phone,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.value}"))) },
@@ -529,26 +536,26 @@ fun CustomerDetailScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Portal Link", portalUrl))
-                            }) {
-                                Icon(Icons.Default.Link, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy Link")
-                            }
-                            OutlinedButton(onClick = {
-                                val share = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, portalUrl)
-                                    putExtra(Intent.EXTRA_SUBJECT, "Your account portal — ${c.fullName}")
-                                }
-                                ctx.startActivity(Intent.createChooser(share, "Share portal link"))
-                            }) {
-                                Icon(Icons.Default.Send, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Share")
-                            }
+                            AppButton(
+                                onClick = {
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Portal Link", portalUrl))
+                                },
+                                label = "Copy Link",
+                                leadingIcon = Icons.Default.Link
+                            )
+                            AppButton(
+                                onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, portalUrl)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Your account portal — ${c.fullName}")
+                                    }
+                                    ctx.startActivity(Intent.createChooser(share, "Share portal link"))
+                                },
+                                label = "Share",
+                                leadingIcon = Icons.Default.Send
+                            )
                         }
                     }
                 }
@@ -708,6 +715,7 @@ fun CustomerFormScreen(
     val canSave = first.isNotBlank()
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text("New Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -731,6 +739,8 @@ fun CustomerFormScreen(
                 ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             }
         )
+        ShineHairline()
+        }
     }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
@@ -862,6 +872,7 @@ fun CustomerEditScreen(
     }
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text("Edit Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -883,6 +894,8 @@ fun CustomerEditScreen(
                 ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             }
         )
+        ShineHairline()
+        }
     }) { padding ->
         if (!initialized && state.selected == null) { LoadingView(); return@Scaffold }
 
@@ -937,12 +950,7 @@ fun CustomerEditScreen(
                     onRemove = { pendingEmails.removeAt(idx) }
                 )
             }
-            TextButton(
-                onClick = { pendingEmails.add(ContactEntry("", "Personal")) },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-            ) {
-                Text("+ Add email", color = AppColors.Blue, fontSize = 13.sp)
-            }
+            AppButton(onClick = { pendingEmails.add(ContactEntry("", "Personal")) }, label = "+ Add email", ghost = true)
 
             // Primary phone field
             OutlinedTextField(
@@ -990,12 +998,7 @@ fun CustomerEditScreen(
                     onRemove = { pendingPhones.removeAt(idx) }
                 )
             }
-            TextButton(
-                onClick = { pendingPhones.add(ContactEntry("", "Mobile")) },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-            ) {
-                Text("+ Add phone number", color = AppColors.Blue, fontSize = 13.sp)
-            }
+            AppButton(onClick = { pendingPhones.add(ContactEntry("", "Mobile")) }, label = "+ Add phone number", ghost = true)
 
             SectionLabel("ADDRESS")
             OutlinedTextField(address, { address = it }, label = { Text("Street") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
@@ -1199,12 +1202,7 @@ private fun MultiContactFields(
             }
         }
     }
-    TextButton(
-        onClick = { entries.add(ContactEntry("", labels[0])) },
-        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-    ) {
-        Text(addLabel, color = AppColors.Blue, fontSize = 13.sp)
-    }
+    AppButton(onClick = { entries.add(ContactEntry("", labels[0])) }, label = addLabel, ghost = true)
 }
 
 /** Dialog for adding a single contact from CustomerDetailScreen and CustomerEditScreen. */
@@ -1285,7 +1283,7 @@ private fun MembershipRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             mem.nextJobDate?.let {
-                Text("Next: $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Next: ${formatDateOnly(it)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         StatusBadge(

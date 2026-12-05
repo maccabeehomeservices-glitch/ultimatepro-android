@@ -27,7 +27,9 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
+import com.ultimatepro.ui.common.ShineHairline
 
 @Composable
 fun LoginScreen(
@@ -99,14 +101,13 @@ fun LoginScreen(
                     }
 
                     Spacer(Modifier.height(20.dp))
-                    Button(
+                    AppButton(
                         onClick = { vm.login(email, password) },
+                        label = "Sign In",
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         enabled = email.isNotBlank() && password.isNotBlank() && !state.loading,
-                        modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (state.loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        else Text("Sign In", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    }
+                        loading = state.loading
+                    )
                 }
             }
 
@@ -139,8 +140,11 @@ fun RegisterScreen(
     LaunchedEffect(state.done) { if (state.done) onSuccess() }
 
     Scaffold(topBar = {
+        Column {
         TopAppBar(title = { Text("Create Account") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
+        ShineHairline()
+        }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -184,14 +188,13 @@ fun RegisterScreen(
                 }
             }
 
-            Button(
+            AppButton(
                 onClick = { vm.register(company, first, last, email, phone, password, inviteCode) },
+                label = "Create Account",
+                modifier = Modifier.fillMaxWidth().height(52.dp),
                 enabled = listOf(company, first, email, password, inviteCode).all { it.isNotBlank() } && !state.loading,
-                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp)
-            ) {
-                if (state.loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text("Create Account", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            }
+                loading = state.loading
+            )
             Spacer(Modifier.height(32.dp))
         }
     }

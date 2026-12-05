@@ -1,5 +1,9 @@
 package com.ultimatepro.ui.jobs
 
+import com.ultimatepro.util.formatPhone
+
+import com.ultimatepro.util.asInt
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -187,7 +191,9 @@ class JobViewModel @Inject constructor(
                 repo.getJobs(
                     status       = statuses?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     type         = types?.takeIf { it.isNotEmpty() }?.joinToString(","),
-                    techId       = techIds?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    // QA#20: roster techs are keyed "r:<id>" in the same selection set (matches web).
+                    techId       = techIds?.filterNot { it.startsWith("r:") }?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    rosterTechId = techIds?.filter { it.startsWith("r:") }?.map { it.removePrefix("r:") }?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     from         = from,
                     to           = to,
                     activityFrom = activityFrom,
@@ -264,7 +270,7 @@ class JobViewModel @Inject constructor(
         _s.update { it.copy(
             beforePhotos = (before as? Result.Success)?.data?.map { m ->
                 JobPhoto(
-                    id       = (m["id"] as? Double)?.toInt() ?: 0,
+                    id       = m["id"].asInt() ?: 0,
                     filename = m["filename"] as? String ?: "",
                     url      = m["url"] as? String ?: "",
                     purpose  = m["purpose"] as? String ?: ""
@@ -272,7 +278,7 @@ class JobViewModel @Inject constructor(
             } ?: emptyList(),
             afterPhotos = (after as? Result.Success)?.data?.map { m ->
                 JobPhoto(
-                    id       = (m["id"] as? Double)?.toInt() ?: 0,
+                    id       = m["id"].asInt() ?: 0,
                     filename = m["filename"] as? String ?: "",
                     url      = m["url"] as? String ?: "",
                     purpose  = m["purpose"] as? String ?: ""
@@ -820,7 +826,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) { vm.loadTechs(); vm.loadJobTypes() } // P3.8: job-type filter options
+    LaunchedEffect(Unit) { vm.loadTechs(); vm.loadRosterTechs(); vm.loadJobTypes(); vm.loadCurrentUser() } // P3.8: job-type filter options; QA#20 roster techs; QA#40 my company
 
     val pullState = rememberPullToRefreshState()
 
@@ -919,10 +925,12 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
                 )
+
+                ShineHairline()
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onNewJob, icon = { Icon(Icons.Default.Add, null) }, text = { Text("New Job") })
+            AppButton(onClick = onNewJob, label = "New Job", leadingIcon = Icons.Default.Add)
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pullState.nestedScrollConnection)) {
@@ -947,6 +955,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
                 ) {
                     items(displayedJobs, key = { it.id }) { job ->
                         JobListCard(
+                            myCompanyId = state.currentUser?.company_id.orEmpty(),
                             job       = job,
                             onClick   = { if (job.status != "deleted") onJob(job.id) },
                             onRestore = { vm.restoreJob(job.id) }
@@ -973,6 +982,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
     if (showFilterDialog) {
         StatusTechFilterDialog(
             techs            = state.techs,
+            rosterTechs      = state.rosterTechs,
             jobTypes         = state.jobTypes,
             initialStatuses  = selectedStatuses,
             initialTechIds   = selectedTechIds,
@@ -992,7 +1002,10 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
 }
 
 @Composable
-private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
+private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, myCompanyId: String = "") {
+    // QA#40: same sender/receiver test as Job Detail (sent_by is the SENDER itself on the server).
+    val isPartnerReceiver = job.sent_to_company_id != null && job.sent_to_company_id == myCompanyId
+    val isPartnerSender   = job.sent_to_company_id != null && myCompanyId.isNotEmpty() && job.sent_to_company_id != myCompanyId
     val isDeleted = job.status == "deleted"
     val sc = if (isDeleted) AppColors.Red else AppColors.jobStatus(job.status)
     Card(
@@ -1004,7 +1017,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
         Row(Modifier.fillMaxWidth()) {
             AccentBar(sc)
             Column(Modifier.padding(14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (job.sent_by_company_name != null) {
+                if (isPartnerReceiver) {
                     Surface(color = AppColors.Green.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Inbox, null, Modifier.size(12.dp), tint = AppColors.Green)
@@ -1012,7 +1025,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
                             Text("From ${job.sent_by_company_name}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green, fontWeight = FontWeight.Medium)
                         }
                     }
-                } else if (job.sent_to_company_name != null) {
+                } else if (isPartnerSender) {
                     Surface(color = AppColors.Blue.copy(alpha = 0.10f), shape = RoundedCornerShape(8.dp)) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Sent to ${job.sent_to_company_name}", style = MaterialTheme.typography.labelSmall, color = AppColors.Blue, fontWeight = FontWeight.Medium)
@@ -1083,10 +1096,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit) {
                 // Row 4: scheduled / status / tech (or Restore if deleted)
                 if (isDeleted) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(
-                            onClick = onRestore,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) { Text("Restore", color = AppColors.Blue, style = MaterialTheme.typography.labelMedium) }
+                        AppButton(onClick = onRestore, label = "Restore", ghost = true, labelColor = Color(0xFFD97706))
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1148,17 +1158,9 @@ private fun CustomDateRangeDialog(
         title = { Text("Custom Date Range") },
         text = {
             Column {
-                OutlinedButton(onClick = { pickerTarget = "from" }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("From: ${fromDate ?: "Pick start date"}")
-                }
+                AppButton(onClick = { pickerTarget = "from" }, label = "From: ${fromDate ?: "Pick start date"}", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.CalendarMonth)
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { pickerTarget = "to" }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("To: ${toDate ?: "Pick end date"}")
-                }
+                AppButton(onClick = { pickerTarget = "to" }, label = "To: ${toDate ?: "Pick end date"}", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.CalendarMonth)
             }
         },
         confirmButton = {
@@ -1196,6 +1198,7 @@ private fun CustomDateRangeDialog(
 @Composable
 private fun StatusTechFilterDialog(
     techs: List<User>,
+    rosterTechs: List<com.ultimatepro.domain.model.RosterTech> = emptyList(),
     jobTypes: List<Pair<String, String>>,
     initialStatuses: Set<String>,
     initialTechIds: Set<String>,
@@ -1210,7 +1213,9 @@ private fun StatusTechFilterDialog(
     var ty by remember { mutableStateOf(initialTypes) }
     var pv by remember { mutableStateOf(initialPartnerView) }
 
+    // QA#19: Unscheduled added first, matching web STATUS_OPTIONS (lib/dateRanges.js).
     val statusOptions = listOf(
+        "unscheduled" to "Unscheduled",
         "scheduled" to "Scheduled",
         "en_route" to "En Route",
         "in_progress" to "In Progress",
@@ -1249,7 +1254,7 @@ private fun StatusTechFilterDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("TECHNICIAN")
-                if (techs.isEmpty()) {
+                if (techs.isEmpty() && rosterTechs.isEmpty()) {
                     Text(
                         "No technicians",
                         style = MaterialTheme.typography.bodySmall,
@@ -1265,6 +1270,17 @@ private fun StatusTechFilterDialog(
                         ) {
                             Checkbox(checked = st.contains(t.id), onCheckedChange = { c -> st = if (c) st + t.id else st - t.id })
                             Text(name)
+                        }
+                    }
+                    // QA#20: roster techs (no app login) are filterable too, keyed "r:<id>".
+                    rosterTechs.forEach { rt ->
+                        val key = "r:${rt.id}"
+                        Row(
+                            Modifier.fillMaxWidth().clickable { st = if (st.contains(key)) st - key else st + key },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = st.contains(key), onCheckedChange = { c -> st = if (c) st + key else st - key })
+                            Text(rt.name.ifBlank { rt.id.take(8) })
                         }
                     }
                 }
@@ -1335,6 +1351,15 @@ fun JobDetailScreen(
         if (deleteSuccess) { vm.clearDeleteSuccess(); onBack() }
     }
     val job             = state.selected
+    // QA#40: who is the partner SENDER vs RECEIVER. The server sets sent_by_company_id to the
+    // sending company itself (jobs.js send-to-partner), so the old "sender = sent_by == null"
+    // test made the sender see "Received from <self>" and lose Confirm/Dispute + Confirm
+    // Completion. Correct test (same as web): receiver = sent_to is MY company; sender = the
+    // job went to a partner and I'm not that partner.
+    LaunchedEffect(Unit) { vm.loadCurrentUser() }
+    val myCompanyId       = state.currentUser?.company_id.orEmpty()
+    val isPartnerReceiver = job?.sent_to_company_id != null && job.sent_to_company_id == myCompanyId
+    val isPartnerSender   = job?.sent_to_company_id != null && myCompanyId.isNotEmpty() && job.sent_to_company_id != myCompanyId
     val jobEstimates    = state.jobEstimates
     val jobInvoice      = state.jobInvoice
     val beforePhotos    = state.beforePhotos
@@ -1445,6 +1470,7 @@ fun JobDetailScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
+        Column {
         TopAppBar(
             title = { Text(job?.job_number ?: "Job Detail", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -1454,12 +1480,12 @@ fun JobDetailScreen(
                 // (geolocation-or-omit via FusedLocation in dispatchJob).
                 if (job.status in listOf("unscheduled", "scheduled")) {
                     IconButton(onClick = { showDispatchConfirm = true }) {
-                        Icon(Icons.Default.Navigation, "Dispatch", tint = Color(0xFF1A73E8))
+                        Icon(Icons.Default.Navigation, "Dispatch", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 if (job.status == "en_route") {
                     IconButton(onClick = { showArrivedConfirm = true }) {
-                        Icon(Icons.Default.LocationOn, "Arrived", tint = Color(0xFF10B981))
+                        Icon(Icons.Default.LocationOn, "Arrived", tint = AppColors.Green)
                     }
                 }
                 IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
@@ -1468,6 +1494,8 @@ fun JobDetailScreen(
                 // the inline status control (tap the status pill below) is the single way.
             } }
         )
+        ShineHairline()
+        }
     }) { padding ->
         if (job == null) { LoadingView(); return@Scaffold }
         val sc = AppColors.jobStatus(job.status)
@@ -1558,19 +1586,14 @@ fun JobDetailScreen(
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (canApproveEarnings) {
-                                TextButton(
-                                    onClick = { vm.approveEarnings(jobId) },
-                                    modifier = Modifier.heightIn(min = 44.dp)
-                                ) {
-                                    Text("Approve", color = AppColors.Orange, fontWeight = FontWeight.SemiBold)
-                                }
+                                AppButton(onClick = { vm.approveEarnings(jobId) }, label = "Approve", modifier = Modifier.heightIn(min = 44.dp), ghost = true, labelColor = AppColors.Green)
                             }
                         }
                     }
                 }
             }
             // Partner banner
-            if (job.sent_by_company_name != null) {
+            if (isPartnerReceiver) {
                 item {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1590,7 +1613,7 @@ fun JobDetailScreen(
                         }
                     }
                 }
-            } else if (job.sent_to_company_name != null) {
+            } else if (isPartnerSender) {
                 item {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1607,14 +1630,8 @@ fun JobDetailScreen(
                             }
                             if (job.partner_status != null) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(onClick = { vm.confirmPartnerStatus(jobId, "confirm") },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                                        Text("Confirm", color = AppColors.Green, style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    TextButton(onClick = { vm.confirmPartnerStatus(jobId, "dispute") },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                                        Text("Dispute", color = AppColors.Red, style = MaterialTheme.typography.labelMedium)
-                                    }
+                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "confirm") }, label = "Confirm", ghost = true, labelColor = AppColors.Green)
+                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "dispute") }, label = "Dispute", ghost = true, labelColor = AppColors.Red)
                                 }
                             }
                         }
@@ -1684,7 +1701,7 @@ fun JobDetailScreen(
                                     Text("Job completion confirmed", fontWeight = FontWeight.SemiBold, color = AppColors.Green)
                                     if (completion.sender_earns > 0 || completion.receiver_earns > 0) {
                                         Text("Your share: ${formatMoney(
-                                            if (job.sent_by_company_id == null) completion.sender_earns else completion.receiver_earns
+                                            if (isPartnerSender) completion.sender_earns else completion.receiver_earns
                                         )}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -1830,7 +1847,7 @@ fun JobDetailScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Phone, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(ph, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(formatPhone(ph), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         IconButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$ph"))) }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Phone, null, tint = AppColors.Blue, modifier = Modifier.size(17.dp))
                         }
@@ -1925,7 +1942,7 @@ fun JobDetailScreen(
                 )
             } }
             // Tech Permissions card (only show when this is a received job)
-            if (job.sent_by_company_id != null && job.tech_permissions.isNotEmpty()) {
+            if (isPartnerReceiver && job.tech_permissions.isNotEmpty()) {
                 item { CRMCard {
                     Text("Your Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
@@ -1954,7 +1971,7 @@ fun JobDetailScreen(
             }
 
             // Tech Permissions management (sender / owner of the job)
-            if (job.sent_to_company_id != null && job.sent_by_company_id == null) {
+            if (isPartnerSender) {
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1989,26 +2006,19 @@ fun JobDetailScreen(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Send To — unified: roster tech, app user, partner
                     if (job.status !in listOf("deleted", "cancelled")) {
-                        OutlinedButton(
+                        AppButton(
                             onClick = { vm.loadSendToRecipients(job); showSendToDialog = true },
+                            label = "Send To",
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Send To")
-                        }
+                            leadingIcon = Icons.Default.Share
+                        )
                     }
                     if (jobEstimates.isEmpty()) {
                         // No estimates yet — single create button
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onCreateEstimate, Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
-                                Icon(Icons.Default.Description, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Create Estimate")
-                            }
+                            AppButton(onClick = onCreateEstimate, label = "Create Estimate", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Description)
                             if (jobInvoice != null) {
-                                OutlinedButton(onClick = { onViewInvoice(jobInvoice.id) }, Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
-                                    Icon(Icons.Default.Receipt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("View Invoice")
-                                }
+                                AppButton(onClick = { onViewInvoice(jobInvoice.id) }, label = "View Invoice", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Receipt)
                             }
                         }
                     } else {
@@ -2050,16 +2060,12 @@ fun JobDetailScreen(
                                     }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = onCreateEstimate) {
-                                    Icon(Icons.Default.Add, null, Modifier.size(14.dp), tint = AppColors.Blue)
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("+ Add Another Estimate", style = MaterialTheme.typography.bodySmall, color = AppColors.Blue)
-                                }
-                            }
-                            if (jobInvoice != null) {
-                                OutlinedButton(onClick = { onViewInvoice(jobInvoice.id) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                                    Icon(Icons.Default.Receipt, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("View Invoice")
+                            // + Add Estimate (left) paired with View Invoice (right) on one row.
+                            // When there is no invoice, Add Estimate fills the full width.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AppButton(onClick = onCreateEstimate, label = "+ Add Estimate", modifier = Modifier.weight(1f))
+                                if (jobInvoice != null) {
+                                    AppButton(onClick = { onViewInvoice(jobInvoice.id) }, label = "View Invoice", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Receipt)
                                 }
                             }
                         }
@@ -2067,15 +2073,12 @@ fun JobDetailScreen(
                     // Add to Invoice button
                     if (job.status !in listOf("deleted", "cancelled")) {
                         if (jobInvoice == null) {
-                            OutlinedButton(
+                            AppButton(
                                 onClick = { vm.createJobInvoice(jobId, job.customer_id) },
+                                label = "Add to Invoice",
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.Receipt, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add to Invoice")
-                            }
+                                leadingIcon = Icons.Default.Receipt
+                            )
                         }
                     }
                 }
@@ -2191,27 +2194,19 @@ fun JobDetailScreen(
             if (job.status !in listOf("deleted", "cancelled")) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        AppButton(
                             onClick = { showAddPartDialog = true },
+                            label = "Add Part",
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Add, null, Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add Part", style = MaterialTheme.typography.labelMedium)
-                        }
+                            leadingIcon = Icons.Default.Add
+                        )
                         if (jobInvoice != null && jobInvoice.status != "paid") {
-                            OutlinedButton(
+                            AppButton(
                                 onClick = { onPayment(jobInvoice.id) },
+                                label = "Charge Payment",
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, AppColors.Green),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Green)
-                            ) {
-                                Icon(Icons.Default.Payment, null, Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Charge Payment", style = MaterialTheme.typography.labelMedium)
-                            }
+                                leadingIcon = Icons.Default.Payment
+                            )
                         }
                     }
                 }
@@ -2220,27 +2215,24 @@ fun JobDetailScreen(
             if (job.status !in listOf("deleted", "cancelled", "completed")) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                        AppButton(
                             onClick = { jobInvoice?.let { onViewInvoice(it.id) } },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            enabled = jobInvoice != null,
-                            border = BorderStroke(1.dp, if (jobInvoice != null) AppColors.Blue else MaterialTheme.colorScheme.outline),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Blue)
-                        ) { Text("Send Receipt", style = MaterialTheme.typography.labelMedium) }
-                        OutlinedButton(
+                            label = "Send Receipt",
+                            modifier = Modifier.weight(1f),
+                            enabled = jobInvoice != null
+                        )
+                        AppButton(
                             onClick = { vm.updateStatus(jobId, "cancelled") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, AppColors.Red),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppColors.Red)
-                        ) { Text("Cancel Job", style = MaterialTheme.typography.labelMedium) }
-                        Button(
+                            label = "Cancel Job",
+                            modifier = Modifier.weight(1f),
+                            labelColor = AppColors.Red
+                        )
+                        AppButton(
                             onClick = onComplete,
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Green)
-                        ) { Text("Completed", style = MaterialTheme.typography.labelMedium) }
+                            label = "Completed",
+                            modifier = Modifier.weight(1f),
+                            labelColor = AppColors.Green
+                        )
                     }
                 }
             }
@@ -2443,7 +2435,7 @@ fun JobDetailScreen(
     if (showCompletionSheet && completion != null && job != null) {
         CompletionDetailsSheet(
             completion = completion,
-            isSender   = job.sent_by_company_id == null, // owner is sender
+            isSender   = isPartnerSender, // QA#40
             isPartnerJob = job.agreement_id != null,
             onConfirm  = { vm.confirmJobCompletion(jobId); showCompletionSheet = false },
             onDismiss  = { showCompletionSheet = false }
@@ -2919,11 +2911,11 @@ private fun TechPermissionsSheet(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Button(
+        AppButton(
             onClick  = { onSave(perms.toMap()) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            shape    = RoundedCornerShape(10.dp)
-        ) { Text("Save Permissions") }
+            label = "Save Permissions",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+        )
         Spacer(Modifier.height(32.dp))
     }
 }
@@ -2986,12 +2978,7 @@ private fun CompletionDetailsSheet(
             }
             if (completion.status == "pending" && isSender && isPartnerJob) {
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onConfirm, Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Green)) {
-                    Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Confirm Completion")
-                }
+                AppButton(onClick = onConfirm, label = "Confirm Completion", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.CheckCircle)
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -3085,10 +3072,13 @@ fun CompleteJobScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Complete Job", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Complete Job", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
+                )
+                ShineHairline()
+            }
         }
     ) { padding ->
         if (state.loading) { LoadingView(); return@Scaffold }
@@ -3236,7 +3226,7 @@ fun CompleteJobScreen(
                 Text(it, color = AppColors.Red, modifier = Modifier.padding(horizontal = 20.dp),
                     style = MaterialTheme.typography.bodySmall)
             }
-            Button(
+            AppButton(
                 onClick = {
                     val body = buildMap<String, Any?> {
                         if (isPartnerJob) {
@@ -3250,16 +3240,11 @@ fun CompleteJobScreen(
                     }
                     vm.complete(jobId, body) { onBack() }
                 },
+                label = if (isPartnerJob) "Complete Job & Submit Split" else "Mark as Complete",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                shape    = RoundedCornerShape(10.dp),
-                enabled  = !state.saving
-            ) {
-                if (state.saving) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (isPartnerJob) "Complete Job & Submit Split" else "Mark as Complete")
-            }
+                enabled  = !state.saving,
+                loading  = state.saving
+            )
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -3566,6 +3551,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
     // ══════════════════════════════════════════════════════════════════════
     Scaffold(topBar = {
+        Column {
         TopAppBar(
             title = { Text(if (isEdit) "Edit Job" else "New Job", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -3592,6 +3578,8 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 ) { Text("Save", fontWeight = FontWeight.SemiBold) }
             }
         )
+        ShineHairline()
+        }
     }) { padding ->
         // KEY FIX: imePadding() before verticalScroll so keyboard shifts content up
         Column(
@@ -3730,7 +3718,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 Text(
                     "SEND VIA",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF1A73E8),
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
                     modifier = Modifier.padding(start = 4.dp)
@@ -3790,9 +3778,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     }
                 }
             }
-            TextButton(onClick = { extraCustPhones.add("") }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                Text("+ Add phone number", color = AppColors.Blue, fontSize = 13.sp)
-            }
+            AppButton(onClick = { extraCustPhones.add("") }, label = "+ Add phone number", ghost = true)
             OutlinedTextField(custEmail, { custEmail = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             extraCustEmails.forEachIndexed { idx, em ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3802,9 +3788,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     }
                 }
             }
-            TextButton(onClick = { extraCustEmails.add("") }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                Text("+ Add email", color = AppColors.Blue, fontSize = 13.sp)
-            }
+            AppButton(onClick = { extraCustEmails.add("") }, label = "+ Add email", ghost = true)
             } // end else — create-mode editable customer inputs
 
             // ── ADDRESS ───────────────────────────────────────────────────
@@ -3937,39 +3921,30 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
             // ── Action Buttons ────────────────────────────────────────────
             if (isEdit) {
-                Button(
+                AppButton(
                     onClick = { doSave() },
+                    label = "Save Changes",
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
                     enabled = !state.isParsing
-                ) {
-                    Text("Save Changes", fontWeight = FontWeight.Bold)
-                }
+                )
             } else {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(
+                AppButton(
                     onClick = { doSave() },
+                    label = "Save Job",
                     modifier = Modifier.weight(1f).height(52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.5.dp, Color(0xFF1A73E8)),
                     enabled = !state.isParsing
-                ) {
-                    Text("Save Job", fontWeight = FontWeight.Bold, color = Color(0xFF1A73E8))
-                }
+                )
                 if (isNonSelf) {
-                    Button(
+                    AppButton(
                         onClick = { doSave(sendToTech = true) },
+                        label = "Save & Send",
                         modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
                         enabled = !state.isParsing
-                    ) {
-                        Text("Save & Send", fontWeight = FontWeight.Bold)
-                    }
+                    )
                 }
             }
             }
@@ -4247,47 +4222,43 @@ fun DuplicateCustomerSheet(
                 Spacer(Modifier.height(8.dp))
 
                 // ── Option 1: Returning Customer ────────────────────────────
-                Button(
+                AppButton(
                     onClick = onReturningCustomer,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Blue)
-                ) { Text("Returning Customer", fontWeight = FontWeight.SemiBold) }
+                    label = "Returning Customer",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Use existing record, book a new job", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
 
                 // ── Option 2: Go-Back / Warranty ────────────────────────────
-                Button(
+                AppButton(
                     onClick = { if (info.recentJobs.isEmpty()) onGoBack(null) else step = "go_back" },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Orange)
-                ) { Text("Go-Back / Warranty", fontWeight = FontWeight.SemiBold) }
+                    label = "Go-Back / Warranty",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Issue with a previous job, link to original", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
 
                 // ── Option 3: Follow-Up ─────────────────────────────────────
-                Button(
+                AppButton(
                     onClick = { if (info.recentJobs.isEmpty()) onFollowUp(null) else step = "follow_up" },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Purple)
-                ) { Text("Follow-Up", fontWeight = FontWeight.SemiBold) }
+                    label = "Follow-Up",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Continuation of a previous visit, link to original", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
 
                 // ── Option 4: Create New (P2.21) — brand-new customer from parsed fields ──
-                Button(
+                AppButton(
                     onClick = onCreateNew,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Green)
-                ) { Text("Create New Customer", fontWeight = FontWeight.SemiBold) }
+                    label = "Create New Customer",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Not the same person — create a separate customer from the entered name/phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
 
                 // ── Option 5: Cancel ────────────────────────────────────────
-                OutlinedButton(
+                AppButton(
                     onClick = onCancel,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp)
-                ) { Text("Cancel — Clear All Fields") }
+                    label = "Cancel — Clear All Fields",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Dismiss and start over", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
             }
         } else {
@@ -4333,12 +4304,11 @@ fun DuplicateCustomerSheet(
                         }
                     }
                 }
-                Button(
+                AppButton(
                     onClick = { onConfirm(selectedJobId) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape  = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (isGoBack) AppColors.Orange else AppColors.Purple)
-                ) { Text(if (selectedJobId != null) "Link & Save" else "Skip — Save Without Link", fontWeight = FontWeight.SemiBold) }
+                    label = if (selectedJobId != null) "Link & Save" else "Skip — Save Without Link",
+                    modifier = Modifier.fillMaxWidth()
+                )
                 TextButton(onClick = { step = null; selectedJobId = null }, modifier = Modifier.fillMaxWidth()) {
                     Text("Back")
                 }

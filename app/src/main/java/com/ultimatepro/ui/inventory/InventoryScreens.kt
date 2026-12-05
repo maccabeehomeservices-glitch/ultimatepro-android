@@ -25,10 +25,12 @@ import com.ultimatepro.domain.model.InventoryItem
 import com.ultimatepro.domain.model.PricebookItem
 import com.ultimatepro.domain.model.RestockRequest
 import com.ultimatepro.domain.model.Truck
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.AppSwitch
 import com.ultimatepro.ui.common.CRMCard
 import com.ultimatepro.ui.common.QtyStepperRow
+import com.ultimatepro.ui.common.ShineHairline
 import com.ultimatepro.ui.common.StatusBadge
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -64,6 +66,7 @@ fun InventoryScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("Inventory") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -73,6 +76,8 @@ fun InventoryScreen(
                     }
                 }
             )
+            ShineHairline()
+            }
         },
         floatingActionButton = {
             if (settings.enabled && selectedTab == 1) {
@@ -129,7 +134,7 @@ private fun InventoryDisabledView(modifier: Modifier = Modifier, onEnable: () ->
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(onClick = onEnable, modifier = Modifier.fillMaxWidth()) { Text("Enable Inventory") }
+                AppButton(onClick = onEnable, label = "Enable Inventory", modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -384,6 +389,7 @@ fun TruckStockScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text(truck?.name ?: "Truck Stock") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
@@ -392,6 +398,8 @@ fun TruckStockScreen(
                     IconButton(onClick = onRestockRequests) { Icon(Icons.Default.Assignment, "Restock Requests") }
                 }
             )
+            ShineHairline()
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -450,16 +458,18 @@ fun TruckStockScreen(
                 Modifier.fillMaxWidth().padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(onClick = { showSendItems = true }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.MoveToInbox, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Send Items")
-                }
-                OutlinedButton(onClick = onRestockRequests, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Assignment, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Requests")
-                }
+                AppButton(
+                    onClick = { showSendItems = true },
+                    label = "Send Items",
+                    modifier = Modifier.weight(1f),
+                    leadingIcon = Icons.Default.MoveToInbox
+                )
+                AppButton(
+                    onClick = onRestockRequests,
+                    label = "Requests",
+                    modifier = Modifier.weight(1f),
+                    leadingIcon = Icons.Default.Assignment
+                )
             }
         }
     }
@@ -575,10 +585,13 @@ fun RestockRequestsScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("Restock Requests") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
             )
+            ShineHairline()
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -648,10 +661,13 @@ fun RestockRequestDetailScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("Restock Request") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
             )
+            ShineHairline()
+            }
         }
     ) { padding ->
         if (request == null) {
@@ -709,7 +725,7 @@ fun RestockRequestDetailScreen(
             }
 
             if (request.status == "pending") {
-                Button(
+                AppButton(
                     onClick = {
                         val items = request.items.map { item ->
                             mapOf(
@@ -719,8 +735,9 @@ fun RestockRequestDetailScreen(
                         }
                         vm.fulfillRestockRequest(requestId, items) { onBack() }
                     },
+                    label = "Fulfill Request",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                ) { Text("Fulfill Request") }
+                )
             }
             Spacer(Modifier.height(32.dp))
         }

@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.pricebook
 
+import com.ultimatepro.util.asDouble
+
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -324,17 +326,20 @@ fun PricebookCategoryScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Price Book", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                actions = {
-                    if (onRequestRestock != null) {
-                        IconButton(onClick = { onRequestRestock.invoke() }) {
-                            Icon(Icons.Default.Inventory2, "Request Restock")
+            Column {
+                TopAppBar(
+                    title = { Text("Price Book", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                    actions = {
+                        if (onRequestRestock != null) {
+                            IconButton(onClick = { onRequestRestock.invoke() }) {
+                                Icon(Icons.Default.Inventory2, "Request Restock")
+                            }
                         }
                     }
-                }
-            )
+                )
+                ShineHairline()
+            }
         },
         bottomBar = {
             if (pickedCount > 0) {
@@ -351,9 +356,7 @@ fun PricebookCategoryScreen(
                             "$pickedCount item${if (pickedCount != 1) "s" else ""} · ${formatMoney(pickedTotal)}",
                             fontWeight = FontWeight.SemiBold
                         )
-                        Button(onClick = onDone, shape = RoundedCornerShape(10.dp)) {
-                            Text("Done →")
-                        }
+                        AppButton(onClick = onDone, label = "Done →")
                     }
                 }
             }
@@ -534,18 +537,21 @@ fun PricebookItemListScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(categoryName, fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(categoryName, fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
+                )
+                ShineHairline()
+            }
         },
         floatingActionButton = {
             // Only shown on the flat "All Items" picker (categoryId == null = opened from estimate)
             if (categoryId == null && com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "edit_self")) {
-                ExtendedFloatingActionButton(
+                AppButton(
                     onClick = { showNewItemForm = true; newItemError = null },
-                    icon    = { Icon(Icons.Default.Add, null) },
-                    text    = { Text("New Item") }
+                    label   = "New Item",
+                    leadingIcon = Icons.Default.Add
                 )
             }
         },
@@ -561,7 +567,7 @@ fun PricebookItemListScreen(
                             "$pickedCount item${if (pickedCount != 1) "s" else ""} · ${formatMoney(pickedTotal)}",
                             fontWeight = FontWeight.SemiBold
                         )
-                        Button(onClick = onDone, shape = RoundedCornerShape(10.dp)) { Text("Done →") }
+                        AppButton(onClick = onDone, label = "Done →")
                     }
                 }
             }
@@ -646,8 +652,8 @@ fun PricebookItemListScreen(
                         name        = data["name"] as? String ?: "",
                         sku         = data["sku"] as? String,
                         description = data["description"] as? String,
-                        unit_price  = (data["unit_price"] as? Double) ?: 0.0,
-                        cost_price  = (data["cost_price"] as? Double) ?: 0.0,
+                        unit_price  = data["unit_price"].asDouble() ?: 0.0,
+                        cost_price  = data["cost_price"].asDouble() ?: 0.0,
                         item_type   = (data["item_type"] as? String) ?: "service",
                         taxable     = (data["taxable"] as? Boolean) ?: false
                     ))
@@ -752,10 +758,13 @@ fun PricebookItemDetailScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Add Item", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Add Item", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
+                )
+                ShineHairline()
+            }
         }
     ) { padding ->
         if (item == null) { LoadingView(); return@Scaffold }
@@ -842,7 +851,7 @@ fun PricebookItemDetailScreen(
             Spacer(Modifier.weight(1f))
 
             // Add button
-            Button(
+            AppButton(
                 onClick = {
                     val price = priceText.toDoubleOrNull() ?: item.unit_price
                     val overridePrice = if (overriding && price != item.unit_price) price else null
@@ -855,16 +864,10 @@ fun PricebookItemDetailScreen(
                     }
                     onAdded()
                 },
+                label = if (entry != null) "Update in Estimate" else "Add to Estimate",
                 modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.AddShoppingCart, null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (entry != null) "Update in Estimate" else "Add to Estimate",
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                leadingIcon = Icons.Default.AddShoppingCart
+            )
         }
     }
 }
@@ -895,16 +898,19 @@ fun PricebookManageScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
-            TopAppBar(
-                title = { Text("Price Book", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Price Book", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }
+                )
+                ShineHairline()
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            AppButton(
                 onClick = { editItem = null; showItemForm = true },
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("New Item") }
+                label = "New Item",
+                leadingIcon = Icons.Default.Add
             )
         }
     ) { padding ->
@@ -1179,11 +1185,7 @@ private fun PricebookErrorView(message: String, onRetry: () -> Unit) {
             Icon(Icons.Default.CloudOff, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(40.dp))
             Text("Failed to load items", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
             Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onRetry) {
-                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Tap to retry")
-            }
+            AppButton(onClick = onRetry, label = "Tap to retry", ghost = true, leadingIcon = Icons.Default.Refresh)
         }
     }
 }
@@ -1221,13 +1223,16 @@ fun PricebookMainScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
-            TopAppBar(
-                title = { Text("Price Book", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                actions = {
-                    IconButton(onClick = onImport) { Icon(Icons.Default.Upload, "Import") }
-                }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Price Book", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                    actions = {
+                        IconButton(onClick = onImport) { Icon(Icons.Default.Upload, "Import") }
+                    }
+                )
+                ShineHairline()
+            }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pullState.nestedScrollConnection)) {
@@ -1246,15 +1251,12 @@ fun PricebookMainScreen(
                             ManageCategoryCard(cat = cat, onClick = { onCategory(cat) })
                         }
                     }
-                    OutlinedButton(
+                    AppButton(
                         onClick   = { showAddCat = true },
+                        label     = "Add Category",
                         modifier  = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        shape     = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add Category")
-                    }
+                        leadingIcon = Icons.Default.Add
+                    )
                 }
             }
             PullToRefreshContainer(state = pullState, modifier = Modifier.align(Alignment.TopCenter))
@@ -1333,24 +1335,27 @@ fun PricebookCategoryItemsScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
-            TopAppBar(
-                title = { Text(category?.name ?: "Items", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-                actions = {
-                    IconButton(onClick = { showEditCat = true }) {
-                        Icon(Icons.Default.Edit, null)
+            Column {
+                TopAppBar(
+                    title = { Text(category?.name ?: "Items", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                    actions = {
+                        IconButton(onClick = { showEditCat = true }) {
+                            Icon(Icons.Default.Edit, null)
+                        }
+                        IconButton(onClick = { showDeleteCat = true }) {
+                            Icon(Icons.Default.Delete, null, tint = AppColors.Red)
+                        }
                     }
-                    IconButton(onClick = { showDeleteCat = true }) {
-                        Icon(Icons.Default.Delete, null, tint = AppColors.Red)
-                    }
-                }
-            )
+                )
+                ShineHairline()
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            AppButton(
                 onClick = { editItem = null; showItemForm = true },
-                icon    = { Icon(Icons.Default.Add, null) },
-                text    = { Text("Add Item") }
+                label   = "Add Item",
+                leadingIcon = Icons.Default.Add
             )
         }
     ) { padding ->
@@ -1495,12 +1500,12 @@ private fun CategoryFormSheet(
                 }
                 AppSwitch(checked = taxable, onCheckedChange = { taxable = it })
             }
-            Button(
+            AppButton(
                 onClick  = { if (name.isNotBlank()) onSave(name.trim(), taxable) },
+                label    = "Save Category",
                 modifier = Modifier.fillMaxWidth(),
-                shape    = RoundedCornerShape(10.dp),
                 enabled  = name.isNotBlank()
-            ) { Text("Save Category", fontWeight = FontWeight.SemiBold) }
+            )
         }
     }
 }

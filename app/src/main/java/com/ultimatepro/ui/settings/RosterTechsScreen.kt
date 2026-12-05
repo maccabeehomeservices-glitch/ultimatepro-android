@@ -22,6 +22,7 @@ import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.RosterTech
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.QtyStepperRow
+import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,12 +100,15 @@ fun RosterTechsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Technicians", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
-                }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Technicians", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+                    }
+                )
+                ShineHairline()
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
@@ -157,9 +161,9 @@ fun RosterTechsScreen(
                                 if (tech.commission_pct > 0 || tech.cc_fee_pct > 0) {
                                     Text(
                                         buildString {
-                                            if (tech.commission_pct > 0) append("${tech.commission_pct.toInt()}% commission")
+                                            if (tech.commission_pct > 0) append("${pctStr(tech.commission_pct)}% commission")
                                             if (tech.commission_pct > 0 && tech.cc_fee_pct > 0) append(" · ")
-                                            if (tech.cc_fee_pct > 0) append("${tech.cc_fee_pct.toInt()}% CC fee")
+                                            if (tech.cc_fee_pct > 0) append("${pctStr(tech.cc_fee_pct)}% CC fee")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = AppColors.Blue
@@ -228,8 +232,10 @@ private fun TechFormDialog(
     var name          by remember(tech) { mutableStateOf(tech?.name ?: "") }
     var phone         by remember(tech) { mutableStateOf(tech?.phone ?: "") }
     var email         by remember(tech) { mutableStateOf(tech?.email ?: "") }
-    var commissionPct by remember(tech) { mutableIntStateOf(tech?.commission_pct?.toInt() ?: 0) }
-    var ccFeePct      by remember(tech) { mutableIntStateOf(tech?.cc_fee_pct?.toInt() ?: 0) }
+    // QA#47: decimals allowed (columns are NUMERIC(5,2); web accepts 37.5). The old whole-number
+    // steppers loaded 37.5 as 37 and saved it back as 37.
+    var commissionPct by remember(tech) { mutableStateOf(tech?.commission_pct?.let { pctStr(it) } ?: "0") }
+    var ccFeePct      by remember(tech) { mutableStateOf(tech?.cc_fee_pct?.let { pctStr(it) } ?: "0") }
     var nameError     by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -265,35 +271,35 @@ private fun TechFormDialog(
                     singleLine    = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
                 )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Commission %", Modifier.weight(1f))
-                    QtyStepperRow(
-                        qty         = commissionPct,
-                        onDecrement = { if (commissionPct > 0) commissionPct-- },
-                        onIncrement = { if (commissionPct < 100) commissionPct++ },
-                        minQty      = 0,
-                        maxQty      = 100
-                    )
-                    Text("$commissionPct%", Modifier.width(40.dp))
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("CC Fee %", Modifier.weight(1f))
-                    QtyStepperRow(
-                        qty         = ccFeePct,
-                        onDecrement = { if (ccFeePct > 0) ccFeePct-- },
-                        onIncrement = { if (ccFeePct < 10) ccFeePct++ },
-                        minQty      = 0,
-                        maxQty      = 10
-                    )
-                    Text("$ccFeePct%", Modifier.width(40.dp))
-                }
+                OutlinedTextField(
+                    value         = commissionPct,
+                    onValueChange = { v -> commissionPct = pctInput(v) },
+                    label         = { Text("Commission %") },
+                    suffix        = { Text("%") },
+                    modifier      = Modifier.fillMaxWidth(),
+                    shape         = RoundedCornerShape(10.dp),
+                    singleLine    = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+                OutlinedTextField(
+                    value         = ccFeePct,
+                    onValueChange = { v -> ccFeePct = pctInput(v) },
+                    label         = { Text("CC Fee %") },
+                    suffix        = { Text("%") },
+                    modifier      = Modifier.fillMaxWidth(),
+                    shape         = RoundedCornerShape(10.dp),
+                    singleLine    = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
             }
         },
         confirmButton = {
             TextButton(
                 onClick  = {
                     if (name.isBlank()) { nameError = true; return@TextButton }
-                    onSave(name.trim(), phone.trim(), email.trim(), commissionPct.toDouble(), ccFeePct.toDouble())
+                    onSave(name.trim(), phone.trim(), email.trim(),
+                        (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                        (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0))  // same 0-10 cap the old stepper had
                 },
                 enabled  = !saving
             ) {
@@ -306,3 +312,13 @@ private fun TechFormDialog(
         }
     )
 }
+
+// QA#47: keep digits and at most ONE decimal point ("37..5" can't be typed).
+private fun pctInput(v: String): String {
+    val f = v.filter { it.isDigit() || it == '.' }
+    val i = f.indexOf('.')
+    return if (i < 0) f else f.substring(0, i + 1) + f.substring(i + 1).replace(".", "")
+}
+
+// QA#47: 37.5 -> "37.5", 40.0 -> "40"
+private fun pctStr(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
