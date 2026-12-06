@@ -122,6 +122,16 @@ class InventoryViewModel @Inject constructor(
         _trucksLoading.value = false
     }
 
+    // QA#89: active team members for the Add Truck "Assigned to" picker
+    private val _members = MutableStateFlow<List<com.ultimatepro.domain.model.User>>(emptyList())
+    val members: StateFlow<List<com.ultimatepro.domain.model.User>> = _members
+    fun loadMembers() = viewModelScope.launch {
+        when (val r = repo.getUsers()) {
+            is Result.Success -> _members.value = r.data.filter { it.is_active }
+            is Result.Error -> {}
+        }
+    }
+
     fun createTruck(name: String, assignedToId: String?, assignedToType: String?, assignedToName: String?, onDone: (Boolean) -> Unit) =
         viewModelScope.launch {
             when (repo.createTruck(name, assignedToId, assignedToType, assignedToName)) {

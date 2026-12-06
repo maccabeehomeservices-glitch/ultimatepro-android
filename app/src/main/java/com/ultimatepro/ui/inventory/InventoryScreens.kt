@@ -79,13 +79,8 @@ fun InventoryScreen(
             ShineHairline()
             }
         },
-        floatingActionButton = {
-            if (settings.enabled && selectedTab == 1) {
-                FloatingActionButton(onClick = { /* AddTruckDialog triggers from tab */ }) {
-                    Icon(Icons.Default.Add, null)
-                }
-            }
-        }
+        // QA#91: the outer FAB here had an empty onClick and sat on top of the Trucks tab's
+        // own Add Truck button, so tapping + did nothing. The tab's button is the real one.
     ) { padding ->
         if (settingsLoading) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -318,7 +313,10 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
     }
 
     if (showAdd) {
+        LaunchedEffect(Unit) { vm.loadMembers() }
+        val members by vm.members.collectAsState()
         AddTruckDialog(
+            members = members,
             onDismiss = { showAdd = false },
             onSave = { name, assignedId, assignedType, assignedName ->
                 vm.createTruck(name, assignedId, assignedType, assignedName) { showAdd = false }
@@ -829,11 +827,16 @@ private fun EditStockItemDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddTruckDialog(
+    members: List<com.ultimatepro.domain.model.User>,
     onDismiss: () -> Unit,
     onSave: (name: String, assignedToId: String?, assignedToType: String?, assignedToName: String?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var assignedName by remember { mutableStateOf("") }
+    // QA#89: pick a team member so the truck is linked by user id (My Truck and Restock
+    // find the truck by assigned_to_id). A typed name was never linked to anyone.
+    var picked by remember { mutableStateOf<com.ultimatepro.domain.model.User?>(null) }
+    var open by remember { mutableStateOf(false) }
+    val label: (com.ultimatepro.domain.model.User) -> String = { "${it.first_name} ${it.last_name}".trim() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -847,27 +850,30 @@ fun AddTruckDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = assignedName,
-                    onValueChange = { assignedName = it },
-                    label = { Text("Assigned to (tech name)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "To assign to a tech, enter their name. The truck will be linked when the tech's user ID is set from Settings.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+                    OutlinedTextField(
+                        value = picked?.let(label) ?: "No one",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Assigned to") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                    )
+                    ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        DropdownMenuItem(text = { Text("No one") }, onClick = { picked = null; open = false })
+                        members.forEach { m ->
+                            DropdownMenuItem(text = { Text(label(m)) }, onClick = { picked = m; open = false })
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (name.isBlank()) return@TextButton
-                onSave(name.trim(), null, if (assignedName.isNotBlank()) "tech" else null, assignedName.ifBlank { null })
-            }) { Text("Save") }
+            AppButton(onClick = {
+                onSave(name.trim(), picked?.id, picked?.let { "tech" }, picked?.let(label))
+            }, label = "Save", enabled = name.isNotBlank())
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
