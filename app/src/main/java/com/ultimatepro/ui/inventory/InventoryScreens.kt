@@ -102,10 +102,12 @@ fun InventoryScreen(
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Warehouse") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Trucks") })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("My Truck") })
                 }
                 when (selectedTab) {
                     0 -> WarehouseTab(vm)
                     1 -> TrucksTab(vm, onTruckStock)
+                    2 -> MyTruckTab(vm)
                 }
             }
             PullToRefreshContainer(state = pullState, modifier = Modifier.align(Alignment.TopCenter))
@@ -288,6 +290,8 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
     val trucks by vm.trucks.collectAsState()
     val loading by vm.trucksLoading.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Truck?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Box(Modifier.fillMaxSize()) {
         if (loading && trucks.isEmpty()) {
@@ -301,7 +305,7 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
         } else {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(trucks, key = { it.id }) { truck ->
-                    TruckCard(truck, onViewStock = { onTruckStock(truck.id) }, onDelete = { vm.deleteTruck(truck.id) })
+                    TruckCard(truck, onViewStock = { onTruckStock(truck.id) }, onEdit = { editing = truck }, onDelete = { vm.deleteTruck(truck.id) })
                 }
                 item { Spacer(Modifier.height(80.dp)) }
             }
@@ -323,10 +327,93 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
             }
         )
     }
+    // David 2026-12-07: reassign or unassign an existing truck. Gson drops null map values,
+    // so "No one" is sent as "" (the server treats an empty assigned_to_id as unassign).
+    editing?.let { t ->
+        LaunchedEffect(Unit) { vm.loadMembers() }
+        val members by vm.members.collectAsState()
+        AddTruckDialog(
+            members = members,
+            truck = t,
+            onDismiss = { editing = null },
+            onSave = { name, assignedId, _, assignedName ->
+                vm.updateTruck(t.id, mapOf("name" to name, "assigned_to_id" to (assignedId ?: ""),
+                    "assigned_to_type" to (if (assignedId != null) "tech" else ""), "assigned_to_name" to (assignedName ?: ""))) { ok ->
+                    if (ok) editing = null
+                    else android.widget.Toast.makeText(context, "Failed to save truck", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+}
+
+// Same as web My Truck: the truck assigned to the signed-in user (GET tech-truck), its stock,
+// and Request Restock (David 2026-12-07: Android gets restock requests like web).
+@Composable
+private fun MyTruckTab(vm: InventoryViewModel) {
+    val truck by vm.techTruck.collectAsState()
+    val loaded by vm.techTruckLoaded.collectAsState()
+    val stock by vm.truckStock.collectAsState()
+    var showRestock by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(Unit) { vm.loadTechTruckForCurrentUser() }
+    LaunchedEffect(truck?.id) { truck?.let { vm.loadTruckStock(it.id) } }
+
+    val t = truck
+    if (!loaded) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
+    if (t == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
+                Text("No truck assigned", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("A truck assigned to you will appear here.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(t.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                AppButton(onClick = { showRestock = true }, label = "Request Restock")
+            }
+        }
+        if (stock.isEmpty()) item {
+            Text("No stock on your truck", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+        }
+        items(stock, key = { it.id }) { item ->
+            CRMCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.itemName, fontWeight = FontWeight.Medium)
+                        Text("Min: ${item.minQty}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${item.qtyOnHand}", fontWeight = FontWeight.Bold)
+                        Text("on hand", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (item.isLowStock) Text("Low Stock", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+    if (showRestock) {
+        RequestRestockDialog(
+            truck = t, truckStock = stock,
+            onDismiss = { showRestock = false },
+            onSubmit = { truckId, notes, items ->
+                vm.createRestockRequest(truckId, notes, items) { err ->
+                    if (err == null) showRestock = false
+                    android.widget.Toast.makeText(context, err ?: "Restock request sent", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onDelete: () -> Unit) {
+private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     CRMCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -344,9 +431,13 @@ private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onDelete: () -> Uni
                     }
                 }
             }
+        }
+        // Actions on their own row so the name and assignee keep the full width (2026-12-07).
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onViewStock) { Text("View Stock") }
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit truck") }
             IconButton(onClick = { confirmDelete = true }) {
-                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Delete, "Remove truck", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -382,8 +473,10 @@ fun TruckStockScreen(
     val lowCount = stock.count { it.isLowStock }
 
     var showSendItems by remember { mutableStateOf(false) }
+    var showRestock by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
-    LaunchedEffect(truckId) { vm.loadWarehouse(); vm.loadTruckStock(truckId) }
+    LaunchedEffect(truckId) { vm.loadWarehouse(); vm.loadTruckStock(truckId); if (trucks.isEmpty()) vm.loadTrucks() }
 
     Scaffold(
         topBar = {
@@ -410,7 +503,7 @@ fun TruckStockScreen(
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error)
-                        Text("$lowCount item${if (lowCount != 1) "s" else ""} low — consider restocking", color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text("$lowCount item${if (lowCount != 1) "s" else ""} low, consider restocking", color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                 }
             }
@@ -451,7 +544,13 @@ fun TruckStockScreen(
                 }
             }
 
-            // Bottom action buttons
+            // Bottom action buttons (Request Restock added 2026-12-07, same as web Truck Stock)
+            AppButton(
+                onClick = { showRestock = true },
+                label = "Request Restock",
+                enabled = truck != null,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            )
             Row(
                 Modifier.fillMaxWidth().padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -481,6 +580,18 @@ fun TruckStockScreen(
                     truckId,
                     listOf(mapOf("pricebook_item_id" to pbId, "qty" to qty, "min_qty" to min, "is_permanent" to perm))
                 ) { showSendItems = false }
+            }
+        )
+    }
+    if (showRestock && truck != null) {
+        RequestRestockDialog(
+            truck = truck, truckStock = stock,
+            onDismiss = { showRestock = false },
+            onSubmit = { tid, notes, items ->
+                vm.createRestockRequest(tid, notes, items) { err ->
+                    if (err == null) showRestock = false
+                    android.widget.Toast.makeText(context, err ?: "Restock request sent", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         )
     }
@@ -647,13 +758,15 @@ fun RestockRequestDetailScreen(
     val requests by vm.restockRequests.collectAsState()
     val request = requests.find { it.id == requestId }
 
-    // Fulfilled quantity state per item
-    val fulfilledQtys = remember { mutableStateMapOf<String, String>() }
+    // Fulfilled quantity state per item (QtyStepperRow, default = qty requested, same as web)
+    val fulfilledQtys = remember { mutableStateMapOf<String, Int>() }
+    var fulfillError by remember { mutableStateOf<String?>(null) }
+    var fulfilling by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { if (requests.isEmpty()) vm.loadRestockRequests() }
     LaunchedEffect(request) {
         request?.items?.forEach { item ->
-            fulfilledQtys[item.pricebookItemId] = item.qtyRequested.toString()
+            if (fulfilledQtys[item.pricebookItemId] == null) fulfilledQtys[item.pricebookItemId] = item.qtyRequested
         }
     }
 
@@ -706,13 +819,12 @@ fun RestockRequestDetailScreen(
                             Text("Requested: ${item.qtyRequested}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (request.status == "pending") {
-                            OutlinedTextField(
-                                value = fulfilledQtys[item.pricebookItemId] ?: "",
-                                onValueChange = { fulfilledQtys[item.pricebookItemId] = it },
-                                label = { Text("Fulfill") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.width(100.dp),
-                                singleLine = true
+                            val q = fulfilledQtys[item.pricebookItemId] ?: 0
+                            QtyStepperRow(
+                                qty = q,
+                                onDecrement = { fulfilledQtys[item.pricebookItemId] = (q - 1).coerceAtLeast(0) },
+                                onIncrement = { fulfilledQtys[item.pricebookItemId] = q + 1 },
+                                minQty = 0
                             )
                         } else {
                             Text("Fulfilled: ${item.qtyFulfilled}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Green)
@@ -723,17 +835,25 @@ fun RestockRequestDetailScreen(
             }
 
             if (request.status == "pending") {
+                fulfillError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
                 AppButton(
                     onClick = {
                         val items = request.items.map { item ->
                             mapOf(
                                 "pricebook_item_id" to item.pricebookItemId,
-                                "qty_fulfilled" to (fulfilledQtys[item.pricebookItemId]?.toIntOrNull() ?: 0)
+                                "qty_fulfilled" to (fulfilledQtys[item.pricebookItemId] ?: 0)
                             )
                         }
-                        vm.fulfillRestockRequest(requestId, items) { onBack() }
+                        fulfilling = true; fulfillError = null
+                        vm.fulfillRestockRequest(requestId, items) { err ->
+                            fulfilling = false
+                            if (err == null) onBack() else fulfillError = err
+                        }
                     },
                     label = "Fulfill Request",
+                    loading = fulfilling,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -828,19 +948,27 @@ private fun EditStockItemDialog(
 @Composable
 fun AddTruckDialog(
     members: List<com.ultimatepro.domain.model.User>,
+    truck: Truck? = null,   // set = Edit Truck (rename / reassign / unassign)
     onDismiss: () -> Unit,
     onSave: (name: String, assignedToId: String?, assignedToType: String?, assignedToName: String?) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(truck?.name ?: "") }
     // QA#89: pick a team member so the truck is linked by user id (My Truck and Restock
     // find the truck by assigned_to_id). A typed name was never linked to anyone.
     var picked by remember { mutableStateOf<com.ultimatepro.domain.model.User?>(null) }
     var open by remember { mutableStateOf(false) }
     val label: (com.ultimatepro.domain.model.User) -> String = { "${it.first_name} ${it.last_name}".trim() }
+    // Edit: preselect the current assignee once members load. If they are no longer an active
+    // member, keep them as-is (keepCurrent) so Save does not unassign by accident.
+    var keepCurrent by remember { mutableStateOf(truck?.assignedToId != null) }
+    LaunchedEffect(members) {
+        val id = truck?.assignedToId
+        if (id != null && picked == null && keepCurrent) members.find { it.id == id }?.let { picked = it; keepCurrent = false }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Truck") },
+        title = { Text(if (truck != null) "Edit Truck" else "Add Truck") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -852,7 +980,7 @@ fun AddTruckDialog(
                 )
                 ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
                     OutlinedTextField(
-                        value = picked?.let(label) ?: "No one",
+                        value = picked?.let(label) ?: if (keepCurrent) (truck?.assignedToName ?: "Current assignee") else "No one",
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("Assigned to") },
@@ -860,9 +988,9 @@ fun AddTruckDialog(
                         modifier = Modifier.fillMaxWidth().menuAnchor()
                     )
                     ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        DropdownMenuItem(text = { Text("No one") }, onClick = { picked = null; open = false })
+                        DropdownMenuItem(text = { Text("No one") }, onClick = { picked = null; keepCurrent = false; open = false })
                         members.forEach { m ->
-                            DropdownMenuItem(text = { Text(label(m)) }, onClick = { picked = m; open = false })
+                            DropdownMenuItem(text = { Text(label(m)) }, onClick = { picked = m; keepCurrent = false; open = false })
                         }
                     }
                 }
@@ -870,7 +998,8 @@ fun AddTruckDialog(
         },
         confirmButton = {
             AppButton(onClick = {
-                onSave(name.trim(), picked?.id, picked?.let { "tech" }, picked?.let(label))
+                if (keepCurrent && truck != null) onSave(name.trim(), truck.assignedToId, "tech", truck.assignedToName)
+                else onSave(name.trim(), picked?.id, picked?.let { "tech" }, picked?.let(label))
             }, label = "Save", enabled = name.isNotBlank())
         },
         dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
@@ -1105,7 +1234,7 @@ fun RequestRestockDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Request Restock — ${truck.name}") },
+        title = { Text("Request Restock: ${truck.name}") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -1144,13 +1273,13 @@ fun RequestRestockDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            AppButton(onClick = {
                 val items = truckStock.filter { selected[it.pricebookItemId] == true }.map { item ->
                     mapOf("pricebook_item_id" to item.pricebookItemId, "item_name" to item.itemName, "qty_requested" to (qtys[item.pricebookItemId] ?: 1))
                 }
                 if (items.isNotEmpty()) onSubmit(truck.id, notes.ifBlank { null }, items)
-            }) { Text("Send Request") }
+            }, label = "Send Request", enabled = truckStock.any { selected[it.pricebookItemId] == true })
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }

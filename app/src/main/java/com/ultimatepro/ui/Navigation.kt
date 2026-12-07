@@ -738,7 +738,7 @@ fun App(
                         truckStock = truckStock,
                         onDismiss  = { showRestock = false },
                         onSubmit   = { truckId, notes, items ->
-                            invVm.createRestockRequest(truckId, notes, items) { showRestock = false }
+                            invVm.createRestockRequest(truckId, notes, items) { err -> if (err == null) showRestock = false }
                         }
                     )
                 }
