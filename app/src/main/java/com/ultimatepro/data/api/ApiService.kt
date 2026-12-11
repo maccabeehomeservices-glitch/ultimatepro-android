@@ -23,6 +23,12 @@ interface ApiService {
     @PUT("auth/me")
     suspend fun updateMe(@Body body: Map<String, @JvmSuppressWildcards String?>): Response<User>
 
+    // QA#118: notification preferences stored per user on the server
+    @GET("settings/notifications")
+    suspend fun getNotificationPrefs(): Response<Map<String, Any>>
+    @PUT("settings/notifications")
+    suspend fun updateNotificationPrefs(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
     // QA#126: leave or rejoin the team (login unchanged)
     @PUT("auth/me/team")
     suspend fun setMyTeam(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<User>
@@ -630,6 +636,10 @@ interface ApiService {
 
     @PUT("notifications/{id}/read")
     suspend fun markRead(@Path("id") id: String): Response<Map<String, String>>
+
+    // QA#114: delete one notification (web had it, Android did not)
+    @DELETE("notifications/{id}")
+    suspend fun deleteNotification(@Path("id") id: String): Response<Map<String, Any>>
 
     // ── Bookings ─────────────────────────────────────────────────────────
     @GET("bookings")

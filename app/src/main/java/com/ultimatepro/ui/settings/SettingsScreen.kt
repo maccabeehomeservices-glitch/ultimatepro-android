@@ -85,6 +85,8 @@ fun SettingsScreen(
 ) {
     var showLogout by remember { mutableStateOf(false) }
     var showMyAccount by remember { mutableStateOf(false) }   // QA#126
+    val notifSync: NotifPrefsSyncViewModel = hiltViewModel()   // QA#118
+    LaunchedEffect(notifPrefs) { notifPrefs?.let { notifSync.pull(it) } }
     if (showMyAccount) MyAccountDialog(onDismiss = { showMyAccount = false })
     val scope = rememberCoroutineScope()
     val perms by authVm.permissions.collectAsState()   // Phase 3a: hide entries a user can't use
@@ -174,11 +176,11 @@ fun SettingsScreen(
             }
 
             Section("Notifications") {
-                NotifToggle("New Jobs",            Icons.Default.Work,           notifNewJobs)     { on -> scope.launch { notifPrefs?.setNewJobs(on) } }
-                NotifToggle("Job Status Updates",  Icons.Default.Update,         notifStatus)      { on -> scope.launch { notifPrefs?.setStatusUpdates(on) } }
-                NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) } }
-                NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) } }
-                NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) } }
+                NotifToggle("New Jobs",            Icons.Default.Work,           notifNewJobs)     { on -> scope.launch { notifPrefs?.setNewJobs(on) }; notifSync.push("new_jobs", on) }
+                NotifToggle("Job Status Updates",  Icons.Default.Update,         notifStatus)      { on -> scope.launch { notifPrefs?.setStatusUpdates(on) }; notifSync.push("job_status", on) }
+                NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) }; notifSync.push("partner_jobs", on) }
+                NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) }; notifSync.push("new_bookings", on) }
+                NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) }; notifSync.push("estimate_signed", on) }
             }
 
             Section("Finance") {

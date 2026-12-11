@@ -63,6 +63,22 @@ class MyAccountViewModel @Inject constructor(private val repo: CrmRepository) : 
     }
 }
 
+/** QA#118: keeps the phone's notification switches in step with the server (shared with web).
+ *  The local DataStore copy stays, because the push service filters with it. */
+@HiltViewModel
+class NotifPrefsSyncViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    fun pull(prefs: com.ultimatepro.ui.common.NotificationPreferences) = viewModelScope.launch {
+        val r = repo.getNotificationPrefs()
+        if (r is Result.Success) {
+            val m = r.data
+            prefs.setNewJobs(m["new_jobs"] != false); prefs.setStatusUpdates(m["job_status"] != false)
+            prefs.setPartnerJobs(m["partner_jobs"] != false); prefs.setNewBookings(m["new_bookings"] != false)
+            prefs.setEstimateSigned(m["estimate_signed"] != false)
+        }
+    }
+    fun push(key: String, on: Boolean) = viewModelScope.launch { repo.setNotificationPref(key, on) }
+}
+
 @Composable
 fun MyAccountDialog(onDismiss: () -> Unit, vm: MyAccountViewModel = hiltViewModel()) {
     val s by vm.state.collectAsState()

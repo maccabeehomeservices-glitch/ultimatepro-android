@@ -245,6 +245,9 @@ class CrmRepository @Inject constructor(
     suspend fun updateMyDetails(first: String, last: String, phone: String) =
         call { api.updateMe(mapOf("first_name" to first, "last_name" to last.ifBlank { null }, "phone" to phone)) }
     suspend fun getMe()                                              = call { api.getMe() }
+    suspend fun getNotificationPrefs()                               = call { api.getNotificationPrefs() }
+    suspend fun deleteNotification(id: String)                       = call { api.deleteNotification(id) }
+    suspend fun setNotificationPref(key: String, on: Boolean)        = call { api.updateNotificationPrefs(mapOf(key to on)) }
     suspend fun setOnTeam(onTeam: Boolean)                           = call { api.setMyTeam(mapOf("on_team" to onTeam)) }
     suspend fun getTechnicians()                                     = call { api.getTechnicians() }
     suspend fun createUser(data: Map<String, Any?>)                 = call { api.createUser(data) }
@@ -789,7 +792,8 @@ class CrmRepository @Inject constructor(
     @Suppress("UNCHECKED_CAST")
     private fun mapToReviewPlatform(m: Map<String, Any>) = ReviewPlatform(
         id        = m["id"] as? String ?: "",
-        name      = m["name"] as? String ?: "",
+        // QA#87: GET returns the column platform_name (POST/PUT take name); was always blank
+        name      = (m["name"] ?: m["platform_name"]) as? String ?: "",
         url       = m["url"] as? String ?: "",
         isDefault = m["is_default"] as? Boolean ?: false,
         isActive  = m["is_active"] as? Boolean ?: true,

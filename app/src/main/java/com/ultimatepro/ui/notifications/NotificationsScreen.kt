@@ -66,6 +66,16 @@ class NotificationsViewModel @Inject constructor(private val repo: CrmRepository
         }
     }
 
+    /** QA#114: delete one notification, same as web. */
+    fun delete(id: String) {
+        viewModelScope.launch {
+            if (repo.deleteNotification(id) is Result.Success) _state.update { s ->
+                val left = s.notifications.filter { it.id != id }
+                s.copy(notifications = left, unreadCount = left.count { !it.read })
+            }
+        }
+    }
+
     fun markRead(id: String) {
         viewModelScope.launch {
             repo.markRead(id)
@@ -201,6 +211,7 @@ fun NotificationsScreen(
                 items(state.notifications, key = { it.id }) { n ->
                     NotificationCard(
                         notification = n,
+                        onDelete = { vm.delete(n.id) },
                         onClick = {
                             if (!n.read) vm.markRead(n.id)
                             try {
@@ -225,6 +236,7 @@ fun NotificationsScreen(
 @Composable
 private fun NotificationCard(
     notification: AppNotification,
+    onDelete: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val hasLink = notification.entity_id != null
@@ -236,7 +248,7 @@ private fun NotificationCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (hasLink) Modifier.clickable(onClick = onClick) else Modifier),
+            .clickable(onClick = onClick),   // QA#114: no-link items can be marked read too
         shape = MaterialTheme.shapes.medium,
         color = bgColor,
         tonalElevation = if (notification.read) 1.dp else 2.dp
@@ -307,6 +319,9 @@ private fun NotificationCard(
                             .background(MaterialTheme.colorScheme.primary)
                     )
                 }
+            }
+            IconButton(onClick = onDelete) {   // QA#114
+                Icon(Icons.Default.Close, "Delete notification", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
