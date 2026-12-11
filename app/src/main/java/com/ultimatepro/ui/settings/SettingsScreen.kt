@@ -150,7 +150,7 @@ fun SettingsScreen(
                         description = "Track where jobs come from — contacts, ads, network")
                 Item("Job Types",        Icons.Default.Build,          onJobTypes,
                     description = "Pick your trades and the job types shown when creating a job")
-                Item("Tax Rates",        Icons.Default.Percent,        onTaxSettings,
+                Item("Tax Areas",        Icons.Default.Percent,        onTaxSettings,
                     description = "Tax rate for each area, and whether labor is taxed")
                 if (canUi(role, perms,"team_settings", "view"))
                     Item("Review Platforms", Icons.Default.Star,   onReviewPlatforms,
