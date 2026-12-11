@@ -168,7 +168,8 @@ class TeamMembersViewModel @Inject constructor(
                 put("email",      form.email.trim())
                 put("phone",      form.phone.trim().ifEmpty { null })
                 if (form.role != "owner") put("role", form.role)   // QA#126: owner edits own row; role stays
-                put("permissions", deltaPermissions(form.role, form.permissions).ifEmpty { null })
+                // QA#95: {} resets to the role template (null was dropped by Gson and kept old overrides)
+                put("permissions", deltaPermissions(form.role, form.permissions))
                 if (form.password.isNotEmpty()) put("password", form.password)
             }
             when (val r = repo.updateUser(id, data)) {

@@ -236,6 +236,15 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     // /reports/{actor} endpoints that web + the report PDFs use — same reference columns
     // (payment-method split, parts, fees, tip, balance) and the same numbers, replacing the
     // old payroll/tech-report path that diverged from web (P2.27 KEY FINDING).
+    /** QA#88: DELETE /payroll/bonuses/:id or /payroll/deductions/:id (unpaid / unapplied only). */
+    fun deletePayrollEntry(kind: String, entryId: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val r = if (kind == "bonuses") repo.deleteBonus(entryId) else repo.deleteDeduction(entryId)
+            if (r is Result.Error) _state.update { it.copy(error = r.message) }
+            onDone()
+        }
+    }
+
     fun loadActorReport(actorType: String, id: String, period: String, from: String = "", to: String = "") {
         viewModelScope.launch {
             _state.update { it.copy(actorReportLoading = true, selectedActorReport = emptyMap()) }
@@ -843,6 +852,20 @@ fun ActorReportScreen(
     var period   by remember { mutableStateOf("month") }   // match Overview month-to-date default
 
     LaunchedEffect(actorType, id) { vm.loadActorReport(actorType, id, period) }
+    // QA#88: delete confirm for a bonus / deduction
+    var toDelete by remember { mutableStateOf<Pair<String, Map<String, Any?>>?>(null) }
+    toDelete?.let { (kind, row) ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text(if (kind == "bonuses") "Delete bonus?" else "Delete deduction?") },
+            text = { Text("${row["reason"] ?: "This entry"} (${formatMoney(numD(row["amount"]))}) will be removed. This cannot be undone.") },
+            confirmButton = { AppButton(onClick = {
+                toDelete = null
+                vm.deletePayrollEntry(kind, row["id"].toString()) { vm.loadActorReport(actorType, id, period) }
+            }, label = "Delete", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { toDelete = null }, label = "Cancel") },
+        )
+    }
 
     // Timesheet hours only apply to USER technicians (roster/source have none).
     LaunchedEffect(actorType, id, period) {
@@ -1094,6 +1117,10 @@ fun ActorReportScreen(
                                 }
                             }
                             Text("+${formatMoney(numD(b["amount"]))}", fontWeight = FontWeight.Bold, color = AppColors.Green)
+                            // QA#88: delete an unpaid bonus (server refuses paid ones), same as web
+                            if (b["paid"] != true && b["id"] != null) IconButton(onClick = { toDelete = "bonuses" to b }) {
+                                Icon(Icons.Default.Delete, "Delete bonus", tint = AppColors.Red)
+                            }
                         }
                     }
                 }
@@ -1114,6 +1141,9 @@ fun ActorReportScreen(
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text("-${formatMoney(numD(d["amount"]))}", fontWeight = FontWeight.Bold, color = AppColors.Red)
+                            if (d["applied"] != true && d["id"] != null) IconButton(onClick = { toDelete = "deductions" to d }) {
+                                Icon(Icons.Default.Delete, "Delete deduction", tint = AppColors.Red)
+                            }
                         }
                     }
                 }

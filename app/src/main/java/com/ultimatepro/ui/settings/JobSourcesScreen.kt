@@ -191,6 +191,16 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
     var editChannel          by remember { mutableStateOf<AdChannel?>(null) }
     var showCommissionDialog by remember { mutableStateOf(false) }
     var editRule             by remember { mutableStateOf<CommissionRule?>(null) }
+    var confirmDeleteRule    by remember { mutableStateOf<CommissionRule?>(null) }
+    confirmDeleteRule?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteRule = null },
+            title = { Text("Delete this rule?") },
+            text = { Text("Jobs already paid keep their amounts. New jobs fall back to the next matching rule.") },
+            confirmButton = { com.ultimatepro.ui.common.AppButton(onClick = { confirmDeleteRule = null; vm.deleteCommissionRule(rule.id) }, label = "Delete", labelColor = MaterialTheme.colorScheme.error) },
+            dismissButton = { com.ultimatepro.ui.common.AppButton(onClick = { confirmDeleteRule = null }, label = "Cancel") },
+        )
+    }
 
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
@@ -245,7 +255,7 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
                 2 -> CommissionRulesTab(
                     rules    = commissionRules,
                     onEdit   = { editRule = it; showCommissionDialog = true },
-                    onDelete = { vm.deleteCommissionRule(it.id) }
+                    onDelete = { confirmDeleteRule = it }   // ask first (web asks too)
                 )
             }
         }
