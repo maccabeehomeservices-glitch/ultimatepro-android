@@ -16,6 +16,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -69,7 +70,14 @@ class MyAccountViewModel @Inject constructor(private val repo: CrmRepository) : 
 class NotifPrefsSyncViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
     fun pull(prefs: com.ultimatepro.ui.common.NotificationPreferences) = viewModelScope.launch {
         val r = repo.getNotificationPrefs()
-        if (r is Result.Success) {
+        if (r is Result.Success && r.data["stored"] == false) {
+            // First sync: the server has nothing yet, so keep the phone's switches and push them up.
+            repo.setNotificationPref("new_jobs", prefs.newJobs.first())
+            repo.setNotificationPref("job_status", prefs.statusUpdates.first())
+            repo.setNotificationPref("partner_jobs", prefs.partnerJobs.first())
+            repo.setNotificationPref("new_bookings", prefs.newBookings.first())
+            repo.setNotificationPref("estimate_signed", prefs.estimateSigned.first())
+        } else if (r is Result.Success) {
             val m = r.data
             prefs.setNewJobs(m["new_jobs"] != false); prefs.setStatusUpdates(m["job_status"] != false)
             prefs.setPartnerJobs(m["partner_jobs"] != false); prefs.setNewBookings(m["new_bookings"] != false)
