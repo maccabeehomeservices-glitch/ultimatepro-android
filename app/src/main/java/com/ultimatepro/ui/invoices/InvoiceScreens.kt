@@ -173,6 +173,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "item_type" to e.item.item_type, "taxable" to e.item.taxable,
                     "tax_rate" to 0.0, "image_url" to e.item.image_url,
                     "pricebook_id" to e.item.id, "price_overridden" to e.priceOverridden,
+                    "sku" to e.item.sku, "discount_pct" to 0.0,   // QA#108: keep sku/discount like web
                     "total" to (e.qty.toDouble() * e.effectivePrice))
             }
             val existingItems = current.line_items.map { li ->
@@ -181,6 +182,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "item_type" to li.item_type, "taxable" to li.taxable,
                     "tax_rate" to li.tax_rate, "image_url" to li.image_url,
                     "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
+                    "sku" to li.sku, "discount_pct" to li.discount_pct,   // QA#108: were dropped on every add
                     "total" to li.total)
             }
             when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existingItems + newItems))) {
@@ -833,7 +835,6 @@ fun PaymentScreen(
 ) {
     val inv    by vm.selected.collectAsState()
     val msg    by vm.message.collectAsState()
-    val qrUrl  by vm.qrUrl.collectAsState()
     val snack  = remember { SnackbarHostState() }
     var method      by remember { mutableStateOf("cash") }
     var notes       by remember { mutableStateOf("") }
@@ -845,7 +846,8 @@ fun PaymentScreen(
 
     LaunchedEffect(invoiceId) { vm.loadInv(invoiceId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
-    LaunchedEffect(method) { if (method == "scanpay_qr") vm.loadQr(invoiceId) }
+    // QA#109: no legacy GET /invoices/:id/scanpay-qr here; it saved an unusable /pay/invoice URL
+    // and its result was never shown. The QR comes from POST /payments/scanpay-qr (Generate QR).
     // Pre-fill amount once invoice loads
     LaunchedEffect(inv) { if (amountText.isBlank() && inv != null) amountText = "%.2f".format(inv!!.balance_due) }
 
@@ -933,7 +935,7 @@ fun PaymentScreen(
             when (method) {
                 "scanpay_qr" -> AppButton(
                     onClick = { vm.createScanPayQr(invoiceId, chargeAmount) },
-                    label = "Generate QR — ${formatMoney(chargeAmount)}",
+                    label = "Generate QR (${formatMoney(chargeAmount)})",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(52.dp),
                     enabled = !spLoading && chargeAmount > 0,
                     loading = spLoading,
