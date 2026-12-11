@@ -1091,6 +1091,15 @@ interface ApiService {
     @GET("timesheets/status")
     suspend fun getTimesheetStatus(): Response<TimesheetStatus>
 
+    // QA#94: timesheet CSV, same as web (format=csv)
+    @GET("timesheets/report")
+    suspend fun exportTimesheetCsv(
+        @Query("start_date") startDate: String,
+        @Query("end_date")   endDate: String,
+        @Query("user_id")    userId: String? = null,
+        @Query("format")     format: String = "csv"
+    ): Response<okhttp3.ResponseBody>
+
     @GET("timesheets/report")
     suspend fun getTimesheetReport(
         @Query("start_date") startDate: String,

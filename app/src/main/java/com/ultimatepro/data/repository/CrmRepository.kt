@@ -1289,6 +1289,7 @@ class CrmRepository @Inject constructor(
         call { api.executeImport(request) }
 
     // ── Report CSV Export ─────────────────────────────────────────────────────
+    suspend fun exportTimesheetCsv(start: String, end: String, userId: String? = null) = call { api.exportTimesheetCsv(start, end, userId) }
     suspend fun exportRevenueCsv(from: String? = null, to: String? = null) = call { api.exportRevenueCsv(from, to) }
     suspend fun exportJobsCsv(from: String? = null, to: String? = null)    = call { api.exportJobsCsv(from, to) }
     suspend fun exportEarningsCsv(from: String? = null, to: String? = null) = call { api.exportEarningsCsv(from, to) }

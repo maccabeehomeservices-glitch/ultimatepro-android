@@ -130,6 +130,9 @@ fun TimesheetReportScreen(
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, "Share report"))
                         }) { Icon(Icons.Default.Share, "Share") }
+                        IconButton(onClick = { vm.exportCsv(context, startDate, endDate, selectedTechId) }) {   // QA#94
+                            Icon(Icons.Default.Download, "Export CSV")
+                        }
                     }
                 }
             )

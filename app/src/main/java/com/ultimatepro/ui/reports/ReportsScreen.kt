@@ -15,6 +15,18 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*; import kotlinx.coroutines.launch
 import javax.inject.Inject
 import androidx.compose.ui.unit.sp
+data class ReportRange(val id:String, val from:String, val to:String)
+val REPORT_CHIPS = listOf("this_week" to "This Week","this_month" to "This Month","last_month" to "Last Month","ytd" to "YTD","custom" to "Custom")
+/** Same periods as web Reports.jsx (Monday weeks, calendar months, year to date). */
+fun reportPeriod(id:String):Pair<String,String>{
+    val today=java.time.LocalDate.now()
+    return when(id){
+        "this_week"->today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString() to today.toString()
+        "last_month"->{ val f=today.withDayOfMonth(1).minusMonths(1); f.toString() to f.withDayOfMonth(f.lengthOfMonth()).toString() }
+        "ytd"->today.withDayOfYear(1).toString() to today.toString()
+        else->today.withDayOfMonth(1).toString() to today.toString()
+    }
+}
 @HiltViewModel
 class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewModel(){
     private val _r=MutableStateFlow<DashboardResponse?>(null); val report=_r.asStateFlow()
@@ -22,12 +34,18 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
     private val _sources=MutableStateFlow<SourceReport?>(null); val sources=_sources.asStateFlow()
     private val _sourcesLoading=MutableStateFlow(false); val sourcesLoading=_sourcesLoading.asStateFlow()
     private val _exportMsg=MutableSharedFlow<String>(); val exportMsg=_exportMsg.asSharedFlow()
+    // QA#94: one period for the Sources report and every CSV, same chips as web Reports.
+    private val _range=MutableStateFlow(ReportRange("this_month", reportPeriod("this_month").first, reportPeriod("this_month").second)); val range=_range.asStateFlow()
+    fun setRange(id:String, from:String?=null, to:String?=null){
+        val (f,t)= if(id=="custom") (from ?: _range.value.from) to (to ?: _range.value.to) else reportPeriod(id)
+        _range.value=ReportRange(id,f,t); loadSources()
+    }
     init{load();loadSources()}
     fun load(){viewModelScope.launch{_l.value=true;when(val r=repo.getDashboardReport()){is Result.Success->_r.value=r.data;else->{}};_l.value=false}}
-    fun loadSources(){viewModelScope.launch{_sourcesLoading.value=true;when(val r=repo.getSourceReport()){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
-    fun exportRevenue(context:Context){viewModelScope.launch{when(val r=repo.exportRevenueCsv()){is Result.Success->{saveCsv(context,r.data.bytes(),"revenue-report.csv");_exportMsg.emit("Revenue report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
-    fun exportJobs(context:Context){viewModelScope.launch{when(val r=repo.exportJobsCsv()){is Result.Success->{saveCsv(context,r.data.bytes(),"jobs-report.csv");_exportMsg.emit("Jobs report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
-    fun exportEarnings(context:Context){viewModelScope.launch{when(val r=repo.exportEarningsCsv()){is Result.Success->{saveCsv(context,r.data.bytes(),"earnings-report.csv");_exportMsg.emit("Earnings report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
+    fun loadSources(){viewModelScope.launch{_sourcesLoading.value=true;when(val r=repo.getSourceReport(_range.value.from, _range.value.to)){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
+    fun exportRevenue(context:Context){viewModelScope.launch{when(val r=repo.exportRevenueCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"revenue-report.csv");_exportMsg.emit("Revenue report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
+    fun exportJobs(context:Context){viewModelScope.launch{when(val r=repo.exportJobsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"jobs-report.csv");_exportMsg.emit("Jobs report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
+    fun exportEarnings(context:Context){viewModelScope.launch{when(val r=repo.exportEarningsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"earnings-report.csv");_exportMsg.emit("Earnings report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
     private fun saveCsv(context:Context,bytes:ByteArray,filename:String){val values=ContentValues().apply{put(MediaStore.Downloads.DISPLAY_NAME,filename);put(MediaStore.Downloads.MIME_TYPE,"text/csv");put(MediaStore.Downloads.IS_PENDING,1)};val uri=context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);uri?.let{context.contentResolver.openOutputStream(it)?.use{out->out.write(bytes)};values.clear();values.put(MediaStore.Downloads.IS_PENDING,0);context.contentResolver.update(it,values,null,null)}}
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,7 +62,27 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
     ){padding->
         if(loading){LoadingView();return@Scaffold}
         val r=report
+        val range by vm.range.collectAsState()
+        var pickFrom by remember{mutableStateOf(false)}; var pickTo by remember{mutableStateOf(false)}
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
+            // QA#94: period chips (web Reports); scope Sources + all CSV exports
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                items(REPORT_CHIPS.size){i-> val (id,label)=REPORT_CHIPS[i]
+                    FilterChip(selected=range.id==id,onClick={vm.setRange(id)},label={Text(label)},
+                        colors=FilterChipDefaults.filterChipColors(selectedContainerColor=AppColors.Blue,selectedLabelColor=androidx.compose.ui.graphics.Color.White))
+                }
+            }
+            if(range.id=="custom") Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                AppButton(onClick={pickFrom=true},label=com.ultimatepro.util.formatDateOnly(range.from),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
+                AppButton(onClick={pickTo=true},label=com.ultimatepro.util.formatDateOnly(range.to),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
+            }
+            Text("Sources and CSV exports: ${com.ultimatepro.util.formatDateOnly(range.from)} to ${com.ultimatepro.util.formatDateOnly(range.to)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(pickFrom||pickTo){
+                val ps=rememberMondayDatePickerState()
+                DatePickerDialog(onDismissRequest={pickFrom=false;pickTo=false},
+                    confirmButton={AppButton(onClick={ps.selectedDateMillis?.let{ms->val d=java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString(); if(pickFrom) vm.setRange("custom",from=d) else vm.setRange("custom",to=d)};pickFrom=false;pickTo=false},label="OK")},
+                    dismissButton={AppButton(onClick={pickFrom=false;pickTo=false},label="Cancel")}){MondayDatePicker(state=ps)}
+            }
             // Timesheet Report shortcut
             Card(Modifier.fillMaxWidth().clickable{onTimesheetReport()},shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp)){
                 Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){

@@ -25,6 +25,24 @@ class TimesheetViewModel @Inject constructor(private val repo: CrmRepository) : 
     private val _msg     = MutableStateFlow<String?>(null)
     val message          = _msg.asStateFlow()
 
+    /** QA#94: download the timesheet CSV to Downloads (web has the same file). */
+    fun exportCsv(context: android.content.Context, start: String, end: String, userId: String?) {
+        viewModelScope.launch {
+            when (val r = repo.exportTimesheetCsv(start, end, userId)) {
+                is Result.Success -> {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "timesheet-$start-$end.csv")
+                        put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/csv")
+                    }
+                    val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    uri?.let { u -> context.contentResolver.openOutputStream(u)?.use { it.write(r.data.bytes()) } }
+                    _msg.value = if (uri != null) "Timesheet CSV saved to Downloads" else "Could not save the file"
+                }
+                is Result.Error -> _msg.value = "Export failed: ${r.message}"
+            }
+        }
+    }
+
     private val _report        = MutableStateFlow<TimesheetReport?>(null)
     val report                 = _report.asStateFlow()
 
