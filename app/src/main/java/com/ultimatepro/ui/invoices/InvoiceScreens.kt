@@ -75,6 +75,45 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     init { load() }
 
     fun load() { viewModelScope.launch { _l.value = true; when (val r = repo.getInvoices()) { is Result.Success -> _invs.value = r.data.invoices; else -> {} }; _l.value = false } }
+    // David's 77: Add tax on the invoice. The job's city (else the customer's) picks the area;
+    // a city in no area gets "Set tax rate". The server re-taxes every line by the area rule.
+    private val _taxLookup = MutableStateFlow<Pair<String, String?>?>(null); val taxLookup = _taxLookup.asStateFlow()
+    private val _taxBusy = MutableStateFlow(false); val taxBusy = _taxBusy.asStateFlow()
+    private suspend fun applyTax(id: String, area: Map<String, Any?>?) {
+        val body: Map<String, Any?> = if (area == null) mapOf("tax_enabled" to false) else mapOf("tax_enabled" to true,
+            "tax_area_name" to area["name"], "tax_rate" to (area["rate"] as? Number)?.toDouble(), "tax_labor" to (area["labor_taxable"] == true))
+        when (val r = repo.setInvoiceTax(id, body)) {
+            is Result.Success -> { loadInv(id); _msg.value = if (area == null) "Tax removed" else "Tax added: ${area["name"]}" }
+            is Result.Error -> _msg.value = r.message
+        }
+    }
+    fun addTax(inv: Invoice) = viewModelScope.launch {
+        val city = inv.job_city?.takeIf { it.isNotBlank() } ?: inv.cust_city?.takeIf { it.isNotBlank() }
+        val state = if (inv.job_city?.isNotBlank() == true) inv.job_state else inv.cust_state
+        if (city == null) { _taxLookup.value = "" to null; return@launch }
+        _taxBusy.value = true
+        when (val r = repo.getTaxArea(city, state)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                if (a != null) applyTax(inv.id, a) else _taxLookup.value = city to state
+            }
+            is Result.Error -> _msg.value = r.message
+        }
+        _taxBusy.value = false
+    }
+    fun setRateForCity(invId: String, rate: Double) = viewModelScope.launch {
+        val (city, state) = _taxLookup.value ?: return@launch
+        _taxBusy.value = true
+        when (val r = repo.quickTaxArea(city, state, rate)) {
+            is Result.Success -> { _taxLookup.value = null; @Suppress("UNCHECKED_CAST") applyTax(invId, r.data["area"] as? Map<String, Any?>) }
+            is Result.Error -> _msg.value = r.message
+        }
+        _taxBusy.value = false
+    }
+    fun removeTax(invId: String) = viewModelScope.launch { _taxBusy.value = true; applyTax(invId, null); _taxBusy.value = false }
+    fun dismissTaxLookup() { _taxLookup.value = null }
+
     fun loadInv(id: String) { viewModelScope.launch { when (val r = repo.getInvoice(id)) { is Result.Success -> _sel.value = r.data; else -> {} } } }
     fun send(id: String, sms: Boolean = true, email: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList()) {
         viewModelScope.launch {
@@ -350,6 +389,24 @@ fun InvoiceDetailScreen(
     vm: InvoiceViewModel = hiltViewModel()
 ) {
     val inv    by vm.selected.collectAsState()
+    // David's 77: the job's city is in no tax area -> Set tax rate
+    val taxLookup by vm.taxLookup.collectAsState()
+    taxLookup?.let { (city, state) ->
+        var rateText by remember(city) { mutableStateOf("") }
+        val busy by vm.taxBusy.collectAsState()
+        AlertDialog(onDismissRequest = { vm.dismissTaxLookup() }, title = { Text("Set tax rate") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (city.isBlank()) "This invoice has no city, so no tax area matches." else "$city${state?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""} is outside your tax areas.")
+                if (city.isNotBlank()) {
+                    OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } },
+            confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.setRateForCity(it, r) } } }, label = "Set tax rate",
+                enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = busy) },
+            dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") })
+    }
     val msg    by vm.message.collectAsState()
     val picked by (pickerVm?.picked?.collectAsState() ?: remember { mutableStateOf(emptyMap<String, PickedEntry>()) })
     val authVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
@@ -470,9 +527,23 @@ fun InvoiceDetailScreen(
                     }
                 }
                 // Totals
+                // David's 77: Add tax on the invoice (inherited from the estimate, or set here)
+                item { CRMCard {
+                    SectionLabel("TAX")
+                    val taxOn = i.tax_enabled == true
+                    Text(if (taxOn) "${i.tax_area_name?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}% on materials${if (i.tax_labor == true) " and labor" else ""}"
+                         else if (i.tax_enabled == null && i.tax_total > 0) "Taxed by line" else "No tax on this invoice",
+                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (i.status !in listOf("paid", "void", "cancelled")) {
+                        Spacer(Modifier.height(8.dp))
+                        val busy by vm.taxBusy.collectAsState()
+                        if (taxOn) AppButton(onClick = { vm.removeTax(i.id) }, label = "Remove tax", loading = busy, modifier = Modifier.fillMaxWidth())
+                        else AppButton(onClick = { vm.addTax(i) }, label = "Add tax", loading = busy, modifier = Modifier.fillMaxWidth())
+                    }
+                } }
                 item { CRMCard {
                     SectionLabel("SUMMARY")
-                    listOf("Subtotal" to formatMoney(i.subtotal), "Tax" to formatMoney(i.tax_total)).forEach { (l,v) -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(l); Text(v) } }
+                    listOf("Subtotal" to formatMoney(i.subtotal), (if (i.tax_enabled == true && i.tax_area_name != null) "Tax, ${i.tax_area_name} ${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}%" else "Tax") to formatMoney(i.tax_total)).forEach { (l,v) -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(l); Text(v) } }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Total", fontWeight = FontWeight.Bold); Text(formatMoney(i.total), fontWeight = FontWeight.Bold, color = AppColors.Blue) }
                     if (i.deposit_paid > 0) {
