@@ -192,10 +192,11 @@ class JobViewModel @Inject constructor(
         lastLoad = { p -> load(statuses, types, techIds, from, to, activityFrom, activityTo, partnerView, search, sort, p) }
         viewModelScope.launch {
             _s.update { if (page == 1) it.copy(loading = true) else it.copy(loadingMore = true) }
-            val r = if (partnerView) {
-                repo.getJobs(partnerView = true, sort = sort, search = search, page = page)
-            } else {
+            // QA#97: "Received from partners" no longer drops the other filters; the server ANDs
+            // partner_view with status/type/tech/dates, same as web.
+            val r = run {
                 repo.getJobs(
+                    partnerView  = partnerView,
                     status       = statuses?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     type         = types?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     // QA#20: roster techs are keyed "r:<id>" in the same selection set (matches web).
@@ -227,9 +228,10 @@ class JobViewModel @Inject constructor(
     }
     fun deleteJob(id: String) {
         viewModelScope.launch {
-            when (repo.deleteJob(id)) {
+            when (val r = repo.deleteJob(id)) {
                 is Result.Success -> { load(); _deleteSuccess.value = true }
-                is Result.Error   -> { /* Silently ignore — dialog already closed */ }
+                // QA#104: a refused archive (e.g. 403 for a tech) is shown, not swallowed.
+                is Result.Error   -> _s.update { it.copy(dispatchMsg = r.message) }
             }
         }
     }
@@ -1184,7 +1186,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                             color = sc,
                             fontWeight = FontWeight.Medium
                         )
-                        job.techName?.let {
+                        (job.techName ?: job.roster_tech_name)?.let {   // QA#99: roster techs too
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 it,
@@ -1550,7 +1552,8 @@ fun JobDetailScreen(
                         Icon(Icons.Default.LocationOn, "Arrived", tint = AppColors.Green)
                     }
                 }
-                IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+                if (job.status != "deleted" && (state.jobsPermission ?: "full") == "full")   // QA#104: same gate as web
+                    IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Archive job", tint = AppColors.Red) }
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit job") }
                 // P2.1b item 2: removed the duplicate top-bar status (Update) icon —
                 // the inline status control (tap the status pill below) is the single way.
@@ -3174,15 +3177,15 @@ class CompleteJobViewModel @Inject constructor(
         }
     }
 
-    fun complete(jobId: String, body: Map<String, Any?>, onDone: () -> Unit) {
+    fun complete(jobId: String, body: Map<String, Any?>, onDone: (String?) -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
             when (val r = repo.completeJob(jobId, body)) {
                 is Result.Success -> {
                     _s.update { it.copy(saving = false, saved = true) }
-                    // Silent inventory deduction — backend handles it automatically in jobs/status
-                    // but we also call explicit endpoint for any client-side parts
-                    onDone()
+                    // QA#105: pass the server's message on ("Job marked complete, awaiting full
+                    // payment" when it was held), same as web.
+                    onDone((r.data as? Map<*, *>)?.get("message")?.toString())
                 }
                 is Result.Error   -> _s.update { it.copy(saving = false, error = r.message) }
             }
@@ -3199,6 +3202,7 @@ fun CompleteJobScreen(
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(jobId) { vm.load(jobId) }
+    val ctxComplete = androidx.compose.ui.platform.LocalContext.current
 
     val job     = state.job
     val invoice = state.invoice
@@ -3397,7 +3401,10 @@ fun CompleteJobScreen(
                         }
                         if (completionNotes.isNotBlank()) put("notes", completionNotes)
                     }
-                    vm.complete(jobId, body) { onBack() }
+                    vm.complete(jobId, body) { msg ->
+                        android.widget.Toast.makeText(ctxComplete, msg ?: "Job completed", android.widget.Toast.LENGTH_LONG).show()
+                        onBack()
+                    }
                 },
                 label = if (isPartnerJob) "Complete Job & Submit Split" else "Mark as Complete",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
