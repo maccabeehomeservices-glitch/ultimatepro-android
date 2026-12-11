@@ -70,6 +70,7 @@ object Route {
     const val JOB_NEW            = "jobs/new"
     const val JOB_EDIT           = "jobs/{id}/edit"
     const val CUSTOMERS          = "customers"
+    const val LEADS              = "leads"   // QA#84
     const val CUSTOMER_DETAIL    = "customers/{id}"
     const val CUSTOMER_NEW       = "customers/new"
     const val CUSTOMER_EDIT      = "customers/{id}/edit"
@@ -299,6 +300,7 @@ fun App(
                         onEstimates  = { navController.navigate(Route.ESTIMATES) },
                         onInvoices   = { navController.navigate(Route.INVOICES) },
                         onPayments   = { navController.navigate(Route.PAYMENTS) },
+                        onLeads      = { navController.navigate(Route.LEADS) },
                         onReports    = { navController.navigate(Route.REPORTS) },
                         onPayroll    = { navController.navigate(Route.PAYROLL) },
                         onLiveMap    = { navController.navigate(Route.LIVE_MAP) },
@@ -457,6 +459,10 @@ fun App(
                     onSmsThread = { convId -> navController.navigate("phone/sms/$convId") },
                     onEstimate  = { id -> navController.navigate("estimates/$id") },
                     onInvoice   = { id -> navController.navigate("invoices/$id") })
+            }
+            composable(Route.LEADS) {
+                com.ultimatepro.ui.leads.LeadsScreen(onBack = { navController.popBackStack() },
+                    onCustomer = { id -> navController.navigate("customers/$id") })
             }
             composable(Route.CUSTOMER_NEW) {
                 CustomerFormScreen(onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })

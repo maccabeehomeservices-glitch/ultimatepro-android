@@ -58,6 +58,7 @@ fun SettingsScreen(
     onEstimates:  () -> Unit,
     onInvoices:   () -> Unit,
     onPayments:   () -> Unit,
+    onLeads:      () -> Unit = {},   // QA#84
     onReports:    () -> Unit,
     onPayroll:    () -> Unit,
     onLiveMap:    () -> Unit,
@@ -181,6 +182,10 @@ fun SettingsScreen(
                 NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) }; notifSync.push("partner_jobs", on) }
                 NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) }; notifSync.push("new_bookings", on) }
                 NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) }; notifSync.push("estimate_signed", on) }
+            }
+
+            if (canUi(role, perms, "jobs", "view")) Section("Sales") {
+                Item("Leads", Icons.Default.TrendingUp, onLeads)   // QA#84: same as web /leads
             }
 
             Section("Finance") {

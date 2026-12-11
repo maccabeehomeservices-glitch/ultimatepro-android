@@ -186,6 +186,8 @@ data class Lead(
     val assigned_to: String? = null,
     val follow_up_at: String? = null,
     val tags: List<String> = emptyList(),
+    val company: String? = null,   // QA#84
+    val address: String? = null,   // QA#84
     // Joined fields
     val assigned_first: String? = null,
     val assigned_last: String? = null,
