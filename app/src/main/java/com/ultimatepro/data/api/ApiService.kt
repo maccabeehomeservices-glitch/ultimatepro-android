@@ -23,6 +23,16 @@ interface ApiService {
     @PUT("auth/me")
     suspend fun updateMe(@Body body: Map<String, @JvmSuppressWildcards String?>): Response<User>
 
+    // David's 77: tax by job address
+    @GET("company/tax-area")
+    suspend fun getTaxArea(@Query("city") city: String, @Query("state") state: String?): Response<Map<String, Any?>>
+    @POST("company/tax-areas/quick")
+    suspend fun quickTaxArea(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+    @PUT("estimates/{id}/tax")
+    suspend fun setEstimateTax(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+    @PUT("invoices/{id}/tax")
+    suspend fun setInvoiceTax(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     // QA#118: notification preferences stored per user on the server
     @GET("settings/notifications")
     suspend fun getNotificationPrefs(): Response<Map<String, Any>>

@@ -359,6 +359,13 @@ data class Estimate(
     val id: String = "",
     val customer_id: String = "",
     val job_id: String? = null,
+    // David's 77: the stored Add tax decision + the job's city (GET /estimates/:id)
+    val tax_enabled: Boolean? = null,
+    val tax_area_name: String? = null,
+    val tax_labor: Boolean? = null,
+    @com.google.gson.annotations.SerializedName("tax_rate") val doc_tax_rate: Double? = null,
+    val job_city: String? = null,
+    val job_state: String? = null,
     val estimate_number: String = "",
     val title: String? = null,
     val status: String = "draft",

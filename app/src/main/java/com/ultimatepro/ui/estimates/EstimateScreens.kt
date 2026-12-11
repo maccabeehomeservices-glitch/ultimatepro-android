@@ -119,6 +119,13 @@ data class EstimateBuildState(
     val defaultTaxRate: Double = 0.0, val taxLabel: String = "Sales Tax",
     // QA#57: applied tax rate (null = no tax) + company tax settings
     val appliedTax: Double? = null,
+    // David's 77: area snapshot (null labor = legacy estimate, follow the company switch)
+    val taxAreaName: String? = null,
+    val taxLabor: Boolean? = null,
+    val taxLookupCity: String? = null,     // non-null = the job's city is in no area ("" = no city)
+    val taxLookupState: String? = null,
+    val taxBusy: Boolean = false,
+    val estCity: String? = null, val estState: String? = null,
     val taxSettings: com.ultimatepro.ui.settings.TaxSettings = com.ultimatepro.ui.settings.TaxSettings(),
     val depositRequired: Boolean = false,
     val depositType: String = "fixed",
@@ -149,7 +156,7 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
         return if (li.tax_rate == tr && li.taxable == (tr > 0)) li else li.copy(tax_rate = tr, taxable = tr > 0)
     }
     private fun retax(st: EstimateBuildState): EstimateBuildState {
-        val labor = st.taxSettings.laborTaxable
+        val labor = st.taxLabor ?: st.taxSettings.laborTaxable
         return st.copy(
             lineItems = st.lineItems.map { retaxLine(it, st.appliedTax, labor) },
             tiers = st.tiers.map { t -> t.copy(lineItems = t.lineItems.map { retaxLine(it, st.appliedTax, labor) }) },
@@ -169,7 +176,44 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
         }
     }
 
-    fun setAppliedTax(rate: Double?) { _s.update { it.copy(appliedTax = rate?.takeIf { r -> r > 0 }) } }
+    fun setAppliedTax(rate: Double?) { _s.update { it.copy(appliedTax = rate?.takeIf { r -> r > 0 }, taxAreaName = null, taxLabor = null) } }
+    fun setTaxArea(name: String?, rate: Double, labor: Boolean) { _s.update { it.copy(appliedTax = rate, taxAreaName = name, taxLabor = labor) } }
+    fun removeTax() { _s.update { it.copy(appliedTax = null, taxAreaName = null, taxLabor = null) } }
+    fun dismissTaxLookup() { _s.update { it.copy(taxLookupCity = null, taxLookupState = null) } }
+
+    /** David's 77: Add tax -> the job's city (else the customer's) picks the tax area. */
+    fun addTax() = viewModelScope.launch {
+        val st = _s.value
+        val city = st.job?.city?.takeIf { it.isNotBlank() } ?: st.estCity?.takeIf { it.isNotBlank() } ?: st.customer?.city?.takeIf { it.isNotBlank() }
+        val state = if (st.job?.city?.isNotBlank() == true) st.job.state else if (st.estCity?.isNotBlank() == true) st.estState else st.customer?.state
+        if (city == null) { _s.update { it.copy(taxLookupCity = "", taxLookupState = null) }; return@launch }
+        _s.update { it.copy(taxBusy = true) }
+        when (val r = repo.getTaxArea(city, state)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                if (a != null) _s.update { it.copy(taxBusy = false, appliedTax = (a["rate"] as? Number)?.toDouble() ?: 0.0,
+                    taxAreaName = a["name"]?.toString(), taxLabor = a["labor_taxable"] == true) }
+                else _s.update { it.copy(taxBusy = false, taxLookupCity = city, taxLookupState = state) }
+            }
+            is Result.Error -> _s.update { it.copy(taxBusy = false, error = r.message) }
+        }
+    }
+    /** "Set tax rate" for a city in no area: applies to this job and adds the area in Settings. */
+    fun setRateForCity(rate: Double) = viewModelScope.launch {
+        val st = _s.value
+        val city = st.taxLookupCity ?: return@launch
+        _s.update { it.copy(taxBusy = true) }
+        when (val r = repo.quickTaxArea(city, st.taxLookupState, rate)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                _s.update { it.copy(taxBusy = false, taxLookupCity = null, taxLookupState = null,
+                    appliedTax = (a?.get("rate") as? Number)?.toDouble() ?: rate, taxAreaName = a?.get("name")?.toString(), taxLabor = a?.get("labor_taxable") == true) }
+            }
+            is Result.Error -> _s.update { it.copy(taxBusy = false, error = r.message) }
+        }
+    }
 
     fun loadJob(jobId: String) {
         viewModelScope.launch {
@@ -213,7 +257,11 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                     }
                     val loadedItems = est.line_items.orEmpty().map(toEditable)
                     _s.update { it.copy(
-                        appliedTax = maxRate(loadedItems),   // QA#57: same update as the lines
+                        // David's 77: the stored decision wins; older estimates use the highest line rate
+                        appliedTax = if (est.tax_enabled == true) (est.doc_tax_rate ?: 0.0) else if (est.tax_enabled == false) null else maxRate(loadedItems),
+                        taxAreaName = if (est.tax_enabled == true) est.tax_area_name else null,
+                        taxLabor = if (est.tax_enabled == true) (est.tax_labor == true) else null,
+                        estCity = est.job_city ?: est.cust_city, estState = if (est.job_city != null) est.job_state else est.cust_state,
                         lineItems = loadedItems, // P24LOG below
                         notes = est.notes ?: "", terms = est.terms ?: "",
                         depositRequired = est.deposit_required,
@@ -384,6 +432,9 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                 is Result.Success -> {
                     val newId = r.data.id
                     repo.updateDepositSettings(newId, st.depositRequired, st.depositAmount, st.depositType)
+                    // David's 77: store the Add tax decision on the estimate (same as web)
+                    repo.setEstimateTax(newId, if (st.appliedTax != null) mapOf("tax_enabled" to true, "tax_area_name" to st.taxAreaName,
+                        "tax_rate" to st.appliedTax, "tax_labor" to (st.taxLabor ?: st.taxSettings.laborTaxable)) else mapOf("tax_enabled" to false))
                     // Save tiers if GBB mode
                     if (st.presentationMode == "gbb") {
                         repo.saveEstimateTiers(newId, st.tiers.map { it.toApiMap() })
@@ -1387,41 +1438,64 @@ fun EstimateBuildScreen(
             // QA#57: Add tax (company rules), same as web
             CRMCard {
                 SectionLabel("TAX")
-                val labor = st.taxSettings.laborTaxable
-                val rateName = st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name
+                val labor = st.taxLabor ?: st.taxSettings.laborTaxable
+                val rateName = st.taxAreaName ?: st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name
                 Text(if (st.appliedTax == null) "No tax on this estimate"
                      else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (st.appliedTax != null) AppButton(onClick = { vm.setAppliedTax(null) }, label = "Remove", modifier = Modifier.weight(1f))
-                    AppButton(onClick = { showTaxPicker = true }, label = if (st.appliedTax == null) "Add tax" else "Change", modifier = Modifier.weight(1f))
+                    if (st.appliedTax != null) AppButton(onClick = { vm.removeTax() }, label = "Remove", modifier = Modifier.weight(1f))
+                    if (st.appliedTax == null) AppButton(onClick = { vm.addTax() }, label = "Add tax", loading = st.taxBusy, modifier = Modifier.weight(1f))
+                    else AppButton(onClick = { showTaxPicker = true }, label = "Change", modifier = Modifier.weight(1f))
                 }
             }
             if (showTaxPicker) AlertDialog(
                 onDismissRequest = { showTaxPicker = false },
-                title = { Text("Add tax") },
+                title = { Text("Change tax area") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (st.taxSettings.rates.isEmpty()) Text("No tax rates set up yet. Add them in Settings, Tax Rates.")
+                        if (st.taxSettings.rates.isEmpty()) Text("No tax areas set up yet. Add them in Settings, Tax Areas.")
                         st.taxSettings.rates.forEach { r ->
-                            AppButton(onClick = { vm.setAppliedTax(r.rate); showTaxPicker = false },
+                            AppButton(onClick = { vm.setTaxArea(r.name, r.rate, r.laborTaxable); showTaxPicker = false },
                                 label = "${r.name}${if (r.id == st.taxSettings.defaultRateId) " (default)" else ""}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%",
                                 modifier = Modifier.fillMaxWidth())
                         }
-                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are taxed. Labor is ${if (st.taxSettings.laborTaxable) "" else "not "}taxed (Settings, Tax Rates).",
+                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are always taxed. Each area sets whether labor is taxed (Settings, Tax Areas).",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 confirmButton = { AppButton(onClick = { showTaxPicker = false }, label = "Close") },
             )
+            // David's 77: the job's city is in no tax area
+            st.taxLookupCity?.let { city ->
+                var rateText by remember(city) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { vm.dismissTaxLookup() },
+                    title = { Text("Set tax rate") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (city.isBlank()) "This job has no city, so no tax area matches."
+                                 else "${city}${st.taxLookupState?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""} is outside your tax areas.")
+                            if (city.isNotBlank()) {
+                                OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                                Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { vm.setRateForCity(it) } },
+                        label = "Set tax rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = st.taxBusy) },
+                    dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") },
+                )
+            }
             // Totals (standard mode only)
             if (!isGbb) {
                 CRMCard {
                     SectionLabel("SUMMARY")
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(formatMoney(vm.subtotal)) }
                     if (vm.discountTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Potential Savings", color = AppColors.Orange); Text("-${formatMoney(vm.discountTotal)}", color = AppColors.Orange) }
-                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Tax" + (st.appliedTax?.let { " (${com.ultimatepro.ui.settings.fmtRate(it)}%)" } ?: "")); Text(formatMoney(vm.taxTotal)) }
+                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (st.taxAreaName != null && st.appliedTax != null) "Tax, ${st.taxAreaName} ${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}%" else "Tax" + (st.appliedTax?.let { " (${com.ultimatepro.ui.settings.fmtRate(it)}%)" } ?: "")); Text(formatMoney(vm.taxTotal)) }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Grand Total", fontWeight = FontWeight.Bold); Text(formatMoney(vm.grandTotal), fontWeight = FontWeight.Bold, color = AppColors.Blue, style = MaterialTheme.typography.titleMedium) }
                 }
