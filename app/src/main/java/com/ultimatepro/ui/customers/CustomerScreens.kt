@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.customers
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatPhone
 import com.ultimatepro.util.formatDateOnly
 
@@ -472,14 +473,7 @@ fun CustomerDetailScreen(
                             onDelete = { vm.deleteContact(contact.id, customerId) }
                         )
                     }
-                    TextButton(
-                        onClick = { showAddEmail = true },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add email", style = MaterialTheme.typography.labelMedium)
-                    }
+                    AppButton(onClick = { showAddEmail = true }, label = "Add email", leadingIcon = Icons.Default.Add)
 
                     Spacer(Modifier.height(4.dp))
 
@@ -502,14 +496,7 @@ fun CustomerDetailScreen(
                             onDelete = { vm.deleteContact(contact.id, customerId) }
                         )
                     }
-                    TextButton(
-                        onClick = { showAddPhone = true },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add phone", style = MaterialTheme.typography.labelMedium)
-                    }
+                    AppButton(onClick = { showAddPhone = true }, label = "Add phone", leadingIcon = Icons.Default.Add)
 
                     c.source?.let { InfoRow(Icons.Default.Source, "Source", it) }
                 }
@@ -524,9 +511,9 @@ fun CustomerDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Address", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            if (c.lat != null) TextButton(onClick = {
+                            if (c.lat != null) AppButton(onClick = {
                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lng}?q=${Uri.encode(c.fullAddress)}")))
-                            }) { Text("Navigate") }
+                            }, label = "Navigate")
                         }
                         InfoRow(Icons.Default.LocationOn, "", c.fullAddress)
                     }
@@ -636,11 +623,7 @@ fun CustomerDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Memberships", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { showAddMembership = true }) {
-                            Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add")
-                        }
+                        AppButton(onClick = { showAddMembership = true }, label = "Add", leadingIcon = Icons.Default.Add)
                     }
                     if (memberships.isEmpty()) {
                         Text(
@@ -682,7 +665,7 @@ fun CustomerDetailScreen(
             onDismissRequest = { showAddMembership = false },
             title = { Text("No Plans Available") },
             text = { Text("Create membership plans in Settings → Membership Plans first.") },
-            confirmButton = { TextButton(onClick = { showAddMembership = false }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { showAddMembership = false }, label = "OK") }
         )
     }
 
@@ -750,8 +733,7 @@ fun CustomerFormScreen(
             title = { Text("New Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         vm.saveWithContacts(
                             data = mapOf(
                                 "first_name" to first, "last_name" to last.ifBlank { null },
@@ -764,9 +746,7 @@ fun CustomerFormScreen(
                             extraEmails = extraEmails.map { it.value to it.label },
                             onDone = onSaved
                         )
-                    },
-                    enabled = canSave
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                    }, enabled = canSave, label = "Save")
             }
         )
         ShineHairline()
@@ -907,8 +887,7 @@ fun CustomerEditScreen(
             title = { Text("Edit Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         if (first.isNotBlank()) vm.save(
                             customerId,
                             mapOf(
@@ -920,9 +899,7 @@ fun CustomerEditScreen(
                                 "notes" to notes.trim(), "type" to type
                             )
                         ) { onSaved() }
-                    },
-                    enabled = first.isNotBlank()
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                    }, enabled = first.isNotBlank(), label = "Save")
             }
         )
         ShineHairline()
@@ -1276,11 +1253,9 @@ private fun AddContactDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (value.isNotBlank()) onAdd(value.trim(), label) }, enabled = value.isNotBlank()) {
-                Text("Add")
-            }
+            AppButton(onClick = { if (value.isNotBlank()) onAdd(value.trim(), label) }, enabled = value.isNotBlank(), label = "Add")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -1383,12 +1358,9 @@ private fun AddMembershipDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (selectedPlanId.isNotBlank()) onAdd(selectedPlanId, selectedPlan?.name ?: "", null, notes.ifBlank { null }) },
-                enabled = selectedPlanId.isNotBlank()
-            ) { Text("Add") }
+            AppButton(onClick = { if (selectedPlanId.isNotBlank()) onAdd(selectedPlanId, selectedPlan?.name ?: "", null, notes.ifBlank { null }) }, enabled = selectedPlanId.isNotBlank(), label = "Add")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 

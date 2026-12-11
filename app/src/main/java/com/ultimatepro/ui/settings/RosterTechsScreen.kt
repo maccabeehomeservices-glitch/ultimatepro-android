@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.ui.common.AppButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -190,7 +191,7 @@ fun RosterTechsScreen(
             onDismissRequest = { vm.clearError() },
             title = { Text("Error") },
             text  = { Text(err) },
-            confirmButton = { TextButton(onClick = { vm.clearError() }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { vm.clearError() }, label = "OK") }
         )
     }
 
@@ -211,12 +212,9 @@ fun RosterTechsScreen(
             title   = { Text("Delete Technician?") },
             text    = { Text("${tech.name} will be removed and unassigned from any open jobs.") },
             confirmButton   = {
-                TextButton(
-                    onClick = { vm.delete(tech.id) { confirmDelete = null } },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Delete") }
+                AppButton(onClick = { vm.delete(tech.id) { confirmDelete = null } }, label = "Delete", labelColor = AppColors.Red)
             },
-            dismissButton   = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+            dismissButton   = { AppButton(onClick = { confirmDelete = null }, label = "Cancel") }
         )
     }
 }
@@ -294,21 +292,20 @@ private fun TechFormDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            com.ultimatepro.ui.common.AppButton(   // David's 73
                 onClick  = {
-                    if (name.isBlank()) { nameError = true; return@TextButton }
+                    if (name.isBlank()) { nameError = true; return@AppButton }
                     onSave(name.trim(), phone.trim(), email.trim(),
                         (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                         (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0))  // same 0-10 cap the old stepper had
                 },
-                enabled  = !saving
-            ) {
-                if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                else Text(if (tech == null) "Add" else "Save")
-            }
+                enabled  = !saving,
+                loading  = saving,
+                label    = if (tech == null) "Add" else "Save"
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
+            AppButton(onClick = onDismiss, enabled = !saving, label = "Cancel")
         }
     )
 }

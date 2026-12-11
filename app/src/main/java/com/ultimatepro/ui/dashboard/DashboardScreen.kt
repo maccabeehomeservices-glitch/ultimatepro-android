@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.dashboard
 
+import com.ultimatepro.ui.common.AppButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -290,12 +291,10 @@ fun DashboardScreen(
                                 title            = { Text("Clock In") },
                                 text             = { Text("Clock In? This will start tracking your work hours.") },
                                 confirmButton    = {
-                                    TextButton(onClick = { tsVm.clockIn(); showClockInDialog = false }) {
-                                        Text("Clock In", color = AppColors.Green)
-                                    }
+                                    AppButton(onClick = { tsVm.clockIn(); showClockInDialog = false }, label = "Clock In", labelColor = AppColors.Green)
                                 },
                                 dismissButton    = {
-                                    TextButton(onClick = { showClockInDialog = false }) { Text("Cancel") }
+                                    AppButton(onClick = { showClockInDialog = false }, label = "Cancel")
                                 }
                             )
                         }
@@ -307,12 +306,10 @@ fun DashboardScreen(
                                     Text("Clock out now? You've been working for $elapsedText.")
                                 },
                                 confirmButton    = {
-                                    TextButton(onClick = { tsVm.clockOut(); showClockOutDialog = false }) {
-                                        Text("Clock Out", color = AppColors.Red)
-                                    }
+                                    AppButton(onClick = { tsVm.clockOut(); showClockOutDialog = false }, label = "Clock Out", labelColor = AppColors.Red)
                                 },
                                 dismissButton    = {
-                                    TextButton(onClick = { showClockOutDialog = false }) { Text("Cancel") }
+                                    AppButton(onClick = { showClockOutDialog = false }, label = "Cancel")
                                 }
                             )
                         }
@@ -350,22 +347,12 @@ fun DashboardScreen(
                             }
 
                             // "View Full Map" — top-right overlay
-                            TextButton(
-                                onClick  = onLiveMap,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                        RoundedCornerShape(8.dp)
-                                    )
-                            ) {
-                                Icon(Icons.Default.OpenInNew, null,
-                                    modifier = Modifier.size(14.dp), tint = AppColors.Blue)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Full Map", style = MaterialTheme.typography.labelSmall,
-                                    color = AppColors.Blue)
-                            }
+                            AppButton(   // David's 73: framed
+                                onClick = onLiveMap,
+                                label = "Full Map",
+                                leadingIcon = Icons.Default.OpenInNew,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                            )
 
                             // Job count badge — top-left overlay
                             if (mapJobs.isNotEmpty()) {

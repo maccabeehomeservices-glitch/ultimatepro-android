@@ -112,9 +112,9 @@ fun LoginScreen(
             }
 
             Spacer(Modifier.height(20.dp))
-            TextButton(onClick = onRegister) {
+            Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
                 Text("Don't have an account? ", color = Color.White.copy(0.75f))
-                Text("Sign Up", color = Color.White, fontWeight = FontWeight.Bold)
+                com.ultimatepro.ui.common.AppButton(onClick = onRegister, label = "Sign Up")
             }
         }
     }

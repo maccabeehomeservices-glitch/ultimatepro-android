@@ -102,10 +102,7 @@ fun TechPaySettingsScreen(userId:String, onBack:()->Unit, vm:TechSettingsViewMod
         title={Column{Text(if(state.firstName.isNotBlank())"${state.firstName} ${state.lastName}".trim() else "Tech Profile",fontWeight=FontWeight.Bold);Text("Profile & Pay Settings",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},
         navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null)}},
         actions={
-            TextButton(onClick={vm.save(userId,onBack)},enabled=!state.saving){
-                if(state.saving)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-                else Text("Save",fontWeight=FontWeight.Bold)
-            }
+            com.ultimatepro.ui.common.AppButton(onClick={vm.save(userId,onBack)},label="Save",enabled=!state.saving,loading=state.saving)   // David's 73
         }
     );ShineHairline()}}){padding->
         if(state.loading){LoadingView();return@Scaffold}

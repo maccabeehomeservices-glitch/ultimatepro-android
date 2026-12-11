@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.payroll
 
+import com.ultimatepro.ui.common.AppButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -413,10 +414,7 @@ fun PayrollScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
                     // Period selector
-                    TextButton(onClick = { showPeriod = true }) {
-                        Text(periodLabel(period), color = AppColors.Blue)
-                        Icon(Icons.Default.ArrowDropDown, null, tint = AppColors.Blue)
-                    }
+                    AppButton(onClick = { showPeriod = true }, label = periodLabel(period), leadingIcon = Icons.Default.ArrowDropDown)   // David's 73
                     if (com.ultimatepro.domain.model.canUi(role, perms, "accounting_earnings", "full"))
                         IconButton(onClick = { showMarkPaid = true }) { Icon(Icons.Default.Paid, "Mark range paid", tint = AppColors.Green) }
                     IconButton(onClick = { vm.loadSummary(period) }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
@@ -464,11 +462,9 @@ fun PayrollScreen(
             title = { Text("Mark range paid?", fontWeight = FontWeight.Bold) },
             text = { Text("Mark all earnings in ${periodLabel(period)} as paid? This records that the team was paid for this range and lowers balance owed. Earnings can still recompute if a payment or refund lands later.") },
             confirmButton = {
-                TextButton(onClick = { showMarkPaid = false; vm.markRangePaid() }) {
-                    Text("Mark Paid", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
-                }
+                AppButton(onClick = { showMarkPaid = false; vm.markRangePaid() }, label = "Mark Paid", labelColor = AppColors.Green)
             },
-            dismissButton = { TextButton(onClick = { showMarkPaid = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showMarkPaid = false }, label = "Cancel") }
         )
     }
 
@@ -1383,16 +1379,12 @@ private fun AddAmountDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val amt = amount.toDoubleOrNull()
                     if (amt != null && amt > 0 && reason.isNotBlank()) onConfirm(amt, reason)
-                },
-                enabled = amount.toDoubleOrNull()?.let { it > 0 } == true && reason.isNotBlank(),
-                colors = ButtonDefaults.textButtonColors(contentColor = confirmColor)
-            ) { Text(confirmLabel, fontWeight = FontWeight.Bold) }
+                }, enabled = amount.toDoubleOrNull()?.let { it > 0 } == true && reason.isNotBlank(), label = confirmLabel, labelColor = confirmColor)
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 

@@ -675,11 +675,7 @@ fun NetworkDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically) {
                                 SectionLabel("AGREEMENT")
                                 if (c.status == "active") {
-                                    TextButton(onClick = { showPropose = true }) {
-                                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Propose")
-                                    }
+                                    AppButton(onClick = { showPropose = true }, label = "Propose", leadingIcon = Icons.Default.Add)
                                 }
                             }
 
@@ -1294,24 +1290,24 @@ fun PartnerReportScreen(
         DatePickerDialog(
             onDismissRequest = { showFromPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     fromPickerState.selectedDateMillis?.let { dateFrom = netMillisToIso(it) }
                     showFromPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showFromPicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showFromPicker = false }, label = "Cancel") }
         ) { MondayDatePicker(state = fromPickerState) }
     }
     if (showToPicker) {
         DatePickerDialog(
             onDismissRequest = { showToPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     toPickerState.selectedDateMillis?.let { dateTo = netMillisToIso(it) }
                     showToPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showToPicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showToPicker = false }, label = "Cancel") }
         ) { MondayDatePicker(state = toPickerState) }
     }
 }

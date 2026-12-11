@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.jobs
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatPhone
 
 import com.ultimatepro.util.asInt
@@ -1225,12 +1226,9 @@ private fun CustomDateRangeDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (fromDate != null && toDate != null) onApply(fromDate, toDate) },
-                enabled = fromDate != null && toDate != null
-            ) { Text("Apply") }
+            AppButton(onClick = { if (fromDate != null && toDate != null) onApply(fromDate, toDate) }, enabled = fromDate != null && toDate != null, label = "Apply")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 
     if (pickerTarget != null) {
@@ -1238,7 +1236,7 @@ private fun CustomDateRangeDialog(
         DatePickerDialog(
             onDismissRequest = { pickerTarget = null },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     state.selectedDateMillis?.let { millis ->
                         val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
                         val iso = "%04d-%02d-%02d".format(
@@ -1249,9 +1247,9 @@ private fun CustomDateRangeDialog(
                         if (pickerTarget == "from") fromDate = iso else toDate = iso
                     }
                     pickerTarget = null
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { pickerTarget = null }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { pickerTarget = null }, label = "Cancel") }
         ) { MondayDatePicker(state = state) }
     }
 }
@@ -1360,12 +1358,12 @@ private fun StatusTechFilterDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onApply(ss, st, ty, pv) }) { Text("Apply") } },
+        confirmButton = { AppButton(onClick = { onApply(ss, st, ty, pv) }, label = "Apply") },
         dismissButton = {
             Row {
-                TextButton(onClick = onClear) { Text("Clear All") }
+                AppButton(onClick = onClear, label = "Clear All")
                 Spacer(Modifier.width(4.dp))
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                AppButton(onClick = onDismiss, label = "Cancel")
             }
         }
     )
@@ -1771,7 +1769,7 @@ fun JobDetailScreen(
                                         )}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                TextButton(onClick = { showCompletionSheet = true }) { Text("Details") }
+                                AppButton(onClick = { showCompletionSheet = true }, label = "Details")
                             }
                         }
                         else -> Surface(
@@ -1906,7 +1904,7 @@ fun JobDetailScreen(
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Customer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { onCustomer(job.customer_id) }) { Text("View") }
+                    AppButton(onClick = { onCustomer(job.customer_id) }, label = "View")
                 }
                 InfoRow(Icons.Default.Person, "Name", job.customerName)
                 job.cust_phone?.let { ph ->
@@ -1947,7 +1945,7 @@ fun JobDetailScreen(
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Linked Job", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { onLinkedJob(job.linked_job_id) }) { Text("View") }
+                        AppButton(onClick = { onLinkedJob(job.linked_job_id) }, label = "View")
                     }
                     job.linked_job_number?.let { InfoRow(Icons.Default.ConfirmationNumber, "Job #", it) }
                     job.linked_job_title?.let  { InfoRow(Icons.Default.Work,               "Title", it) }
@@ -2041,7 +2039,7 @@ fun JobDetailScreen(
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { showTechPerms = true }) { Text("Edit") }
+                        AppButton(onClick = { showTechPerms = true }, label = "Edit")
                     }
                     val permLabels = mapOf(
                         "collect_payments" to "Collect Payments",
@@ -2352,13 +2350,13 @@ fun JobDetailScreen(
             title = { Text("Mark as Arrived?") },
             text  = { Text("This will notify ${job.customerName} that you have arrived and update the job status to In Progress.") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showArrivedConfirm = false
                     vm.arrivedJob(jobId)
-                }) { Text("Arrived", color = AppColors.Green) }
+                }, label = "Arrived", labelColor = AppColors.Green)
             },
             dismissButton = {
-                TextButton(onClick = { showArrivedConfirm = false }) { Text("Cancel") }
+                AppButton(onClick = { showArrivedConfirm = false }, label = "Cancel")
             }
         )
     }
@@ -2392,17 +2390,14 @@ fun JobDetailScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         if (partName.isNotBlank()) {
                             vm.savePart(jobId, partName, partCost.toDoubleOrNull() ?: 0.0, partProvider)
                             showAddPartDialog = false
                         }
-                    },
-                    enabled = partName.isNotBlank()
-                ) { Text("Add") }
+                    }, enabled = partName.isNotBlank(), label = "Add")
             },
-            dismissButton = { TextButton(onClick = { showAddPartDialog = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showAddPartDialog = false }, label = "Cancel") }
         )
     }
     // Dispatch confirmation dialog
@@ -2412,15 +2407,13 @@ fun JobDetailScreen(
             title = { Text("Dispatch to ${job.customerName}?") },
             text  = { Text("This will notify the customer you're on your way and update the job status to En Route.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         showDispatchConfirm = false
                         vm.dispatchJob(jobId, ctx)
-                    }
-                ) { Text("Dispatch") }
+                    }, label = "Dispatch")
             },
             dismissButton = {
-                TextButton(onClick = { showDispatchConfirm = false }) { Text("Cancel") }
+                AppButton(onClick = { showDispatchConfirm = false }, label = "Cancel")
             }
         )
     }
@@ -2470,11 +2463,11 @@ fun JobDetailScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
                 }
             },
-            confirmButton = { TextButton(enabled = chName.isNotBlank() && !chSaving, onClick = {
+            confirmButton = { AppButton(enabled = chName.isNotBlank() && !chSaving, onClick = {
                 chSaving = true
                 vm.addChargeToJobInvoice(jobId, jobInvoice.id, chName.trim(), chQty.toDouble(), chPrice.toDoubleOrNull() ?: 0.0) { showAddCharge = false }
-            }) { Text("Add") } },
-            dismissButton = { TextButton(onClick = { showAddCharge = false }) { Text("Cancel") } }
+            }, label = "Add") },
+            dismissButton = { AppButton(onClick = { showAddCharge = false }, label = "Cancel") }
         )
     }
     // QA#73: Profit Allocation editor (same rules as web: both % required when on; warn over 100%)
@@ -2506,10 +2499,10 @@ fun JobDetailScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = !bad, onClick = {
+            confirmButton = { AppButton(enabled = !bad, onClick = {
                 vm.saveProfitAllocation(jobId, on, srcT.toDoubleOrNull(), techT.toDoubleOrNull()) { showProfitEdit = false }
-            }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { showProfitEdit = false }) { Text("Cancel") } }
+            }, label = "Save") },
+            dismissButton = { AppButton(onClick = { showProfitEdit = false }, label = "Cancel") }
         )
     }
     // QA#72: confirm before deleting a Before/After photo (web asks too).
@@ -2518,8 +2511,8 @@ fun JobDetailScreen(
             onDismissRequest = { photoToDelete = null },
             title = { Text("Delete photo?") },
             text = { Text("This removes the photo from the job. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { vm.deletePhoto(jobId, fn); photoToDelete = null }) { Text("Delete", color = AppColors.Red) } },
-            dismissButton = { TextButton(onClick = { photoToDelete = null }) { Text("Cancel") } }
+            confirmButton = { AppButton(onClick = { vm.deletePhoto(jobId, fn); photoToDelete = null }, label = "Delete", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { photoToDelete = null }, label = "Cancel") }
         )
     }
     if (showPaymentPrompt && jobInvoice != null) {
@@ -2533,7 +2526,7 @@ fun JobDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPaymentPrompt = false }) { Text("Later") }
+                AppButton(onClick = { showPaymentPrompt = false }, label = "Later")
             }
         )
     }
@@ -2544,15 +2537,12 @@ fun JobDetailScreen(
             title = { Text("Archive this job?") },
             text  = { Text("The job will be moved to deleted jobs and can be retrieved from job search. Estimates and invoices will be kept.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         showDeleteConfirm = false
                         vm.deleteJob(jobId)
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Archive") }
+                    }, label = "Archive", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDeleteConfirm = false }, label = "Cancel") }
         )
     }
 
@@ -3034,7 +3024,7 @@ private fun SendToDialog(
                 enabled = selected != null
             ) { Text("Send") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -3737,20 +3727,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AppColors.Blue)
                         }
                     } else {
-                        TextButton(
-                            onClick = { clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { vm.parseTicket(it) } },
-                            colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Blue)
-                        ) {
-                            Icon(Icons.Default.ContentPaste, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Paste Ticket", fontWeight = FontWeight.SemiBold)
-                        }
+                        AppButton(onClick = { clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { vm.parseTicket(it) } }, label = "Paste Ticket", leadingIcon = Icons.Default.ContentPaste)
                     }
                 }
-                TextButton(
-                    onClick = { doSave() },
-                    enabled = !state.isParsing
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                AppButton(onClick = { doSave() }, enabled = !state.isParsing, label = "Save")
             }
         )
         ShineHairline()
@@ -4132,7 +4112,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     datePickerState.selectedDateMillis?.let { millis ->
                         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
                         cal.timeInMillis = millis
@@ -4143,9 +4123,9 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                         )
                     }
                     showDatePicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDatePicker = false }, label = "Cancel") }
         ) {
             MondayDatePicker(state = datePickerState)
         }
@@ -4161,12 +4141,12 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     TimePicker(state = timePickerState)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+                        AppButton(onClick = { showTimePicker = false }, label = "Cancel")
                         Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             schedTime = "%02d:%02d".format(timePickerState.hour, timePickerState.minute)
                             showTimePicker = false
-                        }) { Text("OK") }
+                        }, label = "OK")
                     }
                 }
             }
@@ -4183,12 +4163,12 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     TimePicker(state = endTimePickerState)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showEndTimePicker = false }) { Text("Cancel") }
+                        AppButton(onClick = { showEndTimePicker = false }, label = "Cancel")
                         Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             schedEndTime = "%02d:%02d".format(endTimePickerState.hour, endTimePickerState.minute)
                             showEndTimePicker = false
-                        }) { Text("OK") }
+                        }, label = "OK")
                     }
                 }
             }
@@ -4319,7 +4299,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAssignDialog = false }) { Text("Done") }
+                AppButton(onClick = { showAssignDialog = false }, label = "Done")
             }
         )
     }
@@ -4485,9 +4465,7 @@ fun DuplicateCustomerSheet(
                     label = if (selectedJobId != null) "Link & Save" else "Skip — Save Without Link",
                     modifier = Modifier.fillMaxWidth()
                 )
-                TextButton(onClick = { step = null; selectedJobId = null }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Back")
-                }
+                AppButton(onClick = { step = null; selectedJobId = null }, modifier = Modifier.fillMaxWidth(), label = "Back")
             }
         }
     }

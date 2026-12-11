@@ -293,12 +293,9 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
             title   = { Text("Remove Source?") },
             text    = { Text("\"${c.name}\" will be archived and won't appear in new job forms.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.deleteContact(c.id); showDeleteContact = null },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Remove") }
+                AppButton(onClick = { vm.deleteContact(c.id); showDeleteContact = null }, label = "Remove", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showDeleteContact = null }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDeleteContact = null }, label = "Cancel") }
         )
     }
 
@@ -349,7 +346,7 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
                 ) { Text(if (editChannel != null) "Save" else "Add") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddChannel = false; editChannel = null }) { Text("Cancel") }
+                AppButton(onClick = { showAddChannel = false; editChannel = null }, label = "Cancel")
             }
         )
     }
@@ -555,7 +552,7 @@ private fun AddEditContactDialog(
                 else Text(if (isEdit) "Save" else "Add")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -607,9 +604,9 @@ private fun CommissionRulesTab(
                             Icon(Icons.Default.Delete, null, tint = AppColors.Red)
                         }
                     } else {
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             onEdit(CommissionRule(id = "", ruleType = "default", techCommissionPct = 0.0))
-                        }) { Text("Set Default") }
+                        }, label = "Set Default")
                     }
                 }
             }
@@ -822,7 +819,7 @@ private fun CommissionRuleDialog(
                 else Text(if (isEdit) "Save" else "Add Rule")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 

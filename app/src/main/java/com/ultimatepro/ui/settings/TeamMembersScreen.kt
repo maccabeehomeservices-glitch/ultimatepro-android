@@ -375,12 +375,9 @@ fun TeamMembersScreen(
             title = { Text("Remove Team Member?") },
             text  = { Text("${user.first_name} ${user.last_name} will be deactivated and lose app access.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.delete(user.id); deleteTarget = null },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Remove") }
+                AppButton(onClick = { vm.delete(user.id); deleteTarget = null }, label = "Remove", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { deleteTarget = null }, label = "Cancel") }
         )
     }
 }
@@ -674,7 +671,7 @@ private fun TeamMemberFormDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            AppButton(onClick = onDismiss, label = "Cancel")
         }
     )
 }

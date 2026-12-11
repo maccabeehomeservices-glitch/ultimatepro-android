@@ -252,12 +252,9 @@ fun CustomFieldsScreen(
             title = { Text("Delete Field?") },
             text = { Text("\"${field.label}\" will be permanently deleted.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.delete(field.id); deleteTarget = null },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete") }
+                AppButton(onClick = { vm.delete(field.id); deleteTarget = null }, label = "Delete", labelColor = MaterialTheme.colorScheme.error)
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { deleteTarget = null }, label = "Cancel") }
         )
     }
 }
@@ -379,14 +376,11 @@ private fun FieldDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val opts = optionsText.lines().map { it.trim() }.filter { it.isNotBlank() }
                     onSave(label, fieldType, entity, opts, required, active)
-                },
-                enabled = label.isNotBlank() && !saving
-            ) { Text(if (saving) "Saving…" else "Save") }
+                }, enabled = label.isNotBlank() && !saving, label = if (saving) "Saving…" else "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }

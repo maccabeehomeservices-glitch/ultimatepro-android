@@ -300,7 +300,7 @@ private fun AddEditPlatformSheet(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            AppButton(onClick = onDismiss, label = "Cancel")
         }
     )
 }

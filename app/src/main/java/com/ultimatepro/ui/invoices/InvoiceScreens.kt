@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.invoices
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatDateOnly
 
 import coil.compose.AsyncImage
@@ -654,9 +655,9 @@ fun InvoiceDetailScreen(
                                     )
                                 }
                                 if (i.followup_stopped) {
-                                    TextButton(onClick = { showResumeDialog = true }) { Text("Resume") }
+                                    AppButton(onClick = { showResumeDialog = true }, label = "Resume")
                                 } else {
-                                    TextButton(onClick = { showStopDialog = true }) { Text("Stop") }
+                                    AppButton(onClick = { showStopDialog = true }, label = "Stop")
                                 }
                             }
                         }
@@ -665,8 +666,8 @@ fun InvoiceDetailScreen(
                                 onDismissRequest = { showStopDialog = false },
                                 title = { Text("Stop Follow-up Reminders") },
                                 text = { Text("No more automatic reminders will be sent for this invoice. You can resume them later.") },
-                                confirmButton = { TextButton(onClick = { vm.stopFollowup(i.id); showStopDialog = false }) { Text("Stop") } },
-                                dismissButton = { TextButton(onClick = { showStopDialog = false }) { Text("Cancel") } }
+                                confirmButton = { AppButton(onClick = { vm.stopFollowup(i.id); showStopDialog = false }, label = "Stop") },
+                                dismissButton = { AppButton(onClick = { showStopDialog = false }, label = "Cancel") }
                             )
                         }
                         if (showResumeDialog) {
@@ -674,8 +675,8 @@ fun InvoiceDetailScreen(
                                 onDismissRequest = { showResumeDialog = false },
                                 title = { Text("Resume Follow-up Reminders") },
                                 text = { Text("Automatic reminders will resume for this invoice and the count will be reset.") },
-                                confirmButton = { TextButton(onClick = { vm.resetFollowup(i.id); showResumeDialog = false }) { Text("Resume") } },
-                                dismissButton = { TextButton(onClick = { showResumeDialog = false }) { Text("Cancel") } }
+                                confirmButton = { AppButton(onClick = { vm.resetFollowup(i.id); showResumeDialog = false }, label = "Resume") },
+                                dismissButton = { AppButton(onClick = { showResumeDialog = false }, label = "Cancel") }
                             )
                         }
                     }
@@ -790,7 +791,7 @@ private fun SendLinkPickerDialog(
                 }
             ) { Text(if (loading) "Sending…" else "Send Link") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -1040,13 +1041,13 @@ fun PaymentScreen(
                     title = { Text("Payment exceeds balance", fontWeight = FontWeight.Bold) },
                     text = { Text("This payment of ${formatMoney(chargeAmount)} exceeds the remaining balance of ${formatMoney(bal)} by ${formatMoney(chargeAmount - bal)}. Record it anyway?") },
                     confirmButton = {
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             showOverpay = false; paying = true
                             vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null },
                                 confirmOverpayment = true, onDone = { paying = false; onPaid(invoiceId) })
-                        }) { Text("Record anyway", fontWeight = FontWeight.SemiBold) }
+                        }, label = "Record anyway")
                     },
-                    dismissButton = { TextButton(onClick = { showOverpay = false }) { Text("Cancel") } }
+                    dismissButton = { AppButton(onClick = { showOverpay = false }, label = "Cancel") }
                 )
             }
 
@@ -1168,9 +1169,7 @@ private fun ScanPayQrDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Cancel")
-                }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Cancel")
             }
         }
     }
@@ -1244,9 +1243,7 @@ private fun ScanPayLinkDialog(
                     Text("Waiting for customer to pay…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Close")
-                }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Close")
             }
         }
     }

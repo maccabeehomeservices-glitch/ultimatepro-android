@@ -163,9 +163,7 @@ fun NotificationsScreen(
                 },
                 actions = {
                     if (state.unreadCount > 0) {
-                        TextButton(onClick = { vm.markAllRead() }) {
-                            Text("Mark all read", style = MaterialTheme.typography.labelMedium)
-                        }
+                        AppButton(onClick = { vm.markAllRead() }, label = "Mark all read")
                     }
                 }
             )

@@ -320,7 +320,7 @@ private fun RuleEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = canSave, onClick = {
+            AppButton(enabled = canSave, onClick = {
                 val minutes = if (!delayed) 0 else amount * when (unit) { "days" -> 1440; "hours" -> 60; else -> 1 }
                 onSave(buildMap {
                     put("name", name.trim()); put("trigger_event", trigger); put("delay_minutes", minutes)
@@ -329,9 +329,9 @@ private fun RuleEditorDialog(
                     put("email_template", emailBody.ifBlank { null }); put("active", active)
                     if (rule == null) put("type", "alert")   // joby_rules_type_check: auto_dispatch | alert | reminder | cancel_flow
                 })
-            }) { Text(if (saving) "Saving…" else "Save") }
+            }, label = if (saving) "Saving…" else "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 
     if (confirmDelete && onDelete != null) {
@@ -339,8 +339,8 @@ private fun RuleEditorDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this rule?") },
             text = { Text("This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = AppColors.Red) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+            confirmButton = { AppButton(onClick = { confirmDelete = false; onDelete() }, label = "Delete", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { confirmDelete = false }, label = "Cancel") }
         )
     }
 }

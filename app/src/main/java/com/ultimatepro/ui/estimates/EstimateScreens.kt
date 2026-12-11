@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.estimates
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatDateOnly
 
 import com.ultimatepro.util.asDouble
@@ -911,7 +912,7 @@ fun EstimateDetailScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             SectionLabel("DEPOSIT")
                             if (!e.isSigned && e.status in listOf("draft", "sent")) {
-                                TextButton(onClick = { showDepositDialog = true }) { Text("Edit") }
+                                AppButton(onClick = { showDepositDialog = true }, label = "Edit")
                             }
                         }
                         when {
@@ -1126,9 +1127,9 @@ fun EstimateDetailScreen(
             title = { Text("Edit Estimate") },
             text  = { Text("Editing will require a new signature. Continue?") },
             confirmButton = {
-                TextButton(onClick = { showEditConfirm = false; est?.let { onEdit(it.id) } }) { Text("Continue") }
+                AppButton(onClick = { showEditConfirm = false; est?.let { onEdit(it.id) } }, label = "Continue")
             },
-            dismissButton = { TextButton(onClick = { showEditConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showEditConfirm = false }, label = "Cancel") }
         )
     }
 
@@ -1139,9 +1140,7 @@ fun EstimateDetailScreen(
             title = { Text("Delete Estimate") },
             text  = { Text("Are you sure? This cannot be undone.") },
             confirmButton = {
-                TextButton(
-                    enabled = !deleting,
-                    onClick = {
+                AppButton(enabled = !deleting, onClick = {
                         deleting = true
                         est?.let { e ->
                             vm.deleteEstimate(e.id) {
@@ -1150,10 +1149,9 @@ fun EstimateDetailScreen(
                                 onBack()
                             }
                         }
-                    }
-                ) { Text(if (deleting) "Deleting..." else "Delete", color = AppColors.Red) }
+                    }, label = if (deleting) "Deleting..." else "Delete", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(enabled = !deleting, onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(enabled = !deleting, onClick = { showDeleteConfirm = false }, label = "Cancel") }
         )
     }
 }
@@ -1374,13 +1372,13 @@ fun EstimateBuildScreen(
                         title = { Text("Remove this option?") },
                         text = { Text("\"${tier.label.ifBlank { "Tier ${tIdx + 1}" }}\" and all its line items will be removed. You can undo by tapping Cancel before saving.") },
                         confirmButton = {
-                            TextButton(onClick = {
+                            AppButton(onClick = {
                                 vm.removeTier(tIdx)
                                 showRemoveTierConfirm = false
-                            }) { Text("Remove", color = AppColors.Red, fontWeight = FontWeight.SemiBold) }
+                            }, label = "Remove", labelColor = AppColors.Red)
                         },
                         dismissButton = {
-                            TextButton(onClick = { showRemoveTierConfirm = false }) { Text("Cancel") }
+                            AppButton(onClick = { showRemoveTierConfirm = false }, label = "Cancel")
                         }
                     )
                 }
@@ -1398,7 +1396,7 @@ fun EstimateBuildScreen(
                 CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         SectionLabel("DISCOUNTS")
-                        TextButton(onClick = { showDiscount = true }) { Text("Add Discount") }
+                        AppButton(onClick = { showDiscount = true }, label = "Add Discount")
                     }
                     tierDiscounts.forEach { li ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -1427,7 +1425,7 @@ fun EstimateBuildScreen(
                 LineItemSection("MATERIALS", vm.materials, onAdd = { onAddFromPricebook("material") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) })
                 // Discounts
                 CRMCard {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); TextButton(onClick = { showDiscount = true }) { Text("Add Discount") } }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); AppButton(onClick = { showDiscount = true }, label = "Add Discount") }
                     vm.discounts.forEach { li -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Column(Modifier.weight(1f)) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange) }; IconButton(onClick = { vm.removeLineItem(li.id) }, Modifier.size(32.dp)) { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) } } }
                 }
             } // end if/else isGbb
@@ -1597,7 +1595,7 @@ private fun LineItemSection(label: String, items: List<EditableLineItem>, onAdd:
     CRMCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SectionLabel(label)
-            TextButton(onClick = onAdd) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Add from Price Book") }
+            AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
         }
         if (items.isEmpty()) Text("No items added", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         items.forEach { li -> EditableLineItemRow(li, onRemove, onUpdate); HorizontalDivider() }
@@ -1688,9 +1686,8 @@ private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edit
             }
         }
     }, confirmButton = {
-        TextButton(
-            onClick = {
-                val v = dollarAmount ?: return@TextButton
+        AppButton(onClick = {
+                val v = dollarAmount ?: return@AppButton
                 val label = if (isPercent) {
                     // QA#4: trimEnd('0') on "10" gave "1" (10% showed as 1% to the customer).
                     // Strip only zeros after a decimal point: 10 → 10, 12.50 → 12.5.
@@ -1700,10 +1697,8 @@ private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edit
                     name.ifBlank { "Discount" }
                 }
                 onAdd(EditableLineItem(name = label, quantity = 1.0, unit_price = v, item_type = "discount"))
-            },
-            enabled = dollarAmount != null && dollarAmount > 0
-        ) { Text("Add") }
-    }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+            }, enabled = dollarAmount != null && dollarAmount > 0, label = "Add")
+    }, dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") })
 }
 
 // ─── SCREEN: Present Tiers (GBB in-person) ───────────────────────────────
@@ -1886,7 +1881,7 @@ fun EstimateSignScreen(
             title = { Text("Add to Invoice?") },
             text = { Text("Signature captured! Would you like to convert this estimate to an invoice now?") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showAddToInvoiceDialog = false
                     val jobId = pendingSignedJobId
                     if (jobId != null) {
@@ -1901,10 +1896,10 @@ fun EstimateSignScreen(
                     } else {
                         vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     }
-                }) { Text("Yes") }
+                }, label = "Yes")
             },
             dismissButton = {
-                TextButton(onClick = { showAddToInvoiceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) }) { Text("No") }
+                AppButton(onClick = { showAddToInvoiceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) }, label = "No")
             }
         )
     }
@@ -1915,18 +1910,18 @@ fun EstimateSignScreen(
             title = { Text("Invoice already has items") },
             text = { Text("Keep existing items and add estimate items, or replace all items with estimate items?") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showKeepReplaceDialog = false
                     vm.convert(estimateId) { newInvId ->
                         vm.appendItemsToInvoice(newInvId, pendingOldItems) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     }
-                }) { Text("Keep & Add") }
+                }, label = "Keep & Add")
             },
             dismissButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showKeepReplaceDialog = false
                     vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                }) { Text("Replace") }
+                }, label = "Replace")
             }
         )
     }
@@ -2097,9 +2092,7 @@ fun DepositCollectionScreen(
                                 leadingIcon = Icons.Default.Payment
                             )
                         }
-                        TextButton(onClick = { onDone(e.job_id) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Skip for Now", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        AppButton(onClick = { onDone(e.job_id) }, modifier = Modifier.fillMaxWidth(), label = "Skip for Now", labelColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(24.dp))
                 }
@@ -2163,7 +2156,7 @@ private fun DepositScanPayDialog(
                     Text("Waiting for payment…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 AppButton(onClick = { clipboard.setText(AnnotatedString(paymentUrl)) }, label = "Copy Link", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.ContentCopy)
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Cancel")
             }
         }
     }
@@ -2215,15 +2208,12 @@ private fun DepositSettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val amount = if (!depositRequired) 0.0 else amountText.toDoubleOrNull() ?: 0.0
                     onSave(depositRequired, amount, depositType)
-                },
-                enabled = !depositRequired || amountText.toDoubleOrNull() != null
-            ) { Text("Save") }
+                }, enabled = !depositRequired || amountText.toDoubleOrNull() != null, label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 

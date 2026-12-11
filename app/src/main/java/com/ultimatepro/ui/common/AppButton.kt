@@ -60,12 +60,15 @@ fun AppButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    ghost: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") ghost: Boolean = false,   // David 2026-12-11 (73): no frameless buttons; kept for call sites
     labelColor: Color = Color(0xFF1D1C18),    // ink; status call sites pass red/green/amber
     leadingIcon: ImageVector? = null,
     leadingPainter: Painter? = null,
     fillMaxWidth: Boolean = false,
 ) {
+    // David 2026-12-11 (his 73): every button has the frame, so the ghost style now draws the same
+    // pearl frame and colours as every other button (status label colours still apply).
+    val ghost = false
     val outer = RoundedCornerShape(11.dp)
     val active = enabled && !loading
     val blue = MaterialTheme.colorScheme.primary

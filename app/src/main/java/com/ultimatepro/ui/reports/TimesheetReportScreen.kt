@@ -76,14 +76,14 @@ fun TimesheetReportScreen(
         DatePickerDialog(
             onDismissRequest = { showStartPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     dpState.selectedDateMillis?.let { millis ->
                         startDate = sdf.format(Date(millis))
                     }
                     showStartPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showStartPicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showStartPicker = false }, label = "Cancel") }
         ) { MondayDatePicker(state = dpState) }
     }
 
@@ -97,14 +97,14 @@ fun TimesheetReportScreen(
         DatePickerDialog(
             onDismissRequest = { showEndPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     dpState.selectedDateMillis?.let { millis ->
                         endDate = sdf.format(Date(millis))
                     }
                     showEndPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showEndPicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showEndPicker = false }, label = "Cancel") }
         ) { MondayDatePicker(state = dpState) }
     }
 

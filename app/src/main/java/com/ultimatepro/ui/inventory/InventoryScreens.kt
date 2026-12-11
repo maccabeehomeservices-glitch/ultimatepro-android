@@ -180,7 +180,7 @@ private fun WarehouseTab(vm: InventoryViewModel) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                         Text("No warehouse items", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (search.isBlank()) TextButton(onClick = { showAdd = true }) { Text("Add first item") }
+                        if (search.isBlank()) AppButton(onClick = { showAdd = true }, label = "Add first item")
                     }
                 }
             } else {
@@ -276,7 +276,7 @@ private fun WarehouseItemCard(
             onDismissRequest = { saveError = null },
             title = { Text("Error") },
             text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { saveError = null }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { saveError = null }, label = "OK") }
         )
     }
 }
@@ -300,7 +300,7 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                 Text("No trucks configured", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { showAdd = true }) { Text("Add first truck") }
+                AppButton(onClick = { showAdd = true }, label = "Add first truck")
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,7 +434,7 @@ private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onEdit: () -> Unit,
         }
         // Actions on their own row so the name and assignee keep the full width (2026-12-07).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onViewStock) { Text("View Stock") }
+            AppButton(onClick = onViewStock, label = "View Stock")
             IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit truck") }
             IconButton(onClick = { confirmDelete = true }) {
                 Icon(Icons.Default.Delete, "Remove truck", tint = MaterialTheme.colorScheme.error)
@@ -446,8 +446,8 @@ private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onEdit: () -> Unit,
             onDismissRequest = { confirmDelete = false },
             title = { Text("Remove Truck") },
             text = { Text("Remove \"${truck.name}\"? Stock records will be kept.") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+            confirmButton = { AppButton(onClick = { confirmDelete = false; onDelete() }, label = "Remove", labelColor = MaterialTheme.colorScheme.error) },
+            dismissButton = { AppButton(onClick = { confirmDelete = false }, label = "Cancel") }
         )
     }
 }
@@ -515,7 +515,7 @@ fun TruckStockScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                         Text("No items on this truck", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { showSendItems = true }) { Text("Send items to truck") }
+                        AppButton(onClick = { showSendItems = true }, label = "Send items to truck")
                     }
                 }
             } else {
@@ -646,9 +646,7 @@ private fun TruckStockItemCard(
                 minQty = 0,
                 maxQty = maxQty
             )
-            TextButton(onClick = { confirmRemove = true }) {
-                Text("Remove", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-            }
+            AppButton(onClick = { confirmRemove = true }, label = "Remove", labelColor = MaterialTheme.colorScheme.error)
         }
     }
     if (confirmRemove) {
@@ -657,12 +655,12 @@ private fun TruckStockItemCard(
             title = { Text("Remove Item") },
             text = { Text("Remove \"${item.itemName}\" from truck? $localQty unit${if (localQty != 1) "s" else ""} will be returned to warehouse.") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     confirmRemove = false
                     onRemove(localQty, {}, { saveError = "Failed to remove item. Try again." })
-                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                }, label = "Remove", labelColor = MaterialTheme.colorScheme.error)
             },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { confirmRemove = false }, label = "Cancel") }
         )
     }
     saveError?.let { msg ->
@@ -670,7 +668,7 @@ private fun TruckStockItemCard(
             onDismissRequest = { saveError = null },
             title = { Text("Error") },
             text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { saveError = null }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { saveError = null }, label = "OK") }
         )
     }
 }
@@ -893,9 +891,9 @@ private fun EditQtyDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(minText.toIntOrNull() ?: 0) }) { Text("Save") }
+            AppButton(onClick = { onSave(minText.toIntOrNull() ?: 0) }, label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -938,9 +936,9 @@ private fun EditStockItemDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(qtyText.toIntOrNull() ?: item.qtyOnHand, minText.toIntOrNull() ?: item.minQty, isPermanent) }) { Text("Save") }
+            AppButton(onClick = { onSave(qtyText.toIntOrNull() ?: item.qtyOnHand, minText.toIntOrNull() ?: item.minQty, isPermanent) }, label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -1089,15 +1087,13 @@ private fun AddWarehouseItemDialog(
         },
         confirmButton = {
             if (selected != null) {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     onSave(selected!!.id, qty, minText.toIntOrNull() ?: 0)
-                }) { Text("Add to Warehouse") }
+                }, label = "Add to Warehouse")
             }
         },
         dismissButton = {
-            TextButton(onClick = { if (selected != null) selected = null else onDismiss() }) {
-                Text(if (selected != null) "Back" else "Cancel")
-            }
+            AppButton(onClick = { if (selected != null) selected = null else onDismiss() }, label = if (selected != null) "Back" else "Cancel")
         }
     )
 }
@@ -1195,15 +1191,13 @@ private fun AddTruckStockDialog(
         },
         confirmButton = {
             if (selected != null) {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     onSave(selected!!.pricebookItemId, qty, minText.toIntOrNull() ?: 0, isPermanent)
-                }) { Text("Add to Truck") }
+                }, label = "Add to Truck")
             }
         },
         dismissButton = {
-            TextButton(onClick = { if (selected != null) selected = null else onDismiss() }) {
-                Text(if (selected != null) "Back" else "Cancel")
-            }
+            AppButton(onClick = { if (selected != null) selected = null else onDismiss() }, label = if (selected != null) "Back" else "Cancel")
         }
     )
 }

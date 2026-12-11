@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.payments
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.asDouble
 import com.ultimatepro.util.formatJobInstant
 import androidx.compose.foundation.clickable
@@ -147,13 +148,13 @@ fun PaymentsScreen(onBack: () -> Unit, onInvoice: (String) -> Unit = {}, vm: Pay
     if (pickFrom) {
         val ps = rememberMondayDatePickerState()
         DatePickerDialog(onDismissRequest = { pickFrom = false },
-            confirmButton = { TextButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(millisToIso(it), st.to) }; pickFrom = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pickFrom = false }) { Text("Cancel") } }) { MondayDatePicker(state = ps) }
+            confirmButton = { AppButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(millisToIso(it), st.to) }; pickFrom = false }, label = "OK") },
+            dismissButton = { AppButton(onClick = { pickFrom = false }, label = "Cancel") }) { MondayDatePicker(state = ps) }
     }
     if (pickTo) {
         val ps = rememberMondayDatePickerState()
         DatePickerDialog(onDismissRequest = { pickTo = false },
-            confirmButton = { TextButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(st.from, millisToIso(it)) }; pickTo = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pickTo = false }) { Text("Cancel") } }) { MondayDatePicker(state = ps) }
+            confirmButton = { AppButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(st.from, millisToIso(it)) }; pickTo = false }, label = "OK") },
+            dismissButton = { AppButton(onClick = { pickTo = false }, label = "Cancel") }) { MondayDatePicker(state = ps) }
     }
 }

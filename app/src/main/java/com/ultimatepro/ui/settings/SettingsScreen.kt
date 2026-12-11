@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.ui.common.AppButton
 import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -304,10 +305,9 @@ fun SettingsScreen(
             title   = { Text("Sign Out?") },
             text    = { Text("You will be signed out of UltimatePro.") },
             confirmButton = {
-                TextButton(onClick = { onLogout(); showLogout = false },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)) { Text("Sign Out") }
+                AppButton(onClick = { onLogout(); showLogout = false }, label = "Sign Out", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showLogout = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showLogout = false }, label = "Cancel") }
         )
     }
 }
