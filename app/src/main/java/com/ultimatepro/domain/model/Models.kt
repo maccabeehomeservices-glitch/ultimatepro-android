@@ -752,12 +752,18 @@ data class SecondChanceResponse(
     val page: Int = 1
 )
 
+// QA#77: the server sends new_count / called_count / booked_count / lost_count (phone.js).
+// The old fields (total, booked, recovery_rate_pct) were never sent, so everything showed 0.
 data class SecondChanceStats(
-    val total: Int = 0,
-    val booked: Int = 0,
+    val new_count: Int = 0,
     val called_count: Int = 0,
-    val recovery_rate_pct: Double? = null
-)
+    val booked_count: Int = 0,
+    val lost_count: Int = 0,
+) {
+    val total: Int get() = new_count + called_count + booked_count + lost_count
+    val booked: Int get() = booked_count
+    val recovery_rate_pct: Double? get() = if (total > 0) booked_count * 100.0 / total else null
+}
 
 data class JobPhoto(
     val id: Int = 0,

@@ -196,7 +196,7 @@ fun DashboardScreen(
             state.error != null -> ErrorView(state.error!!, onRetry = { vm.load() })
             else -> {
                 val r = state.report
-                val secondChance = r?.second_chance?.new_count ?: 0
+                val secondChance = r?.second_chance?.total ?: 0   // QA#78: server sends total (same as web)
 
                 val mapCtx = androidx.compose.ui.platform.LocalContext.current
                 val darkMap = MaterialTheme.colorScheme.background == Color(0xFF141419)
@@ -216,7 +216,7 @@ fun DashboardScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f))
                                 KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f))
-                                KpiTile("2nd Chance", "${r?.second_chance?.new_count ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f))
+                                KpiTile("2nd Chance", "${r?.second_chance?.total ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f))
                             }
                         }
                         Spacer(Modifier.height(10.dp))
