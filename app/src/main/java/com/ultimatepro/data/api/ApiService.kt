@@ -23,6 +23,10 @@ interface ApiService {
     @PUT("auth/me")
     suspend fun updateMe(@Body body: Map<String, @JvmSuppressWildcards String?>): Response<User>
 
+    // QA#126: leave or rejoin the team (login unchanged)
+    @PUT("auth/me/team")
+    suspend fun setMyTeam(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<User>
+
     @PUT("auth/change-password")
     suspend fun changePassword(@Body body: Map<String, String>): Response<Map<String, String>>
 
@@ -141,7 +145,7 @@ interface ApiService {
 
     // ── Users ─────────────────────────────────────────────────────────────
     @GET("users")
-    suspend fun getUsers(): Response<List<User>>
+    suspend fun getUsers(@Query("include_off_team") includeOffTeam: Boolean? = null): Response<List<User>>
 
     @GET("users/technicians")
     suspend fun getTechnicians(): Response<List<User>>

@@ -241,7 +241,11 @@ class CrmRepository @Inject constructor(
 
     // ── Users ─────────────────────────────────────────────────────────────
 
-    suspend fun getUsers()                                           = call { api.getUsers() }
+    suspend fun getUsers(includeOffTeam: Boolean = false)            = call { api.getUsers(if (includeOffTeam) true else null) }
+    suspend fun updateMyDetails(first: String, last: String, phone: String) =
+        call { api.updateMe(mapOf("first_name" to first, "last_name" to last.ifBlank { null }, "phone" to phone)) }
+    suspend fun getMe()                                              = call { api.getMe() }
+    suspend fun setOnTeam(onTeam: Boolean)                           = call { api.setMyTeam(mapOf("on_team" to onTeam)) }
     suspend fun getTechnicians()                                     = call { api.getTechnicians() }
     suspend fun createUser(data: Map<String, Any?>)                 = call { api.createUser(data) }
     suspend fun updateUser(id: String, data: Map<String, Any?>)     = call { api.updateUser(id, data) }

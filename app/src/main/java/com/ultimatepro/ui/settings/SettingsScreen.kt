@@ -84,6 +84,8 @@ fun SettingsScreen(
     networkIdVm: NetworkIdViewModel = hiltViewModel()
 ) {
     var showLogout by remember { mutableStateOf(false) }
+    var showMyAccount by remember { mutableStateOf(false) }   // QA#126
+    if (showMyAccount) MyAccountDialog(onDismiss = { showMyAccount = false })
     val scope = rememberCoroutineScope()
     val perms by authVm.permissions.collectAsState()   // Phase 3a: hide entries a user can't use
     val role by authVm.role.collectAsState()           // owner/admin backstop (canUi)
@@ -252,6 +254,7 @@ fun SettingsScreen(
             }
 
             Section("Account") {
+                Item("My Account", Icons.Default.AccountCircle, { showMyAccount = true })   // QA#126
                 Item("Sign Out",   Icons.Default.Logout, { showLogout = true }, tint = AppColors.Red)
             }
 

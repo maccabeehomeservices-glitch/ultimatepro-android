@@ -89,6 +89,7 @@ data class User(
     val country: String? = "US",
     // Pay
     val is_active: Boolean = true,
+    val on_team: Boolean = true,   // QA#126: false = removed themselves from the team (login stays)
     val hourly_rate: Double = 0.0,
     val commission_pct: Double = 0.0,
     val worker_type: String? = "employee",

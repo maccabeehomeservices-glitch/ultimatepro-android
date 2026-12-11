@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.User
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -46,6 +47,7 @@ data class TeamMembersState(
     val permSchema: PermSchema?   = null,
     val snack:      String?       = null,
     val snackError: Boolean       = false,
+    val meId:       String?       = null,   // QA#126: the signed-in user's own row
 )
 
 // Permission model fetched from GET /users/permission-schema (single source of truth).
@@ -92,8 +94,10 @@ class TeamMembersViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             _s.update { it.copy(loading = true) }
-            when (val r = repo.getUsers()) {
-                is Result.Success -> _s.update { it.copy(loading = false, users = r.data) }
+            val me = repo.getCurrentUser()?.id
+            // QA#126: include people who left the team so they show (marked) and can rejoin.
+            when (val r = repo.getUsers(includeOffTeam = true)) {
+                is Result.Success -> _s.update { it.copy(loading = false, users = r.data, meId = me) }
                 is Result.Error   -> _s.update { it.copy(loading = false, snack = "Failed to load", snackError = true) }
             }
         }
@@ -145,6 +149,16 @@ class TeamMembersViewModel @Inject constructor(
         }
     }
 
+    /** QA#126 (David's 78): leave or rejoin the team yourself; login unchanged. */
+    fun setOnTeam(onTeam: Boolean) {
+        viewModelScope.launch {
+            when (val r = repo.setOnTeam(onTeam)) {
+                is Result.Success -> { _s.update { it.copy(snack = if (onTeam) "You are back on the team" else "You left the team. Your login still works.", snackError = false) }; load() }
+                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+            }
+        }
+    }
+
     fun update(id: String, form: TeamMemberForm) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true) }
@@ -153,7 +167,7 @@ class TeamMembersViewModel @Inject constructor(
                 put("last_name",  form.lastName.trim())
                 put("email",      form.email.trim())
                 put("phone",      form.phone.trim().ifEmpty { null })
-                put("role",       form.role)
+                if (form.role != "owner") put("role", form.role)   // QA#126: owner edits own row; role stays
                 put("permissions", deltaPermissions(form.role, form.permissions).ifEmpty { null })
                 if (form.password.isNotEmpty()) put("password", form.password)
             }
@@ -212,6 +226,7 @@ fun TeamMembersScreen(
     var showAdd    by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<User?>(null) }
     var deleteTarget by remember { mutableStateOf<User?>(null) }
+    var leaveConfirm by remember { mutableStateOf(false) }   // QA#126
 
     LaunchedEffect(s.snack) {
         if (s.snack != null) {
@@ -289,9 +304,12 @@ fun TeamMembersScreen(
             items(s.users, key = { it.id }) { user ->
                 UserCard(
                     user        = user,
+                    isSelf      = user.id == s.meId,
                     onEdit      = { editTarget = user },
                     onDelete    = { deleteTarget = user },
-                    onReactivate = { vm.reactivate(user.id) }
+                    onReactivate = { vm.reactivate(user.id) },
+                    onLeave     = { leaveConfirm = true },
+                    onRejoin    = { vm.setOnTeam(true) },
                 )
             }
         }
@@ -338,6 +356,17 @@ fun TeamMembersScreen(
         )
     }
 
+    // Leave team confirm (QA#126)
+    if (leaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { leaveConfirm = false },
+            title = { Text("Leave the team?") },
+            text = { Text("You will no longer show as a team member or technician, and jobs can't be assigned to you. Your login, email, password and access stay the same. You can rejoin at any time.") },
+            confirmButton = { AppButton(onClick = { leaveConfirm = false; vm.setOnTeam(false) }, label = "Leave team", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { leaveConfirm = false }, label = "Cancel") },
+        )
+    }
+
     // Delete confirm
     deleteTarget?.let { user ->
         AlertDialog(
@@ -360,9 +389,12 @@ fun TeamMembersScreen(
 @Composable
 private fun UserCard(
     user: User,
+    isSelf: Boolean = false,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onReactivate: () -> Unit,
+    onLeave: () -> Unit = {},
+    onRejoin: () -> Unit = {},
 ) {
     val roleColor = when (user.role) {
         "owner"      -> AppColors.Purple
@@ -411,6 +443,15 @@ private fun UserCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
+                    if (!user.on_team) {   // QA#126
+                        Spacer(Modifier.width(4.dp))
+                        Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFFF3F4F6)) {
+                            Text("Not on team", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                    if (isSelf) { Spacer(Modifier.width(4.dp)); Text("(you)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 Text(user.email, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -427,7 +468,14 @@ private fun UserCard(
                 }
             }
 
-            if (user.role != "owner") {
+            if (isSelf) {
+                // QA#126: your own row (owner included): Edit, and Leave / Rejoin team.
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, "Edit my details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (user.on_team) AppButton(onClick = onLeave, label = "Leave")
+                else AppButton(onClick = onRejoin, label = "Rejoin")
+            } else if (user.role != "owner") {
                 if (!user.is_active) {
                     IconButton(onClick = onReactivate) {
                         Icon(Icons.Default.Refresh, "Reactivate", tint = AppColors.Blue)
