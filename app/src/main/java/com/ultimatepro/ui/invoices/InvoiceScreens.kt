@@ -114,6 +114,11 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     }
     fun removeTax(invId: String) = viewModelScope.launch { _taxBusy.value = true; applyTax(invId, null); _taxBusy.value = false }
     fun dismissTaxLookup() { _taxLookup.value = null }
+    private val _taxAreas = MutableStateFlow<List<com.ultimatepro.ui.settings.TaxRateOpt>>(emptyList()); val taxAreas = _taxAreas.asStateFlow()
+    fun loadTaxAreas() = viewModelScope.launch { (repo.getTaxSettings() as? Result.Success)?.let { _taxAreas.value = it.data.rates } }
+    fun applyArea(invId: String, name: String?, rate: Double, labor: Boolean) = viewModelScope.launch {
+        _taxBusy.value = true; applyTax(invId, mapOf("name" to name, "rate" to rate, "labor_taxable" to labor)); _taxBusy.value = false
+    }
 
     fun loadInv(id: String) { viewModelScope.launch { when (val r = repo.getInvoice(id)) { is Result.Success -> _sel.value = r.data; else -> {} } } }
     fun send(id: String, sms: Boolean = true, email: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList()) {
@@ -405,7 +410,18 @@ fun InvoiceDetailScreen(
                 }
             } },
             confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.setRateForCity(it, r) } } }, label = "Set tax rate",
-                enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = busy) },
+                enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = busy)
+                else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // no city: pick an existing area, or a rate for this invoice only
+                    val areas by vm.taxAreas.collectAsState()
+                    LaunchedEffect(Unit) { vm.loadTaxAreas() }
+                    areas.forEach { a -> AppButton(onClick = { inv?.id?.let { vm.applyArea(it, a.name, a.rate, a.laborTaxable) }; vm.dismissTaxLookup() },
+                        label = "${a.name}  ${com.ultimatepro.ui.settings.fmtRate(a.rate)}%", modifier = Modifier.fillMaxWidth()) }
+                    OutlinedTextField(rateText, { rateText = it }, label = { Text("Or a rate for this invoice only (%)") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.applyArea(it, null, r, false) } }; vm.dismissTaxLookup() },
+                        label = "Use this rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, modifier = Modifier.fillMaxWidth())
+                } },
             dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") })
     }
     val msg    by vm.message.collectAsState()

@@ -1483,7 +1483,16 @@ fun EstimateBuildScreen(
                         }
                     },
                     confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { vm.setRateForCity(it) } },
-                        label = "Set tax rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = st.taxBusy) },
+                        label = "Set tax rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = st.taxBusy)
+                        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // no city: pick an existing area, or a rate for this estimate only
+                            st.taxSettings.rates.forEach { r -> AppButton(onClick = { vm.setTaxArea(r.name, r.rate, r.laborTaxable); vm.dismissTaxLookup() },
+                                label = "${r.name}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%", modifier = Modifier.fillMaxWidth()) }
+                            OutlinedTextField(rateText, { rateText = it }, label = { Text("Or a rate for this estimate only (%)") }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                            AppButton(onClick = { rateText.toDoubleOrNull()?.let { vm.setTaxArea(null, it, st.taxSettings.laborTaxable); vm.dismissTaxLookup() } },
+                                label = "Use this rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, modifier = Modifier.fillMaxWidth())
+                        } },
                     dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") },
                 )
             }
