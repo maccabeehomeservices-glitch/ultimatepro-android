@@ -871,7 +871,7 @@ fun EstimateDetailScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text("Deposit Paid: ${formatMoney(depositDollarAmt)} ✓", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
-                                            e.deposit_collected_at?.let { Text("Collected on ${it.take(10)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                                            e.deposit_collected_at?.let { Text("Collected on ${com.ultimatepro.util.formatLocalInstant(it)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                                         }
                                     }
                                 }
@@ -909,7 +909,7 @@ fun EstimateDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Signed on ${e.customer_signature_date?.take(10) ?: ""}",
+                                Text("Signed on ${com.ultimatepro.util.formatLocalInstant(e.customer_signature_date)}",
                                     style = MaterialTheme.typography.bodySmall, color = AppColors.Green,
                                     fontWeight = FontWeight.Medium)
                             }

@@ -582,7 +582,7 @@ fun CustomerDetailScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(job.job_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(job.title, fontWeight = FontWeight.Medium, maxLines = 1)
-                                    job.scheduled_start?.take(10)?.let { d ->
+                                    job.scheduled_start?.let { com.ultimatepro.util.formatJobInstant(it, job.effective_timezone, "MMM d, yyyy") }?.let { d ->
                                         Text(d, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }

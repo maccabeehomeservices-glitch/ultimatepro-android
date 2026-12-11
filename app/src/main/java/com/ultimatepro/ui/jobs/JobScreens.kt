@@ -762,7 +762,7 @@ private fun isoDate(cal: Calendar): String =
     "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
 
 /** Returns (from, to) ISO 8601 bounds for a named range. Monday-Sunday week boundary. */
-private fun dateBoundsFor(
+internal fun dateBoundsFor(
     range: String,
     customFrom: String? = null,
     customTo: String? = null
@@ -1232,7 +1232,7 @@ private fun CustomDateRangeDialog(
     )
 
     if (pickerTarget != null) {
-        val state = rememberDatePickerState()
+        val state = rememberMondayDatePickerState()
         DatePickerDialog(
             onDismissRequest = { pickerTarget = null },
             confirmButton = {
@@ -1250,7 +1250,7 @@ private fun CustomDateRangeDialog(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { pickerTarget = null }) { Text("Cancel") } }
-        ) { DatePicker(state = state) }
+        ) { MondayDatePicker(state = state) }
     }
 }
 
@@ -1604,7 +1604,8 @@ fun JobDetailScreen(
                         onJob      = onLinkedJob,
                         onEstimate = onViewEstimate,
                         onInvoice  = onViewInvoice,
-                        onPhoto    = { url -> historyViewerUrl = url }
+                        onPhoto    = { url -> historyViewerUrl = url },
+                        zone       = job?.effective_timezone
                     )
                 }
                 2 -> {
@@ -2639,7 +2640,8 @@ private fun CustomerHistoryTab(
     onJob:      (String) -> Unit,
     onEstimate: (String) -> Unit,
     onInvoice:  (String) -> Unit,
-    onPhoto:    (String) -> Unit
+    onPhoto:    (String) -> Unit,
+    zone:       String? = null   // QA#106: history dates in the job's time zone, same as web
 ) {
     if (loading && history == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2675,7 +2677,7 @@ private fun CustomerHistoryTab(
                                     Text(it, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                job.scheduledStart?.take(10)?.let {
+                                job.scheduledStart?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2712,7 +2714,7 @@ private fun CustomerHistoryTab(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(est.estimateNumber, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                est.createdAt?.take(10)?.let {
+                                est.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2751,7 +2753,7 @@ private fun CustomerHistoryTab(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(inv.invoiceNumber, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                inv.createdAt?.take(10)?.let {
+                                inv.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2792,7 +2794,7 @@ private fun CustomerHistoryTab(
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = AppColors.Blue, fontWeight = FontWeight.SemiBold)
                                 }
-                                note.createdAt?.take(10)?.let {
+                                note.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -3438,7 +3440,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
-    val datePickerState = rememberDatePickerState()
+    val datePickerState = rememberMondayDatePickerState()
     val timePickerState = rememberTimePickerState(initialHour = 8, initialMinute = 0, is24Hour = false)
     val endTimePickerState = rememberTimePickerState(initialHour = 10, initialMinute = 0, is24Hour = false)
 
@@ -4138,7 +4140,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
         ) {
-            DatePicker(state = datePickerState)
+            MondayDatePicker(state = datePickerState)
         }
     }
 

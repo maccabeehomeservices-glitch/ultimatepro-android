@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.reports
 
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,7 +68,7 @@ fun TimesheetReportScreen(
 
     // DatePickerDialog — Start Date
     if (showStartPicker) {
-        val dpState = rememberDatePickerState(
+        val dpState = rememberMondayDatePickerState(
             initialSelectedDateMillis = runCatching {
                 sdf.parse(startDate)?.time
             }.getOrNull()
@@ -82,12 +84,12 @@ fun TimesheetReportScreen(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showStartPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = dpState) }
+        ) { MondayDatePicker(state = dpState) }
     }
 
     // DatePickerDialog — End Date
     if (showEndPicker) {
-        val dpState = rememberDatePickerState(
+        val dpState = rememberMondayDatePickerState(
             initialSelectedDateMillis = runCatching {
                 sdf.parse(endDate)?.time
             }.getOrNull()
@@ -103,7 +105,7 @@ fun TimesheetReportScreen(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showEndPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = dpState) }
+        ) { MondayDatePicker(state = dpState) }
     }
 
     Scaffold(
@@ -277,8 +279,8 @@ private fun TimesheetDetailRow(ts: Timesheet) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
-                val inTime  = ts.clockInAt.take(16).replace('T', ' ')
-                val outTime = ts.clockOutAt?.take(16)?.replace('T', ' ') ?: "—"
+                val inTime  = com.ultimatepro.util.formatLocalInstant(ts.clockInAt, "MMM d, h:mm a")
+                val outTime = ts.clockOutAt?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") } ?: "—"
                 Text("In:  $inTime", style = MaterialTheme.typography.labelSmall)
                 Text("Out: $outTime", style = MaterialTheme.typography.labelSmall)
                 ts.totalMinutes?.let {

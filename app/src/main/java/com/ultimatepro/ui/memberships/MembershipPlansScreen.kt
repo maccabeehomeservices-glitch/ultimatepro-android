@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.memberships
 
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -244,9 +246,9 @@ private fun AssignMembershipDialog(
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
     var showRenewalPicker by remember { mutableStateOf(false) }
-    val startPickerState = rememberDatePickerState()
-    val endPickerState = rememberDatePickerState()
-    val renewalPickerState = rememberDatePickerState()
+    val startPickerState = rememberMondayDatePickerState()
+    val endPickerState = rememberMondayDatePickerState()
+    val renewalPickerState = rememberMondayDatePickerState()
 
     LaunchedEffect(search) { onSearch(search) }
 
@@ -394,7 +396,7 @@ private fun AssignMembershipDialog(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showStartPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = startPickerState) }
+        ) { MondayDatePicker(state = startPickerState) }
     }
     if (showEndPicker) {
         DatePickerDialog(
@@ -406,7 +408,7 @@ private fun AssignMembershipDialog(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showEndPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = endPickerState) }
+        ) { MondayDatePicker(state = endPickerState) }
     }
     if (showRenewalPicker) {
         DatePickerDialog(
@@ -418,7 +420,7 @@ private fun AssignMembershipDialog(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showRenewalPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = renewalPickerState) }
+        ) { MondayDatePicker(state = renewalPickerState) }
     }
 }
 

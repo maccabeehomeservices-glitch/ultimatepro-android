@@ -418,7 +418,7 @@ fun InvoiceDetailScreen(
                     InfoRow(Icons.Default.Person, "Customer", i.customerName)
                     InfoRow(Icons.Default.Info, "Status", i.status.replaceFirstChar { it.uppercase() })
                     i.due_date?.let { InfoRow(Icons.Default.CalendarToday, "Due", formatDateOnly(it)) }
-                    if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.take(10) ?: "Yes")
+                    if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.let { com.ultimatepro.util.formatLocalInstant(it) } ?: "Yes")
                     i.payment_link?.let { InfoRow(Icons.Default.Link, "Payment Link", it) }
                 } }
                 // Services / Materials / Discounts / Others
@@ -477,7 +477,7 @@ fun InvoiceDetailScreen(
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
                                 Text("Deposit paid", color = AppColors.Green)
-                                i.deposit_paid_at?.let { Text("Paid on ${it.take(10)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                                i.deposit_paid_at?.let { Text("Paid on ${com.ultimatepro.util.formatLocalInstant(it)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                             }
                             Text("-${formatMoney(i.deposit_paid)}", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
                         }

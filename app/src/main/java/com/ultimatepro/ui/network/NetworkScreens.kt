@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.network
 
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import com.ultimatepro.util.asDouble
 import com.ultimatepro.util.asInt
 
@@ -626,7 +628,7 @@ fun NetworkDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically) {
                                 StatusChip(c.status)
                                 c.createdAt?.let {
-                                    Text("Since ${it.take(10)}",
+                                    Text("Since ${com.ultimatepro.util.formatLocalInstant(it)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -1042,8 +1044,8 @@ fun PartnerReportScreen(
     var showSend by remember { mutableStateOf(false) }
     var showFromPicker by remember { mutableStateOf(false) }
     var showToPicker   by remember { mutableStateOf(false) }
-    val fromPickerState = rememberDatePickerState()
-    val toPickerState   = rememberDatePickerState()
+    val fromPickerState = rememberMondayDatePickerState()
+    val toPickerState   = rememberMondayDatePickerState()
 
     LaunchedEffect(Unit) { vm.loadReport(connectionId) }
 
@@ -1249,7 +1251,7 @@ fun PartnerReportScreen(
                                     }
                                 }
                                 (job["completed_at"] as? String)?.let { at ->
-                                    Text("Completed: ${at.take(10)}",
+                                    Text("Completed: ${com.ultimatepro.util.formatLocalInstant(at)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -1298,7 +1300,7 @@ fun PartnerReportScreen(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showFromPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = fromPickerState) }
+        ) { MondayDatePicker(state = fromPickerState) }
     }
     if (showToPicker) {
         DatePickerDialog(
@@ -1310,7 +1312,7 @@ fun PartnerReportScreen(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showToPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = toPickerState) }
+        ) { MondayDatePicker(state = toPickerState) }
     }
 }
 

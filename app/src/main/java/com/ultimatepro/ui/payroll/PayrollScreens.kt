@@ -1088,7 +1088,7 @@ fun ActorReportScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(b["reason"]?.toString() ?: "", fontWeight = FontWeight.Medium)
-                                b["created_at"]?.toString()?.take(10)?.let {
+                                b["created_at"]?.toString()?.let { com.ultimatepro.util.formatLocalInstant(it, "yyyy-MM-dd") }?.let {
                                     Text(fmtReportDate(it), style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }

@@ -20,7 +20,13 @@ import javax.inject.Inject
 
 // QA#64: Android Payments now matches web: optional from/to date range, total collected for the
 // range, tap a payment to open its invoice, and paging (Load more, 50 at a time).
-// Default range unchanged (all dates) until David rules on QA#25.
+// QA#25 (David 2026-12-05): default = last 30 days, with quick chips Today, Yesterday, This Week,
+// Last Week, Last 30 Days, Custom (date range). Same ids and Monday-Sunday weeks as the Jobs chips
+// (dateBoundsFor in JobScreens.kt) and web Payments.jsx.
+val PAY_CHIPS = listOf("today" to "Today", "yesterday" to "Yesterday", "this_week" to "This Week",
+    "last_week" to "Last Week", "last_30d" to "Last 30 Days", "custom" to "Custom")
+private fun chipDates(id: String): Pair<String?, String?> =
+    com.ultimatepro.ui.jobs.dateBoundsFor(id).let { (f, t) -> f?.take(10) to t?.take(10) }
 data class PaymentsUi(
     val payments: List<Payment> = emptyList(),
     val loading: Boolean = true,
@@ -28,8 +34,9 @@ data class PaymentsUi(
     val page: Int = 1,
     val totalCount: Int = 0,
     val totalCollected: Double = 0.0,
-    val from: String? = null,
-    val to: String? = null,
+    val range: String = "last_30d",
+    val from: String? = chipDates("last_30d").first,
+    val to: String? = chipDates("last_30d").second,
     val error: String? = null,
 )
 
@@ -38,7 +45,11 @@ class PaymentsViewModel @Inject constructor(private val repo: CrmRepository) : V
     private val _s = MutableStateFlow(PaymentsUi()); val state = _s.asStateFlow()
     init { load() }
 
-    fun setRange(from: String?, to: String?) { _s.update { it.copy(from = from, to = to) }; load() }
+    fun setRange(from: String?, to: String?) { _s.update { it.copy(range = "custom", from = from, to = to) }; load() }
+    fun pickChip(id: String) {
+        if (id == "custom") { _s.update { it.copy(range = "custom") }; return }
+        val (f, t) = chipDates(id); _s.update { it.copy(range = id, from = f, to = t) }; load()
+    }
 
     fun load() = fetch(page = 1)
     fun loadMore() { val st = _s.value; if (!st.loadingMore && st.payments.size < st.totalCount) fetch(st.page + 1) }
@@ -86,11 +97,16 @@ fun PaymentsScreen(onBack: () -> Unit, onInvoice: (String) -> Unit = {}, vm: Pay
 
     Scaffold(topBar = { Column { TopAppBar(title = { Text("Payments", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } }); ShineHairline() } }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            // Date range
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Quick range chips (QA#25), then From/To only for Custom
+            androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(PAY_CHIPS) { (key, label) ->
+                    FilterChip(selected = st.range == key, onClick = { vm.pickChip(key) }, label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AppColors.Blue, selectedLabelColor = androidx.compose.ui.graphics.Color.White))
+                }
+            }
+            if (st.range == "custom") Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AppButton(onClick = { pickFrom = true }, label = st.from?.let { com.ultimatepro.util.formatDateOnly(it) } ?: "From", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
                 AppButton(onClick = { pickTo = true }, label = st.to?.let { com.ultimatepro.util.formatDateOnly(it) } ?: "To", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
-                if (st.from != null || st.to != null) IconButton(onClick = { vm.setRange(null, null) }) { Icon(Icons.Default.Close, "Clear dates") }
             }
             // Total collected (same card as web)
             if (!st.loading) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = RoundedCornerShape(12.dp)) {
@@ -129,15 +145,15 @@ fun PaymentsScreen(onBack: () -> Unit, onInvoice: (String) -> Unit = {}, vm: Pay
     }
 
     if (pickFrom) {
-        val ps = rememberDatePickerState()
+        val ps = rememberMondayDatePickerState()
         DatePickerDialog(onDismissRequest = { pickFrom = false },
             confirmButton = { TextButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(millisToIso(it), st.to) }; pickFrom = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pickFrom = false }) { Text("Cancel") } }) { DatePicker(state = ps) }
+            dismissButton = { TextButton(onClick = { pickFrom = false }) { Text("Cancel") } }) { MondayDatePicker(state = ps) }
     }
     if (pickTo) {
-        val ps = rememberDatePickerState()
+        val ps = rememberMondayDatePickerState()
         DatePickerDialog(onDismissRequest = { pickTo = false },
             confirmButton = { TextButton(onClick = { ps.selectedDateMillis?.let { vm.setRange(st.from, millisToIso(it)) }; pickTo = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pickTo = false }) { Text("Cancel") } }) { DatePicker(state = ps) }
+            dismissButton = { TextButton(onClick = { pickTo = false }) { Text("Cancel") } }) { MondayDatePicker(state = ps) }
     }
 }

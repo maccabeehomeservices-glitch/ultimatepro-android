@@ -32,3 +32,9 @@ fun formatJobInstant(iso: String?, tz: String?, pattern: String): String {
         }
     }
 }
+
+// QA#79: stored timestamps (created_at, call_date, signed/paid/collected dates) are UTC
+// instants. Slicing the raw string (take(10) / take(16)) showed the UTC date and time, a day
+// ahead in the evening. Show them in the phone's own zone instead, like the web does.
+fun formatLocalInstant(iso: String?, pattern: String = "MMM d, yyyy"): String =
+    if (iso.isNullOrBlank()) "" else formatJobInstant(iso, java.util.TimeZone.getDefault().id, pattern)

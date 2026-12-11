@@ -736,7 +736,7 @@ private fun RestockRequestCard(request: RestockRequest, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(request.truckName ?: "Unknown truck", fontWeight = FontWeight.SemiBold)
                 request.requestedByName?.let { Text("By: $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                request.createdAt?.take(10)?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                request.createdAt?.let { com.ultimatepro.util.formatLocalInstant(it) }?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text("${request.items.size} item${if (request.items.size != 1) "s" else ""}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             StatusBadge(request.status.replaceFirstChar { it.uppercase() }, statusColor, small = true)
@@ -799,10 +799,10 @@ fun RestockRequestDetailScreen(
                 Spacer(Modifier.height(8.dp))
                 request.truckName?.let { Text("Truck: $it", fontWeight = FontWeight.Medium) }
                 request.requestedByName?.let { Text("Requested by: $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                request.createdAt?.take(10)?.let { Text("Date: $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                request.createdAt?.let { com.ultimatepro.util.formatLocalInstant(it) }?.let { Text("Date: $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 request.notes?.let { Text("Notes: $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (request.status == "fulfilled") {
-                    request.fulfilledAt?.take(10)?.let { Text("Fulfilled: $it", fontSize = 13.sp, color = AppColors.Green) }
+                    request.fulfilledAt?.let { com.ultimatepro.util.formatLocalInstant(it) }?.let { Text("Fulfilled: $it", fontSize = 13.sp, color = AppColors.Green) }
                 }
             }
 

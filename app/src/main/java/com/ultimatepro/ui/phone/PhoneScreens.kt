@@ -306,7 +306,7 @@ private fun CallLogTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             call.disposition?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                         }
-                        call.created_at?.take(10)?.let {
+                        call.created_at?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -488,7 +488,7 @@ private fun SecondChanceCard(
                 }
                 StatusBadge(lead.reason.replace("_", " ").replaceFirstChar { it.uppercase() }, reasonColor, small = true)
             }
-            lead.call_date?.take(10)?.let {
+            lead.call_date?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") }?.let {
                 Spacer(Modifier.height(4.dp))
                 Text("Call on $it", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -831,7 +831,7 @@ private fun SmsBubble(msg: SmsMessage) {
                 )
             }
             Text(
-                text  = msg.createdAt.take(16).replace('T', ' '),
+                text  = com.ultimatepro.util.formatLocalInstant(msg.createdAt, "MMM d, h:mm a"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
