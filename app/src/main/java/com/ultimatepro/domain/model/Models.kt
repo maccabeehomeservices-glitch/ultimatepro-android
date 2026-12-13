@@ -3,6 +3,7 @@ package com.ultimatepro.domain.model
 import android.os.Parcelable
 import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
+import kotlinx.parcelize.RawValue
 
 // ─── Auth ─────────────────────────────────────────────────────────────────
 
@@ -27,22 +28,38 @@ data class AuthResponse(
     val refresh_token: String,
     val user: User,
     val company: Company,
-    // Resolved per-section permission levels (Phase 3a-0). null on older responses.
-    val permissions_resolved: Map<String, String>? = null
+    // Resolved package: section levels + a nested `toggles` object (permissions build).
+    // Read with flattenPerms() so the rest of the app keeps a flat Map<String, String>.
+    val permissions_resolved: Map<String, Any?>? = null
 )
 
-// Permission RANK + check, mirroring backend utils/permissions.js. Phase 3a-0:
-// available for UI gating; nothing is hidden yet.
+// Permission RANK + check, mirroring backend utils/permissions.js (the server enforces the same
+// model; screens hide what it refuses).
 val PERMISSION_RANK = mapOf("none" to 0, "view" to 1, "edit_self" to 2, "full" to 3)
 fun canPermission(perms: Map<String, String>?, section: String, level: String): Boolean =
     (PERMISSION_RANK[perms?.get(section)] ?: 0) >= (PERMISSION_RANK[level] ?: 0)
 
-// UI gate with an owner/admin backstop (Phase 3a fix). owner/admin are always full
-// (matches web + server templates), so an empty/stale perms map never blanks their
-// nav. NON-owner roles fall through to the rank check — the backstop is owner/admin
-// ONLY, it does NOT grant other roles full access.
+// UI gate (permissions build): follows the saved package for every role, like the web. Owner
+// stays safe because the server always resolves the owner package to everything. Only the
+// owner keeps a backstop for an empty map (old session before /me refreshes).
 fun canUi(role: String?, perms: Map<String, String>?, section: String, level: String): Boolean =
-    role == "owner" || role == "admin" || canPermission(perms, section, level)
+    (role == "owner" && perms.isNullOrEmpty()) || canPermission(perms, section, level)
+
+// On/off switches live in the flat map as "toggle:<key>" -> "true"/"false".
+fun canDo(perms: Map<String, String>?, key: String): Boolean = perms?.get("toggle:$key") == "true"
+fun canPartners(perms: Map<String, String>?): Boolean =
+    listOf("partners_send", "partners_manage", "partners_settle").any { canDo(perms, it) }
+
+// Server permissions_resolved ({ jobs: "full", ..., toggles: { refunds: true } }) -> flat map.
+fun flattenPerms(raw: Map<*, *>?): Map<String, String> {
+    if (raw == null) return emptyMap()
+    val out = mutableMapOf<String, String>()
+    raw.forEach { (k, v) ->
+        if (k == "toggles" && v is Map<*, *>) v.forEach { (tk, tv) -> out["toggle:$tk"] = (tv == true || tv == "true").toString() }
+        else if (k != null && v != null && v !is Map<*, *>) out[k.toString()] = v.toString()
+    }
+    return out
+}
 
 // ─── Company ──────────────────────────────────────────────────────────────
 
@@ -100,8 +117,11 @@ data class User(
     val emergency_name: String? = null,
     val emergency_phone: String? = null,
     val internal_notes: String? = null,      // QA#44 (server column 0045)
-    // Granular permissions overrides (Phase 1: stored; null = use role template).
-    val permissions: Map<String, String>? = null,
+    // Package overrides (sections + nested toggles); null = the role package as is.
+    val permissions: @RawValue Map<String, Any?>? = null,
+    val custom_role_id: String? = null,       // permissions build: saved role (e.g. Senior tech)
+    val custom_role_name: String? = null,
+    val invite_pending: Boolean = false,      // login invite emailed, password not set yet
     val last_login: String? = null,
     val created_at: String? = null
 ) : Parcelable {
@@ -205,10 +225,32 @@ data class RosterTech(
     val commission_pct: Double = 0.0,
     val cc_fee_pct: Double = 0.0,
     val is_active: Boolean = true,
-    val created_at: String? = null
+    val created_at: String? = null,
+    // Permissions build: how jobs reach him and what his private job link may do.
+    val notify_method: String = "sms",          // sms | email | both
+    val offer_mode: String = "accept_first",    // accept_first | auto_accept
+    val link_perms: @RawValue Map<String, Any?>? = null,
+    val map_color: String? = null,
 ) : Parcelable
 
 // ─── Job ──────────────────────────────────────────────────────────────────
+
+@Parcelize
+data class JobOffer(
+    val id: String = "",
+    val status: String = "",            // sent | accepted | rejected | expired | cancelled
+    val auto_accepted: Boolean = false,
+    val tech_name: String? = null,
+    val sent_at: String? = null,
+    val responded_at: String? = null,
+) : Parcelable
+
+@Parcelize
+data class JobLinkInfo(
+    val active: Boolean = false,
+    val last_used_at: String? = null,
+    val url: String? = null,
+) : Parcelable
 
 @Parcelize
 data class Job(
@@ -234,6 +276,9 @@ data class Job(
     val lng: Double? = null,
     val job_timezone: String? = null,
     val effective_timezone: String? = null,
+    // Permissions build: roster tech offer status + his private job link (office view).
+    val latest_offer: JobOffer? = null,
+    val job_link: JobLinkInfo? = null,
     val tags: List<String> = emptyList(),
     val notes: String? = null,
     val internal_notes: String? = null,
@@ -640,7 +685,9 @@ data class DashboardResponse(
     val jobs: DashboardKpis? = null,
     val calls: DashboardKpis? = null,
     val second_chance: DashboardKpis? = null,
-    val top_techs: List<User> = emptyList()
+    val top_techs: List<User>? = emptyList(),
+    // Permissions build: true when the viewer's Money reports switch is off (revenue comes back null).
+    val money_hidden: Boolean = false,
 )
 
 // ─── GPS ─────────────────────────────────────────────────────────────────

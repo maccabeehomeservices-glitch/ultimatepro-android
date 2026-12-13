@@ -148,7 +148,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                             IconButton(onClick={vm.exportEarnings(context)},modifier=Modifier.size(32.dp)){Icon(Icons.Default.Download,"Export CSV",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                         }
                         Spacer(Modifier.height(8.dp))
-                        r.top_techs.forEachIndexed{i,t->
+                        r.top_techs?.forEachIndexed{i,t->
                             Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
                                 Text("${i+1}.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.width(20.dp))
                                 val c=try{androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(t.color))} catch(e:Exception){AppColors.Blue}

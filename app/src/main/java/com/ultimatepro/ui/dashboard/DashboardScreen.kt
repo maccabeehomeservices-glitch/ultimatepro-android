@@ -210,7 +210,7 @@ fun DashboardScreen(
                         // ── Stat cards — slim, 3-across (2 rows of 3) ─────
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiTile("Revenue", formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f))
+                                KpiTile("Revenue", if (r?.money_hidden == true) "Hidden" else formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f))
                                 KpiTile("Jobs Today", "${r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f))
                                 KpiTile("Completed", "${r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f))
                             }

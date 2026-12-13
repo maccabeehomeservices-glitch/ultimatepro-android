@@ -364,11 +364,15 @@ fun App(
             composable(Route.MEMBERSHIP_PLANS) {
                 com.ultimatepro.ui.memberships.MembershipPlansScreen(onBack = { navController.popBackStack() })
             }
-            composable(Route.ROSTER_TECHS) {
-                RosterTechsScreen(onBack = { navController.popBackStack() })
+            composable(
+                Route.ROSTER_TECHS + "?new={new}",
+                arguments = listOf(androidx.navigation.navArgument("new") { type = androidx.navigation.NavType.BoolType; defaultValue = false })
+            ) { entry ->
+                RosterTechsScreen(onBack = { navController.popBackStack() }, startAdd = entry.arguments?.getBoolean("new") == true)
             }
             composable(Route.TEAM_MEMBERS) {
-                TeamMembersScreen(onBack = { navController.popBackStack() })
+                TeamMembersScreen(onBack = { navController.popBackStack() },
+                    onAddRosterTech = { navController.navigate(Route.ROSTER_TECHS + "?new=true") })
             }
             composable(Route.CUSTOM_FIELDS) {
                 CustomFieldsScreen(onBack = { navController.popBackStack() })

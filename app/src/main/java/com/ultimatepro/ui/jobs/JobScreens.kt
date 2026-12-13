@@ -80,6 +80,8 @@ import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import coil.compose.AsyncImage
 import com.ultimatepro.domain.model.ContractorConnection
+import com.ultimatepro.domain.model.JobOffer
+import com.ultimatepro.domain.model.JobLinkInfo
 import com.ultimatepro.domain.model.CustomerHistory
 import com.ultimatepro.domain.model.DuplicateCustomerInfo
 import com.ultimatepro.domain.model.EstimateSummary
@@ -154,6 +156,8 @@ data class JobsState(
     val customerHistory:    CustomerHistory? = null,
     val historyLoading:     Boolean         = false,
     val currentUserRole:    String?         = null,
+    val perms:              Map<String, String> = emptyMap(),   // permissions build (flat, incl. toggle:*)
+    val jobEvents:          List<Map<String, Any?>>? = null,
     val sendToRecipients:   List<SendToRecipient> = emptyList(),
     val sendToLoading:      Boolean         = false,
     val sendToMsg:          String?         = null,
@@ -247,8 +251,11 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch {
             val r = repo.getJob(id)
             val user = repo.getCurrentUser()
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
             _s.update { it.copy(
                 selected        = (r as? Result.Success)?.data,
+                perms           = perms,
+                jobEvents       = null,
                 currentUserRole = user?.role,
                 currentUser     = user,
                 // Reset history when loading a new job
@@ -258,6 +265,36 @@ class JobViewModel @Inject constructor(
             loadPhotos(id)
             loadCompletion(id)
             loadParts(id)
+        }
+    }
+
+    // Permissions build: refresh only the job (offer status) without resetting the screen.
+    fun refreshJob(id: String) {
+        viewModelScope.launch {
+            val r = repo.getJob(id)
+            if (r is Result.Success) _s.update { it.copy(selected = r.data) }
+        }
+    }
+    fun loadJobEvents(id: String) {
+        viewModelScope.launch {
+            val r = repo.getJobEvents(id)
+            _s.update { it.copy(jobEvents = (r as? Result.Success)?.data ?: emptyList()) }
+        }
+    }
+    fun resendJobLink(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.resendJobLink(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = "Sent again") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+    fun revokeJobLink(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.revokeJobLink(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = "Job link turned off") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
         }
     }
 
@@ -673,8 +710,9 @@ class JobViewModel @Inject constructor(
             }
             roster.forEach { recipients.add(SendToRecipient(it.id, it.name, "roster_tech", it.phone, it.email)) }
 
-            // 4. Active network partners
-            val connR = repo.getActiveConnectionsSimple()
+            // 4. Active network partners (permissions build: only with the "Send jobs to partners" switch;
+            //    a 403 from the server just leaves partners out).
+            val connR = if (com.ultimatepro.domain.model.canDo(_s.value.perms, "partners_send")) repo.getActiveConnectionsSimple() else null
             if (connR is Result.Success) {
                 connR.data.forEach { conn -> recipients.add(SendToRecipient(conn.partnerId, conn.partnerName, "partner")) }
             }
@@ -1563,18 +1601,28 @@ fun JobDetailScreen(
         if (job == null) { LoadingView(); return@Scaffold }
         val sc = AppColors.jobStatus(job.status)
 
-        // Permission check for History tab
+        // History gate (permissions build; mirrors web JobDetail.jsx): by the person's switches, not
+        // the role name. Own-jobs people also honour the per-job view_history switch.
         val currentRole    = state.currentUserRole ?: "technician"
-        val isTech         = currentRole !in listOf("owner", "admin", "manager")
-        val canViewHistory = !isTech || job.tech_permissions["view_history"] != false
+        val perms          = state.perms
+        val isTech         = !com.ultimatepro.domain.model.canPermission(perms, "jobs", "full")
+        val jobHistOk      = !isTech || job.tech_permissions["view_history"] != false
+        val canCustHistory = com.ultimatepro.domain.model.canDo(perms, "customer_history") && jobHistOk
+        val canJobHistory  = com.ultimatepro.domain.model.canDo(perms, "job_history") && jobHistOk
+        val canViewHistory = canCustHistory || canJobHistory
+        // While a roster tech offer waits for an answer, refresh every 10 s (Accepted / Rejected shows on its own).
+        LaunchedEffect(job.latest_offer?.status) {
+            while (job.latest_offer?.status == "sent") { kotlinx.coroutines.delay(10_000); vm.refreshJob(jobId) }
+        }
 
         val smsState by smsVm.state.collectAsState()
 
         // Trigger history/messages load when tab changes
         LaunchedEffect(selectedTab) {
             when (selectedTab) {
-                1 -> if (state.customerHistory == null && !state.historyLoading) {
-                    vm.loadCustomerHistory(job.customer_id, jobId)
+                1 -> {
+                    if (canCustHistory && state.customerHistory == null && !state.historyLoading) vm.loadCustomerHistory(job.customer_id, jobId)
+                    if (canJobHistory && state.jobEvents == null) vm.loadJobEvents(jobId)
                 }
                 2 -> smsVm.loadJobMessages(jobId)
             }
@@ -1598,8 +1646,9 @@ fun JobDetailScreen(
             }
 
             when (selectedTab) {
-                1 -> if (canViewHistory) {
-                    CustomerHistoryTab(
+                1 -> if (canViewHistory) Column {
+                    if (canJobHistory) JobEventsCard(state.jobEvents)
+                    if (canCustHistory) CustomerHistoryTab(
                         history    = state.customerHistory,
                         loading    = state.historyLoading,
                         onJob      = onLinkedJob,
@@ -1636,7 +1685,8 @@ fun JobDetailScreen(
             // release button; everyone else sees it as informational.
             if (job.review_status == "pending_review") {
                 item {
-                    val canApproveEarnings = currentRole in listOf("owner", "admin")
+                    val canApproveEarnings = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
+                        com.ultimatepro.domain.model.canDo(perms, "approve_payout")
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         color = AppColors.Orange.copy(alpha = 0.12f),
@@ -1899,6 +1949,10 @@ fun JobDetailScreen(
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
+                }
+                job.latest_offer?.let { offer ->
+                    OfferLine(offer, job.job_link, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
+                        onResend = { vm.resendJobLink(jobId) }, onRevoke = { vm.revokeJobLink(jobId) })
                 }
             } }
             item { CRMCard {
@@ -2559,7 +2613,7 @@ fun JobDetailScreen(
                 // QA#41 (David 2026-12-05: match web): the server now applies this partner's
                 // setup-screen toggles; send the same conservative set web sends.
                 val perms = mapOf(
-                    "collect_payments" to true, "add_notes" to true, "take_photos" to true,
+                    "collect_payments" to true, "add_notes" to true, "take_photos" to true, "add_parts" to false,
                     "edit_details" to false, "cancel_job" to false, "view_history" to true
                 )
                 vm.sendJobToPartner(jobId, partnerId, perms)
@@ -4607,6 +4661,84 @@ fun PlacesAddressField(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ─── Permissions build: roster tech offer status + job history (mirrors web components/JobOffer.jsx) ───
+
+private fun offerWhen(iso: String?): String = try {
+    if (iso.isNullOrBlank()) "" else java.time.OffsetDateTime.parse(iso)
+        .atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a"))
+} catch (e: Exception) { "" }
+
+@Composable
+private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, onResend: () -> Unit, onRevoke: () -> Unit) {
+    val name = offer.tech_name ?: "Technician"
+    val (text, color) = when (offer.status) {
+        "sent"      -> "Offer sent to $name, waiting" to MaterialTheme.colorScheme.onSurfaceVariant
+        "accepted"  -> "✓ Accepted by $name" + (if (offer.auto_accepted) " (auto-accept)" else "") to AppColors.Green
+        "rejected"  -> "Rejected by $name" to AppColors.Red
+        "expired"   -> "No answer from $name, offer expired" to AppColors.Red
+        "cancelled" -> "Offer to $name cancelled" to MaterialTheme.colorScheme.onSurfaceVariant
+        "failed"    -> "✕ Could not reach $name: check the tech's phone or email, then send again" to AppColors.Red
+        else        -> offer.status to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, color = color, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(offerWhen(offer.responded_at ?: offer.sent_at), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (offer.status == "accepted" && link?.active == true) {
+            Text("Job link active" + (link.last_used_at?.let { ", last opened ${offerWhen(it)}" } ?: ", not opened yet"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (canManage) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                if (offer.status !in listOf("rejected", "expired", "cancelled"))
+                    AppButton(onClick = onResend, label = if (offer.status == "sent") "Send offer again" else "Send job text again")
+                if (offer.status == "accepted" && link?.active == true) AppButton(onClick = onRevoke, label = "Turn off job link")
+            }
+        }
+    }
+}
+
+private val EVENT_KIND = mapOf(
+    "offer_sent" to "Offer sent", "offer_accepted" to "Accepted", "offer_rejected" to "Rejected", "offer_expired" to "Offer expired", "offer_failed" to "Offer not delivered",
+    "link_action" to "Through job link", "link_revoked" to "Job link turned off", "edit" to "Edited", "status" to "Status",
+)
+
+@Composable
+private fun JobEventsCard(events: List<Map<String, Any?>>?) {
+    CRMCard {
+        Text("Job history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        when {
+            events == null -> CircularProgressIndicator(Modifier.size(20.dp))
+            events.isEmpty() -> Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> events.forEach { e ->
+                val kind = e["kind"]?.toString() ?: ""
+                val detail = e["detail"] as? Map<*, *>
+                val desc = when {
+                    kind == "edit" && e["field"] != null -> "${e["field"].toString().replace('_', ' ')}: ${e["old_value"] ?: "empty"} → ${e["new_value"] ?: "empty"}"
+                    kind == "link_action" -> "${detail?.get("method") ?: ""} ${detail?.get("path") ?: ""}".trim()
+                    kind == "offer_accepted" && detail?.get("auto") == true -> "Auto-accept"
+                    detail?.get("channel") != null -> "by ${detail["channel"]}"
+                    detail?.get("via") != null -> "by ${detail["via"]}"
+                    else -> ""
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row {
+                        Text(EVENT_KIND[kind] ?: kind, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(offerWhen(e["created_at"]?.toString()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(listOfNotNull(e["actor"]?.toString(), desc.ifBlank { null }).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

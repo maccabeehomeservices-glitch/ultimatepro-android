@@ -144,6 +144,8 @@ fun SettingsScreen(
                     description = "Name, logo, contact info, address")
                 Item("Price Book", Icons.Default.MenuBook,      onPricebook,
                     description = "Manage services, materials, and pricing")
+                // Permissions build: the Network screen needs a Partners switch (server enforces the same).
+                if (com.ultimatepro.domain.model.canPartners(perms))
                 Item("My Network", Icons.Default.People,        onNetwork,
                     description = "Connect with contractors, share jobs, split revenue")
                 if (canUi(role, perms,"job_sources_commissions", "view"))

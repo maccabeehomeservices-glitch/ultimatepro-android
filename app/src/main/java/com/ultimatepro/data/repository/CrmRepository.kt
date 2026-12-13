@@ -127,7 +127,7 @@ class CrmRepository @Inject constructor(
     // Resolved per-section permission levels from /me (live refresh, e.g. Option B).
     suspend fun getMyPermissions(): Map<String, String> =
         when (val r = call { api.getMe() }) {
-            is Result.Success -> { @Suppress("UNCHECKED_CAST") ((r.data["permissions_resolved"] as? Map<String, String>) ?: emptyMap()) }
+            is Result.Success -> com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>)
             is Result.Error   -> emptyMap()
         }
 
@@ -149,7 +149,7 @@ class CrmRepository @Inject constructor(
             r.token, r.refresh_token,
             gson.toJson(r.user), gson.toJson(r.company),
             r.user.role, r.user.company_id, r.user.id,
-            gson.toJson(r.permissions_resolved ?: emptyMap<String, String>())
+            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved))
         )
     }
 
@@ -258,6 +258,12 @@ class CrmRepository @Inject constructor(
     suspend fun updateUser(id: String, data: Map<String, Any?>)     = call { api.updateUser(id, data) }
     suspend fun deleteUser(id: String)                              = call { api.deleteUser(id) }
     suspend fun reactivateUser(id: String)                          = call { api.reactivateUser(id) }
+    suspend fun resendInvite(id: String)                            = call { api.resendInvite(id) }
+    suspend fun createCustomRole(data: Map<String, Any?>)           = call { api.createCustomRole(data) }
+    suspend fun deleteCustomRole(id: String)                        = call { api.deleteCustomRole(id) }
+    suspend fun resendJobLink(jobId: String)                        = call { api.resendJobLink(jobId) }
+    suspend fun revokeJobLink(jobId: String)                        = call { api.revokeJobLink(jobId) }
+    suspend fun getJobEvents(jobId: String)                         = call { api.getJobEvents(jobId) }
 
     // ── Customers ─────────────────────────────────────────────────────────
 

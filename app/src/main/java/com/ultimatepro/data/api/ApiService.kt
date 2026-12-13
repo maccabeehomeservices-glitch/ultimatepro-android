@@ -178,6 +178,25 @@ interface ApiService {
     @PUT("users/{id}/reactivate")
     suspend fun reactivateUser(@Path("id") id: String): Response<User>
 
+    // Permissions build: login invite, saved custom roles, roster tech offer + job link, job history.
+    @POST("users/{id}/invite")
+    suspend fun resendInvite(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("users/custom-roles")
+    suspend fun createCustomRole(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @DELETE("users/custom-roles/{id}")
+    suspend fun deleteCustomRole(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/link/resend")
+    suspend fun resendJobLink(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/link/revoke")
+    suspend fun revokeJobLink(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("jobs/{id}/events")
+    suspend fun getJobEvents(@Path("id") id: String): Response<List<Map<String, Any?>>>
+
     // ── Customers ─────────────────────────────────────────────────────────
     @GET("customers")
     suspend fun getCustomers(

@@ -2,6 +2,7 @@ package com.ultimatepro.ui.settings
 
 import com.ultimatepro.ui.common.AppButton
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,16 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // ── ViewModel ──────────────────────────────────────────────────────────────
+// Permissions build (David, 2026-12-13): a roster technician has no login. His dialog sets how jobs
+// reach him (text, email, both), Accept/Reject first or auto-accept, his job link extras and map
+// color. Same as web (web/src/pages/settings/RosterTechs.jsx).
+data class RosterTechForm(
+    val name: String, val phone: String, val email: String, val commissionPct: Double, val ccFeePct: Double,
+    val notifyMethod: String, val offerMode: String, val linkPerms: Map<String, Boolean>, val mapColor: String,
+)
+
 data class RosterTechsState(
+    val canEdit: Boolean = false,
     val techs:   List<RosterTech> = emptyList(),
     val loading: Boolean           = true,
     val error:   String?           = null,
@@ -51,22 +61,27 @@ class RosterTechsViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             _s.update { it.copy(loading = true, error = null) }
+            val canEdit = com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }, "invite_team")
             when (val r = repo.getRosterTechs()) {
-                is Result.Success -> _s.update { it.copy(techs = r.data, loading = false) }
+                is Result.Success -> _s.update { it.copy(techs = r.data, loading = false, canEdit = canEdit) }
                 is Result.Error   -> _s.update { it.copy(error = r.message, loading = false) }
             }
         }
     }
 
-    fun save(id: String?, name: String, phone: String, email: String, commissionPct: Double, ccFeePct: Double, onDone: () -> Unit) {
+    fun save(id: String?, f: RosterTechForm, onDone: () -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true) }
             val data = buildMap<String, Any?> {
-                put("name",           name)
-                put("phone",          phone.ifBlank { null })
-                put("email",          email.ifBlank { null })
-                put("commission_pct", commissionPct)
-                put("cc_fee_pct",     ccFeePct)
+                put("name",           f.name)
+                put("phone",          f.phone.ifBlank { null })
+                put("email",          f.email.ifBlank { null })
+                put("commission_pct", f.commissionPct)
+                put("cc_fee_pct",     f.ccFeePct)
+                put("notify_method",  f.notifyMethod)
+                put("offer_mode",     f.offerMode)
+                put("link_perms",     f.linkPerms)
+                put("map_color",      f.mapColor)
             }
             val r = if (id == null) repo.createRosterTech(data)
                     else           repo.updateRosterTech(id, data)
@@ -92,12 +107,17 @@ class RosterTechsViewModel @Inject constructor(
 @Composable
 fun RosterTechsScreen(
     onBack: () -> Unit,
+    startAdd: Boolean = false,   // Team screen → Add → Roster technician
     vm: RosterTechsViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsState()
     var showForm      by remember { mutableStateOf(false) }
     var editingTech   by remember { mutableStateOf<RosterTech?>(null) }
     var confirmDelete by remember { mutableStateOf<RosterTech?>(null) }
+    var startedAdd    by remember { mutableStateOf(false) }
+    LaunchedEffect(state.loading, state.canEdit) {
+        if (startAdd && !startedAdd && !state.loading && state.canEdit) { startedAdd = true; editingTech = null; showForm = true }
+    }
 
     Scaffold(
         topBar = {
@@ -112,7 +132,7 @@ fun RosterTechsScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(
+            if (state.canEdit) FloatingActionButton(
                 onClick = { editingTech = null; showForm = true },
                 containerColor = AppColors.Blue
             ) {
@@ -159,6 +179,9 @@ fun RosterTechsScreen(
                                     Text(tech.email, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                Text("Jobs by " + mapOf("sms" to "text", "email" to "email", "both" to "text and email")[tech.notify_method].orEmpty() +
+                                    " · " + (if (tech.offer_mode == "auto_accept") "Auto-accept jobs" else "Jobs need Accept/Reject first"),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (tech.commission_pct > 0 || tech.cc_fee_pct > 0) {
                                     Text(
                                         buildString {
@@ -171,7 +194,7 @@ fun RosterTechsScreen(
                                     )
                                 }
                             }
-                            Row {
+                            if (state.canEdit) Row {
                                 IconButton(onClick = { editingTech = tech; showForm = true }) {
                                     Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -199,9 +222,7 @@ fun RosterTechsScreen(
         TechFormDialog(
             tech    = editingTech,
             saving  = state.saving,
-            onSave  = { name, phone, email, comm, cc ->
-                vm.save(editingTech?.id, name, phone, email, comm, cc) { showForm = false }
-            },
+            onSave  = { f -> vm.save(editingTech?.id, f) { showForm = false } },
             onDismiss = { showForm = false }
         )
     }
@@ -224,7 +245,7 @@ fun RosterTechsScreen(
 private fun TechFormDialog(
     tech:      RosterTech?,
     saving:    Boolean,
-    onSave:    (name: String, phone: String, email: String, commissionPct: Double, ccFeePct: Double) -> Unit,
+    onSave:    (RosterTechForm) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name          by remember(tech) { mutableStateOf(tech?.name ?: "") }
@@ -235,12 +256,17 @@ private fun TechFormDialog(
     var commissionPct by remember(tech) { mutableStateOf(tech?.commission_pct?.let { pctStr(it) } ?: "0") }
     var ccFeePct      by remember(tech) { mutableStateOf(tech?.cc_fee_pct?.let { pctStr(it) } ?: "0") }
     var nameError     by remember { mutableStateOf(false) }
+    var notifyMethod  by remember(tech) { mutableStateOf(tech?.notify_method ?: "sms") }
+    var offerMode     by remember(tech) { mutableStateOf(tech?.offer_mode ?: "accept_first") }
+    var linkPerms     by remember(tech) { mutableStateOf(LINK_EXTRAS.associate { (k, _) -> k to (tech?.link_perms?.get(k) == true) }) }
+    var mapColor      by remember(tech) { mutableStateOf(tech?.map_color ?: "#2E7D32") }
+    var formError     by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (tech == null) "Add Technician" else "Edit Technician") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value          = name,
                     onValueChange  = { name = it; nameError = false },
@@ -289,15 +315,52 @@ private fun TechFormDialog(
                     singleLine    = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                Text("Send jobs by", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("sms" to "Text", "email" to "Email", "both" to "Both").forEach { (v, l) ->
+                        AppButton(onClick = { notifyMethod = v }, label = (if (notifyMethod == v) "✓ " else "") + l,
+                            labelColor = if (notifyMethod == v) AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18), modifier = Modifier.weight(1f))
+                    }
+                }
+                Text("New jobs", style = MaterialTheme.typography.labelMedium)
+                listOf("accept_first" to "Jobs need Accept/Reject first", "auto_accept" to "Auto-accept jobs").forEach { (v, l) ->
+                    AppButton(onClick = { offerMode = v }, label = (if (offerMode == v) "✓ " else "") + l, fillMaxWidth = true,
+                        labelColor = if (offerMode == v) AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
+                }
+                Text(if (offerMode == "auto_accept") "Every job goes straight out as the full job text with their private job link."
+                     else "They first get a short preview (no customer details) and reply ACCEPT or REJECT. On accept, the full job text and their job link go out right away.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Their job link can also", style = MaterialTheme.typography.labelMedium)
+                LINK_EXTRAS.forEach { (k, l) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(l, Modifier.weight(1f))
+                        com.ultimatepro.ui.common.AppSwitch(checked = linkPerms[k] == true, onCheckedChange = { linkPerms = linkPerms + (k to it) })
+                    }
+                }
+                Text("Always on: on the way, arrived, photos, parts, notes, estimates and invoices from the price book, collect payment, send receipt, mark completed. Never shown: job source, other jobs, customer list, reports, team, settings.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Map color", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MAP_COLORS.forEach { c ->
+                        Surface(shape = RoundedCornerShape(50), color = androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(c)),
+                            border = androidx.compose.foundation.BorderStroke(if (mapColor.equals(c, true)) 3.dp else 1.dp,
+                                if (mapColor.equals(c, true)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(28.dp), onClick = { mapColor = c }) {}
+                    }
+                }
+                if (formError.isNotEmpty()) Text(formError, color = AppColors.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
             com.ultimatepro.ui.common.AppButton(   // David's 73
                 onClick  = {
                     if (name.isBlank()) { nameError = true; return@AppButton }
-                    onSave(name.trim(), phone.trim(), email.trim(),
+                    if (notifyMethod != "email" && phone.isBlank()) { formError = "A phone number is needed to send jobs by text"; return@AppButton }
+                    if (notifyMethod != "sms" && email.isBlank()) { formError = "An email is needed to send jobs by email"; return@AppButton }
+                    onSave(RosterTechForm(name.trim(), phone.trim(), email.trim(),
                         (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
-                        (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0))  // same 0-10 cap the old stepper had
+                        (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0),  // same 0-10 cap the old stepper had
+                        notifyMethod, offerMode, linkPerms, mapColor))
                 },
                 enabled  = !saving,
                 loading  = saving,
@@ -309,6 +372,8 @@ private fun TechFormDialog(
         }
     )
 }
+
+private val LINK_EXTRAS = listOf("job_history" to "See job history", "customer_history" to "See customer history", "refunds" to "Refunds")
 
 // QA#47: keep digits and at most ONE decimal point ("37..5" can't be typed).
 private fun pctInput(v: String): String {
