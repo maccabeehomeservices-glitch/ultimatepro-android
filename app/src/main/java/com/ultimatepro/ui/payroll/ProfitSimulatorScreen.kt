@@ -30,16 +30,26 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import androidx.compose.foundation.text.KeyboardOptions
 
+// David's 94 (2026-12-13): the simulator runs the SAME split as payroll and reports: parts
+// (company / tech), the payment method's card fee, team or roster tech, job source, override rates,
+// hours. Same inputs, same POST /payroll/simulate body and result rows as web (ProfitSimulator.jsx).
 data class SimulatorState(
     val loading: Boolean = false,
     val techs: List<User> = emptyList(),
+    val roster: List<com.ultimatepro.domain.model.RosterTech> = emptyList(),
+    val sources: List<com.ultimatepro.domain.model.JobSource> = emptyList(),
+    val payMethods: List<Pair<String, String>> = listOf("cash" to "Cash", "check" to "Check", "credit_card" to "Card", "other" to "Other"),
     // Inputs
     val jobTotal:        String = "",
-    val materialCost:    String = "",
-    val matSellPrice:    String = "",
-    val materialPaidBy:  String = "company",
-    val selectedTechId:  String = "",
+    val partsCompany:    String = "",
+    val partsTech:       String = "",
+    val payMethod:       String = "cash",
+    val hours:           String = "",
+    val selectedTechId:  String = "",        // user id, or "roster:<id>"
+    val sourceId:        String = "",
     val jobSource:       String = "",
+    val ovSource:        String = "",
+    val ovTech:          String = "",
     // Result
     val result: Map<String, Any>? = null,
     val error: String? = null
@@ -54,6 +64,13 @@ class SimulatorViewModel @Inject constructor(private val repo: CrmRepository) : 
         viewModelScope.launch {
             val r = repo.getTechnicians()
             _s.update { it.copy(techs = (r as? Result.Success)?.data ?: emptyList()) }
+            val ro = repo.getRosterTechs()
+            _s.update { it.copy(roster = (ro as? Result.Success)?.data ?: emptyList()) }
+            val so = repo.getSourceContacts()
+            _s.update { it.copy(sources = (so as? Result.Success)?.data ?: emptyList()) }
+            val pm = repo.getPaymentMethods().filter { m -> m["enabled"] == true && m["key"] != "payment_link" }
+                .map { m -> m["key"].toString() to (m["label"]?.toString() ?: m["key"].toString()) }
+            if (pm.isNotEmpty()) _s.update { it.copy(payMethods = pm, payMethod = if (pm.any { p -> p.first == it.payMethod }) it.payMethod else pm.first().first) }
         }
     }
 
@@ -63,14 +80,20 @@ class SimulatorViewModel @Inject constructor(private val repo: CrmRepository) : 
         viewModelScope.launch {
             val s = _s.value
             _s.update { it.copy(loading = true, result = null) }
-            val body: Map<String, Any?> = mapOf(
-                "job_total"            to s.jobTotal.toDoubleOrNull(),
-                "material_cost"        to s.materialCost.toDoubleOrNull(),
-                "material_sell_price"  to s.matSellPrice.toDoubleOrNull(),
-                "material_paid_by"     to s.materialPaidBy,
-                "tech_id"              to s.selectedTechId.ifBlank { null },
-                "job_source"           to s.jobSource.ifBlank { null }
+            val roster = s.selectedTechId.startsWith("roster:")
+            val body: MutableMap<String, Any?> = mutableMapOf(
+                "job_total"      to s.jobTotal.toDoubleOrNull(),
+                "parts_company"  to (s.partsCompany.toDoubleOrNull() ?: 0.0),
+                "parts_tech"     to (s.partsTech.toDoubleOrNull() ?: 0.0),
+                "payment_method" to s.payMethod,
+                "hours"          to s.hours.toDoubleOrNull(),
+                "tech_id"        to if (!roster) s.selectedTechId.ifBlank { null } else null,
+                "roster_tech_id" to if (roster) s.selectedTechId.removePrefix("roster:") else null,
+                "job_source_id"  to s.sourceId.ifBlank { null },
+                "job_source"     to if (s.sourceId.isBlank()) s.jobSource.trim().ifBlank { null } else null,
             )
+            val os = s.ovSource.toDoubleOrNull(); val ot = s.ovTech.toDoubleOrNull()
+            if (os != null && ot != null) { body["override_source_pct"] = os; body["override_tech_pct"] = ot }
             when (val r = repo.simulateProfit(body)) {
                 is Result.Success -> {
                     @Suppress("UNCHECKED_CAST")
@@ -135,89 +158,77 @@ fun ProfitSimulatorScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
 
-            // ── Material fields ──────────────────────────────────────────
+            // ── Parts (David's 94) ───────────────────────────────────────
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = state.materialCost,
-                    onValueChange = { vm.update { copy(materialCost = it) } },
-                    label = { Text("Material Cost ($)") },
-                    singleLine = true, modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                )
-                OutlinedTextField(
-                    value = state.matSellPrice,
-                    onValueChange = { vm.update { copy(matSellPrice = it) } },
-                    label = { Text("Sold At ($)") },
-                    singleLine = true, modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                )
+                OutlinedTextField(state.partsCompany, { vm.update { copy(partsCompany = it) } }, label = { Text("Company parts ($)") },
+                    singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(state.partsTech, { vm.update { copy(partsTech = it) } }, label = { Text("Tech parts ($)") },
+                    singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             }
-            Text("Cost = what was paid. Sold At = what the customer was charged. Leave equal if no markup.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Both come off before the split; the tech gets his parts back.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            // ── Who paid for materials ────────────────────────────────────
-            SectionLabel("WHO PAID FOR MATERIALS?")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("company" to "Company", "tech" to "Technician").forEach { (val_, label) ->
-                    FilterChip(
-                        selected = state.materialPaidBy == val_,
-                        onClick  = { vm.update { copy(materialPaidBy = val_) } },
-                        label    = { Text(label) },
-                        modifier = Modifier.weight(1f)
-                    )
+            SectionLabel("PAID BY")
+            state.payMethods.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (k, l) -> AppButton(onClick = { vm.update { copy(payMethod = k) } }, label = (if (state.payMethod == k) "✓ " else "") + l,
+                        modifier = Modifier.weight(1f), labelColor = if (state.payMethod == k) AppColors.Blue else Color(0xFF1D1C18)) }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            OutlinedTextField(state.hours, { vm.update { copy(hours = it) } }, label = { Text("Hours (hourly pay)") }, placeholder = { Text("0") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 
-            // ── Technician ───────────────────────────────────────────────
-            SectionLabel("TECHNICIAN (optional)")
-            if (state.techs.isNotEmpty()) {
+            // ── Technician: team or roster ────────────────────────────────
+            if (state.techs.isNotEmpty() || state.roster.isNotEmpty()) {
+                SectionLabel("TECHNICIAN (optional)")
                 var expanded by remember { mutableStateOf(false) }
+                val selName = state.techs.find { it.id == state.selectedTechId }?.fullName
+                    ?: state.roster.find { "roster:" + it.id == state.selectedTechId }?.name ?: "No technician"
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-                    OutlinedTextField(
-                        value = state.techs.find { it.id == state.selectedTechId }?.fullName ?: "Select technician",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Technician") },
+                    OutlinedTextField(selName, {}, readOnly = true, label = { Text("Technician") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                        modifier = Modifier.fillMaxWidth().menuAnchor(), shape = RoundedCornerShape(12.dp))
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(text = { Text("No technician") },
-                            onClick = { vm.update { copy(selectedTechId = "") }; expanded = false })
+                        DropdownMenuItem(text = { Text("No technician") }, onClick = { vm.update { copy(selectedTechId = "") }; expanded = false })
                         state.techs.forEach { tech ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(tech.fullName, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            if (tech.hourly_rate > 0) "Hourly @ ${formatMoney(tech.hourly_rate)}/hr"
-                                            else "Commission ${tech.commission_pct.toInt()}%",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                },
-                                onClick = { vm.update { copy(selectedTechId = tech.id) }; expanded = false }
-                            )
+                            DropdownMenuItem(text = { Text("${tech.fullName} (" + (if (tech.hourly_rate > 0) "Hourly @ ${formatMoney(tech.hourly_rate)}/hr" else "Commission ${tech.commission_pct.toInt()}%") + ")") },
+                                onClick = { vm.update { copy(selectedTechId = tech.id) }; expanded = false })
+                        }
+                        state.roster.forEach { t ->
+                            DropdownMenuItem(text = { Text("${t.name} (roster, ${t.commission_pct.toInt()}%)") },
+                                onClick = { vm.update { copy(selectedTechId = "roster:" + t.id) }; expanded = false })
                         }
                     }
                 }
             }
 
-            // ── Job source ───────────────────────────────────────────────
-            OutlinedTextField(
-                value = state.jobSource,
-                onValueChange = { vm.update { copy(jobSource = it) } },
-                label = { Text("Job Source (optional)") },
-                placeholder = { Text("e.g. google, yelp, referral") },
-                leadingIcon = { Icon(Icons.Default.Source, null) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            )
+            // ── Job source: pick a source contact, else free text ─────────
+            if (state.sources.isNotEmpty()) {
+                var srcOpen by remember { mutableStateOf(false) }
+                val srcName = state.sources.find { it.id == state.sourceId }?.let { "${it.name} (${fmtSimPct(it.profitAllocationPct)}%)" } ?: "None"
+                ExposedDropdownMenuBox(expanded = srcOpen, onExpandedChange = { srcOpen = it }) {
+                    OutlinedTextField(srcName, {}, readOnly = true, label = { Text("Job Source (optional)") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(srcOpen) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(), shape = RoundedCornerShape(12.dp))
+                    ExposedDropdownMenu(expanded = srcOpen, onDismissRequest = { srcOpen = false }) {
+                        DropdownMenuItem(text = { Text("None") }, onClick = { vm.update { copy(sourceId = "") }; srcOpen = false })
+                        state.sources.forEach { so ->
+                            DropdownMenuItem(text = { Text("${so.name} (${fmtSimPct(so.profitAllocationPct)}%)") }, onClick = { vm.update { copy(sourceId = so.id) }; srcOpen = false })
+                        }
+                    }
+                }
+            } else {
+                OutlinedTextField(state.jobSource, { vm.update { copy(jobSource = it) } }, label = { Text("Job Source (optional)") },
+                    placeholder = { Text("e.g. google, yelp, referral") }, leadingIcon = { Icon(Icons.Default.Source, null) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(state.ovSource, { vm.update { copy(ovSource = it) } }, label = { Text("Override source %") },
+                    singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(state.ovTech, { vm.update { copy(ovTech = it) } }, label = { Text("Override tech %") },
+                    singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
 
             // ── Calculate button ─────────────────────────────────────────
             AppButton(
@@ -250,6 +261,7 @@ private fun SimulatorResultCard(r: Map<String, Any>) {
         "tech_reimbursed"   -> "Tech Gets Reimbursed"
         "tech_keeps_markup" -> "Tech Keeps Markup"
         "sub_gross_pct"     -> "Subcontractor"
+        "split_v2"          -> "Split"
         else                -> scenario
     }
     val scenarioColor = when (scenario) {
@@ -297,14 +309,17 @@ private fun SimulatorResultCard(r: Map<String, Any>) {
             // Full breakdown
             val rows = buildList {
                 add("Gross Job Total"    to d("gross_job_total"))
-                if (d("material_cost") > 0) add("Material Cost"    to -d("material_cost"))
+                if (d("parts_company") > 0) add("Company parts" to -d("parts_company"))
+                if (d("parts_tech") > 0) add("Tech parts" to -d("parts_tech"))
+                if (d("fees") > 0) add("Card fees" to -d("fees"))
+                if (d("parts_company") == 0.0 && d("parts_tech") == 0.0 && d("material_cost") > 0) add("Material Cost"    to -d("material_cost"))
                 if (scenario == "tech_keeps_markup" && d("markup_kept") > 0)
                     add("Markup Kept by Tech" to d("markup_kept"))
                 if (scenario != "sub_gross_pct") add("Net Profit" to d("net_profit"))
                 if (d("source_cost") > 0)  add("Source Cost"  to -d("source_cost"))
-                add("Tech Commission"   to d("tech_profit"))
+                add((if (r["overridden"] == true) "Tech pay (overridden rate)" else "Tech pay") to d("tech_profit"))
                 if (d("tech_reimbursement") > 0)
-                    add("+ Reimbursement" to d("tech_reimbursement"))
+                    add("+ Parts back to tech" to d("tech_reimbursement"))
                 add("Company Profit"    to d("company_profit"))
             }
 
@@ -352,3 +367,5 @@ private fun ResultTile(label: String, value: String, color: Color) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+private fun fmtSimPct(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

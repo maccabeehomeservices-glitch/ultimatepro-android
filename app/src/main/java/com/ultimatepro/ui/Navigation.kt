@@ -138,6 +138,7 @@ object Route {
     const val CUSTOM_FIELDS      = "settings/custom-fields"
     const val AILOT              = "settings/ailot"
     const val TAX_SETTINGS       = "settings/tax"
+    const val PAYMENT_METHODS    = "settings/payment-methods"   // David's 91
     const val INTEGRATIONS       = "settings/integrations"
     const val COMPANY_PROFILE    = "settings/company-profile"
     const val TIMESHEET_REPORT   = "reports/timesheets"
@@ -311,6 +312,7 @@ fun App(
                         onJobSources       = { navController.navigate(Route.JOB_SOURCES) },
                         onJobTypes         = { navController.navigate(Route.JOB_TYPES) },
                         onTaxSettings      = { navController.navigate(Route.TAX_SETTINGS) },
+                        onPaymentMethods   = { navController.navigate(Route.PAYMENT_METHODS) },
                         onMembershipPlans  = { navController.navigate(Route.MEMBERSHIP_PLANS) },
                         onInventory        = { navController.navigate(Route.INVENTORY) },
                         onTechnicians      = { navController.navigate(Route.ROSTER_TECHS) },
@@ -378,6 +380,7 @@ fun App(
                 CustomFieldsScreen(onBack = { navController.popBackStack() })
             }
             composable(Route.TAX_SETTINGS) { TaxSettingsScreen(onBack = { navController.popBackStack() }) }
+            composable(Route.PAYMENT_METHODS) { com.ultimatepro.ui.payments.PaymentMethodsScreen(onBack = { navController.popBackStack() }) }
             composable(Route.AILOT) {
                 AilotScreen(onBack = { navController.popBackStack() })
             }

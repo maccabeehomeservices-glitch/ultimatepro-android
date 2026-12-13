@@ -156,9 +156,9 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     // P2.27 #3: a payment beyond the balance returns 409 'overpayment' — surface onNeedsConfirm
     // (the screen shows a confirm dialog) instead of a plain error; confirmOverpayment resends it.
     fun recordPayment(id: String, method: String, amount: Double?, notes: String? = null,
-                      confirmOverpayment: Boolean = false, onNeedsConfirm: () -> Unit = {}, onDone: () -> Unit) {
+                      confirmOverpayment: Boolean = false, collectedBy: String? = null, onNeedsConfirm: () -> Unit = {}, onDone: () -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.recordInvoicePayment(id, method, amount, notes, confirmOverpayment)) {
+            when (val r = repo.recordInvoicePayment(id, method, amount, notes, confirmOverpayment, collectedBy)) {
                 is Result.Success -> { loadInv(id); _msg.value = "Payment recorded!"; onDone() }
                 is Result.Error   -> if (r.code == 409 && r.message == "overpayment") onNeedsConfirm() else _msg.value = r.message
             }
@@ -931,6 +931,9 @@ fun PaymentScreen(
     var showLinkPicker by remember { mutableStateOf(false) } // P2.41 #4
     var showQr      by remember { mutableStateOf(false) }
     var amountText  by remember { mutableStateOf("") }
+    var collectedBy by remember { mutableStateOf("") }   // David's 90: Tech / Company, empty = server default
+    val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val pmList by pmVm.methods.collectAsState()
 
     LaunchedEffect(invoiceId) { vm.loadInv(invoiceId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
@@ -940,19 +943,22 @@ fun PaymentScreen(
     LaunchedEffect(inv) { if (amountText.isBlank() && inv != null) amountText = "%.2f".format(inv!!.balance_due) }
 
     data class PayMethod(val id: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color)
-    val methods = listOf(
+    // David's 91: only the methods the owner switched on (Settings, Payment Methods); the in-app
+    // card (ScanPay QR / link) shows unless "Card in the app" is off. Custom methods get a generic icon.
+    val known = mapOf(
+        "cash" to (Icons.Default.AttachMoney to Color(0xFF2e7d32)), "credit_card" to (Icons.Default.CreditCard to Color(0xFF1976D2)),
+        "check" to (Icons.Default.Description to Color(0xFF5D4037)), "ach" to (Icons.Default.AccountBalance to Color(0xFF00695C)),
+        "zelle" to (Icons.Default.PhoneAndroid to Color(0xFF6A1B9A)), "venmo" to (Icons.Default.PhoneAndroid to Color(0xFF1E88E5)),
+        "cashapp" to (Icons.Default.PhoneAndroid to Color(0xFF00C853)), "other" to (Icons.Default.MoreHoriz to Color(0xFF616161)),
+    )
+    val methods = (if (pmVm.inAppCardOn()) listOf(
         PayMethod("scanpay_qr",   "ScanPay QR",    Icons.Default.QrCode,       Color(0xFF16a34a)),
         PayMethod("scanpay_link", "ScanPay Link",  Icons.Default.Link,          Color(0xFF1565C0)),
-        PayMethod("cash",         "Cash",           Icons.Default.AttachMoney,  Color(0xFF2e7d32)),
-        PayMethod("credit_card",  "Credit Card",   Icons.Default.CreditCard,    Color(0xFF1976D2)),
-        PayMethod("check",        "Check",          Icons.Default.Description,  Color(0xFF5D4037)),
-        // QA#65: one entry per server method (zelle / venmo / cashapp are separate), same list as web.
-        PayMethod("ach",          "ACH / Bank",     Icons.Default.AccountBalance, Color(0xFF00695C)),
-        PayMethod("zelle",        "Zelle",          Icons.Default.PhoneAndroid, Color(0xFF6A1B9A)),
-        PayMethod("venmo",        "Venmo",          Icons.Default.PhoneAndroid, Color(0xFF1E88E5)),
-        PayMethod("cashapp",      "Cash App",       Icons.Default.PhoneAndroid, Color(0xFF00C853)),
-        PayMethod("other",        "Other",          Icons.Default.MoreHoriz,    Color(0xFF616161))
-    )
+    ) else emptyList()) + pmList.filter { it.enabled && it.key != "payment_link" }.map { m ->
+        val (ic, col) = known[m.key] ?: (Icons.Default.Payments to Color(0xFF616161))
+        PayMethod(m.key, m.label, ic, col)
+    }
+    LaunchedEffect(methods.map { it.id }) { if (methods.isNotEmpty() && methods.none { it.id == method }) method = (methods.firstOrNull { !it.id.startsWith("scanpay") } ?: methods.first()).id }
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
         Column {
@@ -1012,6 +1018,7 @@ fun PaymentScreen(
 
             // Notes (only for non-scanpay methods)
             if (method !in listOf("scanpay_qr", "scanpay_link")) {
+                com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(10.dp))
             }
 
@@ -1038,7 +1045,7 @@ fun PaymentScreen(
                     leadingIcon = Icons.Default.Link
                 )
                 else -> AppButton(
-                    onClick = { paying = true; vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null },
+                    onClick = { paying = true; vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null }, collectedBy = collectedBy.ifBlank { null },
                         onNeedsConfirm = { paying = false; showOverpay = true },
                         onDone = { paying = false; onPaid(invoiceId) }) },
                     label = "Record Payment — ${formatMoney(chargeAmount)}",
@@ -1060,7 +1067,7 @@ fun PaymentScreen(
                         AppButton(onClick = {
                             showOverpay = false; paying = true
                             vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null },
-                                confirmOverpayment = true, onDone = { paying = false; onPaid(invoiceId) })
+                                confirmOverpayment = true, collectedBy = collectedBy.ifBlank { null }, onDone = { paying = false; onPaid(invoiceId) })
                         }, label = "Record anyway")
                     },
                     dismissButton = { AppButton(onClick = { showOverpay = false }, label = "Cancel") }

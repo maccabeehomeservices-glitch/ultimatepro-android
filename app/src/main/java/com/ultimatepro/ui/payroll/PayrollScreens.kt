@@ -75,7 +75,8 @@ data class TechPaySummary(
     val pending_deductions: Double = 0.0,
     val balance_owed: Double = 0.0,
     val is_roster: Boolean = false,   // P2.27: actor type for the new /reports/{actor} drill routing
-    val is_source: Boolean = false
+    val is_source: Boolean = false,
+    val salary_amount: Double = 0.0,  // David's 93: salary included in this period
 ) {
     val fullName get() = "$first_name $last_name".trim()
     val initials get() = "${first_name.take(1)}${last_name.take(1)}".uppercase()
@@ -163,7 +164,10 @@ data class PayrollState(
     val customFrom: String = "",
     val customTo: String = "",
     val error: String? = null,
-    val message: String? = null
+    val message: String? = null,
+    // David's 92: all-time unpaid balance per person (any date) + who may mark jobs paid.
+    val unpaid: Map<String, Double> = emptyMap(),
+    val canPayOut: Boolean = false,
 )
 
 @HiltViewModel
@@ -179,6 +183,28 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             val techsResult = repo.getTechnicians()
             _state.update { it.copy(techs = (techsResult as? Result.Success)?.data ?: emptyList()) }
             loadSummary("month")   // P2.20: match web Payroll month-to-date default
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+            _state.update { it.copy(canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
+                com.ultimatepro.domain.model.canDo(perms, "approve_payout")) }
+            loadUnpaid()
+        }
+    }
+
+    // David's 92: GET /payroll/unpaid -> [{id, is_roster, name, unpaid_jobs, unpaid_balance}]
+    fun loadUnpaid() {
+        viewModelScope.launch {
+            val r = repo.getUnpaid()
+            if (r is Result.Success) _state.update { it.copy(unpaid = r.data.associate { u -> u["id"].toString() to numD(u["unpaid_balance"]) }) }
+        }
+    }
+
+    // David's 92: per-job Paid / Unpaid (POST /payroll/earnings/job/:jobId/paid).
+    fun setJobPaid(jobId: String, paid: Boolean, after: () -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.setJobPaid(jobId, paid)) {
+                is Result.Success -> { loadUnpaid(); after() }
+                is Result.Error -> _state.update { it.copy(error = r.message) }
+            }
         }
     }
 
@@ -348,7 +374,8 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         pending_deductions = numD(m["pending_deductions"]),
         balance_owed   = numD(m["balance_owed"]),
         is_roster      = m["is_roster"] as? Boolean ?: false,
-        is_source      = m["is_source"] as? Boolean ?: false
+        is_source      = m["is_source"] as? Boolean ?: false,
+        salary_amount  = numD(m["salary_amount"])
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -581,6 +608,10 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
                         color = if (tech.balance_owed > 0) AppColors.Green else AppColors.Slate)
                     Text("balance owed", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    vm.state.collectAsState().value.unpaid[tech.id]?.let { u ->
+                        Text("All time unpaid ${formatMoney(u)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (tech.salary_amount > 0) Text("incl. salary ${formatMoney(tech.salary_amount)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -1067,7 +1098,8 @@ fun ActorReportScreen(
             if (jobs.isEmpty()) {
                 item { EmptyView("No completed jobs in this period", Icons.Default.Work) }
             } else {
-                items(jobs) { j -> if (isSource) ActorJobRow(j, true) else TechBalanceRow(j) }
+                items(jobs) { j -> if (isSource) ActorJobRow(j, true) else TechBalanceRow(j,
+                    onTogglePaid = if (state.canPayOut) { paid -> vm.setJobPaid(j["job_id"].toString(), paid) { vm.loadActorReport(actorType, id, period) } } else null) }
             }
             // ── Bottom TOTAL + REPORT BALANCE (settlement) — Tech Balance Sheet only ──
             if (!isSource) item {
@@ -1175,10 +1207,11 @@ private fun LabeledLines(label: String, lines: List<String>) {
 // Balance headline, then Payment ("Method (Collector) $amt", one line per payment) / Parts &
 // Fees / Tech Profit (Cut + Rate or Hours) — content parity with the report PDF + web.
 @Composable
-private fun TechBalanceRow(j: Map<String, Any?>) {
+private fun TechBalanceRow(j: Map<String, Any?>, onTogglePaid: ((Boolean) -> Unit)? = null) {
     val bal = numD(j["balance"])
     val hours = numD(j["hours"]); val rate = numD(j["hourly_rate"]); val pct = numD(j["commission_pct"])
-    val techParts = numD(j["tech_parts"]); val coParts = numD(j["company_parts"]); val fees = numD(j["fees"])
+    // David's 85: the parts and card fees the split really took off.
+    val techParts = numD(j["parts_tech"] ?: j["tech_parts"]); val coParts = numD(j["parts_company"] ?: j["company_parts"]); val fees = numD(j["fees"])
     @Suppress("UNCHECKED_CAST")
     val payments = (j["payments"] as? List<Map<String, Any?>>) ?: emptyList()
 
@@ -1228,9 +1261,20 @@ private fun TechBalanceRow(j: Map<String, Any?>) {
             val tp = buildList {
                 add("Cut: ${formatMoney(numD(j["tech_profit"]))}")
                 if (hours > 0 && rate > 0) add("Hours: ${if (hours % 1.0 == 0.0) hours.toInt().toString() else String.format("%.1f", hours)} @ ${formatMoney(rate)}/hr")
-                if (pct > 0) add("Rate: ${pct.toInt()}%")
+                // David's 88: the rate the job used; an override is marked (the profile rate is unchanged).
+                if (pct > 0) add("Rate: ${pct.toInt()}%" + if (j["overridden"] == true) " (overridden)" else "")
+                if (numD(j["parts_tech"]) > 0) add("Parts back: ${formatMoney(numD(j["parts_tech"]))}")
+                if (!(hours > 0 && rate > 0) && !(pct > 0)) add("Rate: —")
             }
             LabeledLines("Tech Profit", tp)
+            // David's 92: paid / unpaid per job
+            val paid = j["paid"] == true
+            val paidLabel = if (paid) { if (numD(j["net_payout"]) != numD(j["paid_amount"] ?: j["net_payout"])) "Paid, more owed" else "✓ Paid" } else "Unpaid"
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Paid", Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onTogglePaid != null) AppButton(onClick = { onTogglePaid(!paid) }, label = paidLabel, labelColor = if (paid) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant)
+                else Text(if (paid) "Paid" else "Unpaid", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

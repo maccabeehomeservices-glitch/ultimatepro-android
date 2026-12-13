@@ -82,6 +82,7 @@ import coil.compose.AsyncImage
 import com.ultimatepro.domain.model.ContractorConnection
 import com.ultimatepro.domain.model.JobOffer
 import com.ultimatepro.domain.model.JobLinkInfo
+import com.ultimatepro.domain.model.JobDispatch
 import com.ultimatepro.domain.model.CustomerHistory
 import com.ultimatepro.domain.model.DuplicateCustomerInfo
 import com.ultimatepro.domain.model.EstimateSummary
@@ -279,6 +280,15 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch {
             val r = repo.getJobEvents(id)
             _s.update { it.copy(jobEvents = (r as? Result.Success)?.data ?: emptyList()) }
+        }
+    }
+    // Item 84: stop / run again the auto dispatch on this job.
+    fun dispatchAction(id: String, start: Boolean) {
+        viewModelScope.launch {
+            when (val r = if (start) repo.startDispatch(id) else repo.stopDispatch(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = if (start) "Auto dispatch started" else "Auto dispatch stopped") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
         }
     }
     fun resendJobLink(id: String) {
@@ -1611,8 +1621,8 @@ fun JobDetailScreen(
         val canJobHistory  = com.ultimatepro.domain.model.canDo(perms, "job_history") && jobHistOk
         val canViewHistory = canCustHistory || canJobHistory
         // While a roster tech offer waits for an answer, refresh every 10 s (Accepted / Rejected shows on its own).
-        LaunchedEffect(job.latest_offer?.status) {
-            while (job.latest_offer?.status == "sent") { kotlinx.coroutines.delay(10_000); vm.refreshJob(jobId) }
+        LaunchedEffect(job.latest_offer?.status, job.dispatch?.status) {
+            while (job.latest_offer?.status == "sent" || job.dispatch?.status == "running") { kotlinx.coroutines.delay(10_000); vm.refreshJob(jobId) }
         }
 
         val smsState by smsVm.state.collectAsState()
@@ -1714,16 +1724,16 @@ fun JobDetailScreen(
                         color = AppColors.Green.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Inbox, null, tint = AppColors.Green, modifier = Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Received from ${job.sent_by_company_name}", fontWeight = FontWeight.SemiBold, color = AppColors.Green)
-                                // P2.31a: partner_status now holds the receiver's PROPOSED status
-                                // awaiting sender confirm (was the literal 'pending' workflow flag).
-                                if (job.partner_status != null) {
-                                    Text("Awaiting confirmation from sender", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text("This job was sent by a network partner", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                        // David's 87: both sides approve a partner closing and any change.
+                        PartnerClosingCard(jobId, canAct = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"), onChanged = { vm.refreshJob(jobId) })
                         }
                     }
                 }
@@ -1734,20 +1744,16 @@ fun JobDetailScreen(
                         color = AppColors.Blue.copy(alpha = 0.10f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Share, null, tint = AppColors.Blue, modifier = Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Sent to ${job.sent_to_company_name}", fontWeight = FontWeight.SemiBold, color = AppColors.Blue)
-                                job.partner_status?.let { ps ->
-                                    Text("Status: ${ps.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text("This job was forwarded to a network partner", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (job.partner_status != null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "confirm") }, label = "Confirm", ghost = true, labelColor = AppColors.Green)
-                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "dispute") }, label = "Dispute", ghost = true, labelColor = AppColors.Red)
-                                }
-                            }
+                        }
+                        // David's 87: replaces Confirm / Dispute; both sides approve the closing and any change.
+                        PartnerClosingCard(jobId, canAct = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"), onChanged = { vm.refreshJob(jobId) })
                         }
                     }
                 }
@@ -1768,16 +1774,8 @@ fun JobDetailScreen(
                         }
                         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!isTech) {
-                            Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (job.resolved_commission_pct != null) {
-                                Text("Commission: ${job.resolved_commission_pct.toInt()}% (source rule)",
-                                    style = MaterialTheme.typography.bodySmall, color = AppColors.Purple)
-                            } else {
-                                Text("Commission: default rate",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        // David's 89: the old "Commission: N% (source rule)" (a tech %) is gone; the Source
+                        // cell below shows the source's own rate, like web.
                     }
                 }
             }
@@ -1922,6 +1920,11 @@ fun JobDetailScreen(
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
+                        // David's 89: the SOURCE's own rate (or its override), only with See job source.
+                        if (com.ultimatepro.domain.model.canDo(state.perms, "see_job_source") && job.source_rate_pct != null) {
+                            Text("Source rate: ${fmtPctNum(job.source_rate_pct)}%" + if (job.source_rate_overridden) " (overridden)" else "",
+                                style = MaterialTheme.typography.labelSmall, color = AppColors.Purple, maxLines = 1)
+                        }
                     }
                     Box(Modifier.width(1.dp).height(36.dp).align(Alignment.CenterVertically).background(MaterialTheme.colorScheme.outlineVariant))
                     Column(
@@ -1949,6 +1952,10 @@ fun JobDetailScreen(
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
+                }
+                job.dispatch?.let { d ->
+                    DispatchLine(d, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
+                        onStart = { vm.dispatchAction(jobId, start = true) }, onStop = { vm.dispatchAction(jobId, start = false) })
                 }
                 job.latest_offer?.let { offer ->
                     OfferLine(offer, job.job_link, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
@@ -3497,6 +3504,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
     // ── Assignment ─────────────────────────────────────────────────────────
     var assignCat             by remember { mutableStateOf("self") }
+    var fromPaste             by remember { mutableStateOf(false) }   // David's 84: created from Paste Ticket
     var assignedTo            by remember { mutableStateOf<String?>(null) }
     var assignedRosterTechId  by remember { mutableStateOf<String?>(null) }
     var showAssignDialog      by remember { mutableStateOf(false) }
@@ -3577,6 +3585,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
     // ── Auto-fill all fields when ticket is parsed ─────────────────────────
     LaunchedEffect(state.parsedTicket) {
+        if (state.parsedTicket != null) fromPaste = true
         state.parsedTicket?.let { t ->
             t.address?.let          { address   = it }
             t.city?.let             { city      = it }
@@ -3671,6 +3680,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "lng"                     to lng,
                 "assigned_to"             to assignedTo,
                 "assigned_roster_tech_id" to assignedRosterTechId,
+                "auto_dispatch"           to (assignCat == "auto"),   // David's 84
                 "source_type"             to sourceType,
                 "job_source_id"           to jobSourceId,
                 "ad_channel_id"           to adChannelId
@@ -3704,6 +3714,8 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "lng"                      to lng,
                 "assigned_to"              to assignedTo,
                 "assigned_roster_tech_id"  to assignedRosterTechId,
+                "auto_dispatch"            to (assignCat == "auto"),   // David's 84: Save starts the offers
+                "from_paste"               to fromPaste,
                 "source_type"          to sourceType,
                 "job_source_id"        to jobSourceId,
                 "ad_channel_id"        to adChannelId,
@@ -3905,6 +3917,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             SectionLabel("ASSIGN TECHNICIAN")
             val assignmentLabel = when {
                 assignCat == "self" -> "Self — ${state.currentUser?.fullName ?: "Me"}"
+                assignCat == "auto" -> "Auto dispatch"
                 assignedRosterTechId != null -> state.rosterTechs.find { it.id == assignedRosterTechId }?.name ?: "Roster Tech"
                 assignedTo != null -> state.techs.find { it.id == assignedTo }?.fullName ?: "Team Member"
                 else -> "Unassigned — tap to assign"
@@ -4290,12 +4303,21 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("self" to "Self", "team" to "Team", "roster" to "Roster", "partner" to "Partner").forEach { (cat, label) ->
+                        listOf("self" to "Self", "team" to "Team", "roster" to "Roster", "partner" to "Partner", "auto" to "Auto").forEach { (cat, label) ->
                             FilterChip(selected = dialogCat == cat, onClick = { dialogCat = cat },
                                 label = { Text(label, fontSize = 11.sp) }, modifier = Modifier.weight(1f))
                         }
                     }
                     when (dialogCat) {
+                        "auto" -> {
+                            ListItem(
+                                headlineContent = { Text("Auto dispatch") },
+                                supportingContent = { Text("Save offers this job to the people on your Ailot Auto dispatch list, in its order. You can watch it on the job.") },
+                                leadingContent = { Icon(Icons.Default.FlashOn, null, tint = AppColors.Blue) },
+                                trailingContent = { if (assignCat == "auto") Icon(Icons.Default.Check, null, tint = AppColors.Green) },
+                                modifier = Modifier.clickable { assignCat = "auto"; assignedTo = null; assignedRosterTechId = null; showAssignDialog = false }
+                            )
+                        }
                         "self" -> {
                             ListItem(
                                 headlineContent = { Text(state.currentUser?.fullName ?: "Me") },
@@ -4741,6 +4763,32 @@ private fun JobEventsCard(events: List<Map<String, Any?>>?) {
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+private fun fmtPctNum(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
+
+// Item 84 (David's 84): auto dispatch progress on the job, same text as web components/JobOffer.jsx.
+@Composable
+private fun DispatchLine(d: JobDispatch, canManage: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+    val mins = d.seconds_left?.let { maxOf(1, (it + 59) / 60) }
+    val who = d.offering_to.joinToString(", ")
+    val text = when (d.status) {
+        "running" -> if (d.mode == "everyone") "Offering to everyone at once ($who)" + (mins?.let { ", $it min left" } ?: "")
+                     else "Offering to $who (${d.position} of ${d.total})" + (mins?.let { ", $it min left" } ?: "")
+        "accepted" -> "✓ Auto dispatch: accepted by ${d.accepted_by ?: "someone"}"
+        "nobody" -> "✕ Auto dispatch: nobody accepted. The job is unassigned."
+        else -> "Auto dispatch stopped"
+    }
+    val color = when (d.status) { "accepted" -> AppColors.Green; "nobody" -> AppColors.Red; else -> MaterialTheme.colorScheme.onSurface }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Text(text, color = color, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+        if (canManage) {
+            if (d.status == "running") AppButton(onClick = onStop, label = "Stop auto dispatch", modifier = Modifier.padding(top = 6.dp))
+            else if (d.status != "accepted") AppButton(onClick = onStart, label = "Run auto dispatch again", modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

@@ -569,9 +569,9 @@ class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : V
             }
         }
     }
-    fun collectDeposit(estimateId: String, amount: Double, method: String, onDone: (remaining: Double) -> Unit) {
+    fun collectDeposit(estimateId: String, amount: Double, method: String, collectedBy: String? = null, onDone: (remaining: Double) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.collectDeposit(estimateId, amount, method)) {
+            when (val r = repo.collectDeposit(estimateId, amount, method, collectedBy)) {
                 is Result.Success -> {
                     val remaining = r.data["remaining_balance"].asDouble() ?: 0.0
                     loadEst(estimateId)
@@ -1953,6 +1953,9 @@ fun DepositCollectionScreen(
     val snack = remember { SnackbarHostState() }
 
     var method by remember { mutableStateOf("cash") }
+    var collectedBy by remember { mutableStateOf("") }   // David's 90
+    val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val pmList by pmVm.methods.collectAsState()
     var amountText by remember { mutableStateOf("") }
     var collecting by remember { mutableStateOf(false) }
     var success by remember { mutableStateOf(false) }
@@ -2039,7 +2042,9 @@ fun DepositCollectionScreen(
                     // Payment method
                     CRMCard {
                         SectionLabel("PAYMENT METHOD")
-                        listOf("cash" to "Cash", "check" to "Check", "credit_card" to "Credit Card (ScanPay)", "other" to "Zelle/Venmo/Other").forEach { (value, label) ->
+                        // David's 91: the in-app card (ScanPay) + the methods the owner switched on.
+                        ((if (pmVm.inAppCardOn()) listOf("scanpay" to "Card in the app (ScanPay)") else emptyList()) +
+                            pmList.filter { it.enabled && it.key != "payment_link" }.map { it.key to it.label }).forEach { (value, label) ->
                             Row(Modifier.fillMaxWidth().clickable { method = value }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = method == value, onClick = { method = value })
                                 Spacer(Modifier.width(8.dp))
@@ -2047,6 +2052,7 @@ fun DepositCollectionScreen(
                             }
                         }
                     }
+                    if (method != "scanpay") CRMCard { com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }) }
                     // Amount
                     CRMCard {
                         SectionLabel("DEPOSIT AMOUNT")
@@ -2063,7 +2069,7 @@ fun DepositCollectionScreen(
                     }
                     // Buttons
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (method == "credit_card") {
+                        if (method == "scanpay") {
                             // P2.38: real ScanPay — QR on-screen (customer present) + send a payment link.
                             // The webhook marks the deposit collected; we poll deposit-status in the dialogs.
                             AppButton(
@@ -2087,7 +2093,7 @@ fun DepositCollectionScreen(
                                     val amt = amountText.toDoubleOrNull() ?: return@AppButton
                                     if (amt <= 0) return@AppButton
                                     collecting = true
-                                    vm.collectDeposit(estimateId, amt, method) { remaining ->
+                                    vm.collectDeposit(estimateId, amt, method, collectedBy.ifBlank { null }) { remaining ->
                                         collecting = false
                                         collectedAmount = amt
                                         remainingBalance = remaining

@@ -206,6 +206,8 @@ fun DashboardScreen(
                         // ── Header shine hairline ─────────────────────────
                         ShineHairline()
                         Spacer(Modifier.height(10.dp))
+                        // David's 84: job offers made to you by auto dispatch (hidden when none).
+                        com.ultimatepro.ui.dashboard.MyOffersCard()
 
                         // ── Stat cards — slim, 3-across (2 rows of 3) ─────
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

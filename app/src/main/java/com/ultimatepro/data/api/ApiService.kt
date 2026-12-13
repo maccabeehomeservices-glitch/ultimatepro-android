@@ -118,6 +118,43 @@ interface ApiService {
     @GET("company/tax-settings")
     suspend fun getTaxSettings(): Response<Map<String, Any>>
 
+    // Batch 1 (David's 84-94): payment methods, auto dispatch, offers, closing, pay status.
+    @GET("company/payment-methods")
+    suspend fun getPaymentMethods(): Response<Map<String, Any?>>
+
+    @PUT("company/payment-methods")
+    suspend fun putPaymentMethods(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("company/auto-dispatch")
+    suspend fun getAutoDispatch(): Response<Map<String, Any?>>
+
+    @PUT("company/auto-dispatch")
+    suspend fun putAutoDispatch(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/dispatch/stop")
+    suspend fun stopDispatch(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/dispatch/start")
+    suspend fun startDispatch(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("jobs/offers/mine")
+    suspend fun getMyOffers(): Response<List<Map<String, Any?>>>
+
+    @POST("jobs/offers/{offerId}/respond")
+    suspend fun respondOffer(@Path("offerId") offerId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("jobs/{id}/closing")
+    suspend fun getClosing(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/closing/{action}")
+    suspend fun closingAction(@Path("id") id: String, @Path("action") action: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @POST("payroll/earnings/job/{jobId}/paid")
+    suspend fun setJobPaid(@Path("jobId") jobId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("payroll/unpaid")
+    suspend fun getUnpaid(): Response<List<Map<String, Any?>>>
+
     @PUT("company/tax-settings")
     suspend fun updateTaxSettings(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 

@@ -106,7 +106,7 @@ class TaxSettingsViewModel @Inject constructor(private val repo: CrmRepository) 
 
 /** City field with Google city suggestions (Places, cities only). Typing "City, ST" + Add also works. */
 @Composable
-private fun CityPicker(onPick: (TaxCity) -> Unit) {
+internal fun CityPicker(onPick: (TaxCity) -> Unit) {   // also used by the Ailot auto dispatch service areas
     val context = LocalContext.current
     val client = remember { runCatching { Places.createClient(context) }.getOrNull() }
     var text by remember { mutableStateOf("") }

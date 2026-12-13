@@ -246,6 +246,17 @@ data class JobOffer(
 ) : Parcelable
 
 @Parcelize
+data class JobDispatch(
+    val status: String = "",          // running | accepted | nobody | cancelled
+    val mode: String? = null,
+    val total: Int = 0,
+    val position: Int = 0,
+    val offering_to: List<String> = emptyList(),
+    val seconds_left: Int? = null,
+    val accepted_by: String? = null,
+) : Parcelable
+
+@Parcelize
 data class JobLinkInfo(
     val active: Boolean = false,
     val last_used_at: String? = null,
@@ -279,6 +290,11 @@ data class Job(
     // Permissions build: roster tech offer status + his private job link (office view).
     val latest_offer: JobOffer? = null,
     val job_link: JobLinkInfo? = null,
+    // David's 89: the SOURCE's own rate (or its override) for the Source chip.
+    val source_rate_pct: Double? = null,
+    val source_rate_overridden: Boolean = false,
+    // Item 84: auto dispatch run on this job.
+    val dispatch: JobDispatch? = null,
     val tags: List<String> = emptyList(),
     val notes: String? = null,
     val internal_notes: String? = null,

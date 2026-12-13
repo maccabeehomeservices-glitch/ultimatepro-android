@@ -493,8 +493,31 @@ class CrmRepository @Inject constructor(
     suspend fun deleteEstimate(id: String)                          = call { api.deleteEstimate(id) }
     suspend fun updateDepositSettings(id: String, depositRequired: Boolean, depositAmount: Double, depositType: String) =
         call { api.updateDepositSettings(id, mapOf("deposit_required" to depositRequired, "deposit_amount" to depositAmount, "deposit_type" to depositType)) }
-    suspend fun collectDeposit(id: String, amountCollected: Double, paymentMethod: String) =
-        call { api.collectDeposit(id, mapOf("amount_collected" to amountCollected, "payment_method" to paymentMethod)) }
+    suspend fun collectDeposit(id: String, amountCollected: Double, paymentMethod: String, collectedBy: String? = null) =
+        call { api.collectDeposit(id, buildMap { put("amount_collected", amountCollected); put("payment_method", paymentMethod)
+            if (!collectedBy.isNullOrBlank()) put("collected_by", collectedBy) }) }
+
+    // Batch 1 (David's 84-94)
+    private var paymentMethodsCache: List<Map<String, Any?>>? = null
+    suspend fun getPaymentMethods(force: Boolean = false): List<Map<String, Any?>> {
+        if (!force) paymentMethodsCache?.let { return it }
+        val r = call { api.getPaymentMethods() }
+        @Suppress("UNCHECKED_CAST")
+        val list = (r as? Result.Success)?.data?.get("methods") as? List<Map<String, Any?>>
+        if (list != null) paymentMethodsCache = list
+        return list ?: paymentMethodsCache ?: emptyList()
+    }
+    suspend fun putPaymentMethods(methods: List<Map<String, Any?>>) = call { api.putPaymentMethods(mapOf("methods" to methods)) }.also { paymentMethodsCache = null }
+    suspend fun getAutoDispatch()                        = call { api.getAutoDispatch() }
+    suspend fun putAutoDispatch(body: Map<String, Any?>) = call { api.putAutoDispatch(body) }
+    suspend fun stopDispatch(jobId: String)              = call { api.stopDispatch(jobId) }
+    suspend fun startDispatch(jobId: String)             = call { api.startDispatch(jobId) }
+    suspend fun getMyOffers()                            = call { api.getMyOffers() }
+    suspend fun respondOffer(offerId: String, action: String) = call { api.respondOffer(offerId, mapOf("action" to action)) }
+    suspend fun getClosing(jobId: String)                = call { api.getClosing(jobId) }
+    suspend fun closingAction(jobId: String, action: String, body: Map<String, Any?> = emptyMap()) = call { api.closingAction(jobId, action, body) }
+    suspend fun setJobPaid(jobId: String, paid: Boolean) = call { api.setJobPaid(jobId, mapOf("paid" to paid)) }
+    suspend fun getUnpaid()                              = call { api.getUnpaid() }
     // P2.38: estimate deposit via ScanPay.
     suspend fun createDepositScanPayQr(id: String)                  = call { api.createDepositScanPayQr(id) }
     suspend fun createDepositScanPayLink(id: String, method: String = "sms") =
@@ -512,9 +535,10 @@ class CrmRepository @Inject constructor(
         call { api.sendInvoice(id, mapOf("send_sms" to sendSms, "send_email" to sendEmail, "emails" to emails, "phones" to phones)) }
     suspend fun signInvoice(id: String, signature: String) =
         call { api.signInvoice(id, mapOf("signature" to signature)) }
-    suspend fun recordInvoicePayment(id: String, method: String, amount: Double?, notes: String? = null, confirmOverpayment: Boolean = false) =
+    suspend fun recordInvoicePayment(id: String, method: String, amount: Double?, notes: String? = null, confirmOverpayment: Boolean = false, collectedBy: String? = null) =
         call { api.recordInvoicePayment(id, buildMap {
             put("method", method); if (amount != null) put("amount", amount); if (notes != null) put("notes", notes)
+            if (!collectedBy.isNullOrBlank()) put("collected_by", collectedBy)   // David's 90
             if (confirmOverpayment) put("confirm_overpayment", true)   // P2.27 #3
         }) }
     suspend fun sendInvoiceReceipt(id: String, sendSms: Boolean = true, sendEmail: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList(), sendReviewRequest: Boolean = false) =

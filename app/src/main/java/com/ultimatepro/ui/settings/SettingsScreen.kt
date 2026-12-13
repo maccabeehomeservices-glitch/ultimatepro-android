@@ -70,6 +70,7 @@ fun SettingsScreen(
     onJobSources:          () -> Unit = {},
     onJobTypes:            () -> Unit = {},
     onTaxSettings:         () -> Unit = {},
+    onPaymentMethods:      () -> Unit = {},
     onMembershipPlans:     () -> Unit = {},
     onInventory:           () -> Unit = {},
     onTechnicians:         () -> Unit = {},
@@ -153,6 +154,9 @@ fun SettingsScreen(
                         description = "Track where jobs come from — contacts, ads, network")
                 Item("Job Types",        Icons.Default.Build,          onJobTypes,
                     description = "Pick your trades and the job types shown when creating a job")
+                if (canUi(role, perms, "team_settings", "view"))
+                    Item("Payment Methods", Icons.Default.Payments, onPaymentMethods,
+                        description = "Which ways customers can pay, custom methods, card fees")
                 Item("Tax Areas",        Icons.Default.Percent,        onTaxSettings,
                     description = "Tax rate for each area, and whether labor is taxed")
                 if (canUi(role, perms,"team_settings", "view"))

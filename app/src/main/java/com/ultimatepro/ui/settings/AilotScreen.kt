@@ -192,18 +192,18 @@ fun AilotScreen(
                     AppButton(onClick = { vm.load() }, label = "Retry")
                 }
             }
-            state.rules.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.FlashOn, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                    Spacer(Modifier.height(12.dp))
-                    Text("No automation rules", style = MaterialTheme.typography.titleMedium)
-                    Text("Tap New Rule to create one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
             else -> LazyColumn(
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 96.dp, start = 16.dp, end = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // David's 84: Ailot is the home for automations; Auto dispatch sits above the alert rules.
+                item { com.ultimatepro.ui.settings.AutoDispatchCard() }
+                if (state.rules.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No automation rules", style = MaterialTheme.typography.titleMedium)
+                        Text("Tap New Rule to create one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 items(state.rules, key = { it.id }) { rule ->
                     RuleCard(rule = rule, onToggle = { vm.toggleActive(rule) }, onOpen = { editing = rule })
                 }
