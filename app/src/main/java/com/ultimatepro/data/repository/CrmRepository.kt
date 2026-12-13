@@ -483,6 +483,8 @@ class CrmRepository @Inject constructor(
     suspend fun approveEstimate(id: String, signatureUrl: String?, signerName: String?) =
         call { api.approveEstimate(id, mapOf("signature_url" to signatureUrl, "signer_name" to signerName)) }
     suspend fun convertEstimateToInvoice(id: String)                = call { api.convertEstimateToInvoice(id) }
+    suspend fun convertEstimateToInvoiceWith(id: String, mode: String, invoiceId: String) = call { api.convertEstimateToInvoiceWith(id, mapOf("mode" to mode, "invoice_id" to invoiceId)) }
+    suspend fun getConvertOptions(id: String)                       = call { api.getConvertOptions(id) }
     suspend fun addEstimatePhoto(id: String, url: String, photoType: String = "before") =
         call { api.addEstimatePhoto(id, mapOf("url" to url, "photo_type" to photoType)) }
     suspend fun getEstimateTiers(id: String)                        = call { api.getEstimateTiers(id) }
@@ -499,15 +501,22 @@ class CrmRepository @Inject constructor(
 
     // Batch 1 (David's 84-94)
     private var paymentMethodsCache: List<Map<String, Any?>>? = null
+    private var cardReadyCache: Boolean? = null
+    /** This company has its own card (ScanPay) account; card buttons stay hidden without it. */
+    suspend fun getCardReady(force: Boolean = false): Boolean { if (force || cardReadyCache == null) getPaymentMethods(true); return cardReadyCache == true }
     suspend fun getPaymentMethods(force: Boolean = false): List<Map<String, Any?>> {
         if (!force) paymentMethodsCache?.let { return it }
         val r = call { api.getPaymentMethods() }
         @Suppress("UNCHECKED_CAST")
         val list = (r as? Result.Success)?.data?.get("methods") as? List<Map<String, Any?>>
+        (r as? Result.Success)?.data?.let { cardReadyCache = it["card_ready"] == true }
         if (list != null) paymentMethodsCache = list
         return list ?: paymentMethodsCache ?: emptyList()
     }
     suspend fun putPaymentMethods(methods: List<Map<String, Any?>>) = call { api.putPaymentMethods(mapOf("methods" to methods)) }.also { paymentMethodsCache = null }
+    suspend fun getPaymentAccount()                      = call { api.getPaymentAccount() }
+    suspend fun putPaymentAccount(body: Map<String, Any?>) = call { api.putPaymentAccount(body) }.also { cardReadyCache = null; paymentMethodsCache = null }
+    suspend fun deletePaymentAccount()                   = call { api.deletePaymentAccount() }.also { cardReadyCache = null; paymentMethodsCache = null }
     suspend fun getAutoDispatch()                        = call { api.getAutoDispatch() }
     suspend fun putAutoDispatch(body: Map<String, Any?>) = call { api.putAutoDispatch(body) }
     suspend fun stopDispatch(jobId: String)              = call { api.stopDispatch(jobId) }

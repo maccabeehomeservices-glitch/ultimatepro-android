@@ -2183,7 +2183,7 @@ fun JobDetailScreen(
                                             Text(est.estimate_number, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(formatMoney(est.total), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium)
+                                            Text(com.ultimatepro.ui.estimates.estimateTotalText(est), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium)
                                             Surface(shape = RoundedCornerShape(4.dp), color = estStatusColor.copy(alpha = 0.12f)) {
                                                 Text(
                                                     est.status.replaceFirstChar { it.uppercase() },

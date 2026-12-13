@@ -478,6 +478,8 @@ data class Estimate(
     @SerializedName("presentation_mode") val presentationMode: String = "standard",
     @SerializedName("selected_tier_id")  val selectedTierId: String? = null,
     val tiers: List<EstimateTier>? = null,
+    // David's 63: each Good/Better/Best option's own total (GET /estimates), shown until one is picked.
+    val tier_totals: List<TierTotal>? = null,
     val qbo_id: String? = null,
     val created_at: String? = null
 ) : Parcelable {
@@ -485,6 +487,9 @@ data class Estimate(
     val isSigned get() = customer_signature != null
     val isGbb get() = presentationMode == "gbb"
 }
+
+@Parcelize
+data class TierTotal(val label: String = "", val total: Double = 0.0) : Parcelable
 
 // ─── Invoice ──────────────────────────────────────────────────────────────
 

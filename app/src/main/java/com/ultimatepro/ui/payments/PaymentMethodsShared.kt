@@ -61,12 +61,20 @@ class PaymentMethodsViewModel @Inject constructor(private val repo: CrmRepositor
     val msg = _msg.asStateFlow()
     private val _saving = MutableStateFlow(false)
     val saving = _saving.asStateFlow()
+    // Card payments: this company's own ScanPay team. Card buttons stay hidden without it.
+    private val _cardReady = MutableStateFlow(false)
+    val cardReady = _cardReady.asStateFlow()
+    private val _acct = MutableStateFlow<Map<String, Any?>?>(null)
+    val acct = _acct.asStateFlow()
+    private val _acctBusy = MutableStateFlow(false)
+    val acctBusy = _acctBusy.asStateFlow()
 
     init { load() }
 
     fun load(force: Boolean = false) = viewModelScope.launch {
         val list = repo.getPaymentMethods(force)
         if (list.isNotEmpty()) _methods.value = parseMethods(list)
+        _cardReady.value = repo.getCardReady()
         _loaded.value = true
         _canEdit.value = com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }, "company_payments")
     }
@@ -74,7 +82,7 @@ class PaymentMethodsViewModel @Inject constructor(private val repo: CrmRepositor
     /** Enabled methods someone records by hand (the in-app card / payment link is charged through ScanPay). */
     fun manual(): List<PayMethodDef> = _methods.value.filter { it.enabled && it.key != "payment_link" }
     /** Card in the app (ScanPay QR / link) shows unless the owner switched it off. */
-    fun inAppCardOn(): Boolean = _methods.value.firstOrNull { it.key == "payment_link" }?.enabled ?: true
+    fun inAppCardOn(): Boolean = _cardReady.value && (_methods.value.firstOrNull { it.key == "payment_link" }?.enabled ?: true)
 
     fun set(list: List<PayMethodDef>) { _methods.value = list }
 
@@ -91,8 +99,27 @@ class PaymentMethodsViewModel @Inject constructor(private val repo: CrmRepositor
         }
         _saving.value = false
     }
+    fun loadAccount() = viewModelScope.launch { _acct.value = (repo.getPaymentAccount() as? Result.Success)?.data }
+    fun saveAccount(apiKey: String, memberId: String, teamId: String, done: () -> Unit) = viewModelScope.launch {
+        _acctBusy.value = true
+        when (val r = repo.putPaymentAccount(mapOf("api_key" to apiKey.trim(), "member_id" to memberId.trim(), "team_id" to teamId.trim().ifBlank { null }))) {
+            is Result.Success -> { _acct.value = r.data; _cardReady.value = r.data["card_ready"] == true; _msg.value = "Card account checked with ScanPay and saved"; done() }
+            is Result.Error -> _msg.value = r.message
+        }
+        _acctBusy.value = false
+    }
+    fun removeAccount() = viewModelScope.launch {
+        _acctBusy.value = true
+        when (val r = repo.deletePaymentAccount()) {
+            is Result.Success -> { _acct.value = r.data; _cardReady.value = r.data["card_ready"] == true; _msg.value = "Card account removed. Card payments are off." }
+            is Result.Error -> _msg.value = r.message
+        }
+        _acctBusy.value = false
+    }
     fun clearMsg() { _msg.value = null }
 }
+
+const val NO_CARD_TEXT = "Card payments are not set up for your company. An admin can add your ScanPay account in Settings, Payment Methods."
 
 /** Who is holding the money (David's 90). Empty = the server default. Hidden for the in-app card. */
 @Composable
@@ -120,7 +147,12 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
     var newName by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { vm.load(force = true) }
+    LaunchedEffect(Unit) { vm.load(force = true); vm.loadAccount() }
+    val acct by vm.acct.collectAsState()
+    val acctBusy by vm.acctBusy.collectAsState()
+    var apiKey by remember { mutableStateOf("") }
+    var memberId by remember { mutableStateOf("") }
+    var teamId by remember { mutableStateOf("") }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
@@ -132,6 +164,31 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Card payments (ScanPay)", fontWeight = FontWeight.Bold)
+                    Text("Card money goes to your company's own ScanPay team, with your tax ID and your payout bank. Set those up in ScanPay, then paste that team's API key here.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val a = acct
+                    if (a?.get("card_ready") == true) {
+                        Text("✓ Card payments are on. Key ending ${a["key_last4"] ?: ""}" + (a["member_id"]?.let { " · member $it" } ?: "") +
+                            (a["team_id"]?.let { " · team $it" } ?: "") + (if (a["source"] == "server") " · set up by UltimatePro" else ""), style = MaterialTheme.typography.bodySmall)
+                        a["verified_at"]?.let { Text("Checked with ScanPay $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (canEdit && a["source"] == "company") AppButton(onClick = { vm.removeAccount() }, label = "Remove card account", loading = acctBusy, enabled = !acctBusy)
+                    } else Text("Card payments are off until your account is added. Card buttons stay hidden.", style = MaterialTheme.typography.bodySmall)
+                    if (canEdit) {
+                        OutlinedTextField(apiKey, { apiKey = it }, label = { Text("ScanPay API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), shape = RoundedCornerShape(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(memberId, { memberId = it }, label = { Text("Member ID") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+                            OutlinedTextField(teamId, { teamId = it }, label = { Text("Team ID") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+                        }
+                        AppButton(onClick = { vm.saveAccount(apiKey, memberId, teamId) { apiKey = ""; memberId = ""; teamId = "" } },
+                            label = if (a?.get("card_ready") == true) "Replace card account" else "Check and save", fillMaxWidth = true,
+                            enabled = apiKey.isNotBlank() && memberId.isNotBlank() && !acctBusy, loading = acctBusy)
+                    }
+                }
+            }
             Text("Only the methods switched on show when someone takes a payment. A card fee comes off the job before the tech split.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!loaded) CircularProgressIndicator()

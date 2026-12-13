@@ -125,6 +125,16 @@ interface ApiService {
     @PUT("company/payment-methods")
     suspend fun putPaymentMethods(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
+    // Per-company card (ScanPay) account: card buttons only show when card_ready.
+    @GET("company/payment-account")
+    suspend fun getPaymentAccount(): Response<Map<String, Any?>>
+
+    @PUT("company/payment-account")
+    suspend fun putPaymentAccount(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @DELETE("company/payment-account")
+    suspend fun deletePaymentAccount(): Response<Map<String, Any?>>
+
     @GET("company/auto-dispatch")
     suspend fun getAutoDispatch(): Response<Map<String, Any?>>
 
@@ -460,6 +470,13 @@ interface ApiService {
 
     @POST("estimates/{id}/convert-to-invoice")
     suspend fun convertEstimateToInvoice(@Path("id") id: String): Response<Map<String, Any>>
+
+    // David's 75: Keep & Add / Replace is decided by the server (no client-side merge).
+    @POST("estimates/{id}/convert-to-invoice")
+    suspend fun convertEstimateToInvoiceWith(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
+    @GET("estimates/{id}/convert-options")
+    suspend fun getConvertOptions(@Path("id") id: String): Response<Map<String, Any?>>
 
     @POST("estimates/{id}/add-photo")
     suspend fun addEstimatePhoto(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards String>): Response<Map<String, Any>>

@@ -441,6 +441,9 @@ fun InvoiceDetailScreen(
     LaunchedEffect(Unit) { pickerVm?.clearPicked() }
     LaunchedEffect(id) { vm.loadInv(id) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
+    // Card payments only with this company's own ScanPay account.
+    val detailPm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val cardReady by detailPm.cardReady.collectAsState()
     LaunchedEffect(picked) {
         if (picked.isNotEmpty()) {
             vm.addLineItems(id, picked.values)
@@ -634,7 +637,11 @@ fun InvoiceDetailScreen(
                     // P2.37: ScanPay payment link — available for ANY invoice with a
                     // balance due, regardless of signature state (David collects after
                     // approval too). Creates the ScanPay invoice + texts the pay link.
-                    if (i.status != "paid" && i.balance_due > 0 &&
+                    if (i.status != "paid" && i.balance_due > 0 && !cardReady &&
+                        com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self")) {
+                        Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (i.status != "paid" && i.balance_due > 0 && cardReady &&
                         com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self")) {
                         val spLoading by vm.scanPayLoading.collectAsState()
                         AppButton(
@@ -937,6 +944,7 @@ fun PaymentScreen(
     var collectedBy by remember { mutableStateOf("") }   // David's 90: Tech / Company, empty = server default
     val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val pmList by pmVm.methods.collectAsState()
+    val payCardReady by pmVm.cardReady.collectAsState()
 
     LaunchedEffect(invoiceId) { vm.loadInv(invoiceId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
@@ -954,7 +962,7 @@ fun PaymentScreen(
         "zelle" to (Icons.Default.PhoneAndroid to Color(0xFF6A1B9A)), "venmo" to (Icons.Default.PhoneAndroid to Color(0xFF1E88E5)),
         "cashapp" to (Icons.Default.PhoneAndroid to Color(0xFF00C853)), "other" to (Icons.Default.MoreHoriz to Color(0xFF616161)),
     )
-    val methods = (if (pmVm.inAppCardOn()) listOf(
+    val methods = (if (payCardReady && pmVm.inAppCardOn()) listOf(
         PayMethod("scanpay_qr",   "ScanPay QR",    Icons.Default.QrCode,       Color(0xFF16a34a)),
         PayMethod("scanpay_link", "ScanPay Link",  Icons.Default.Link,          Color(0xFF1565C0)),
     ) else emptyList()) + pmList.filter { it.enabled && it.key != "payment_link" }.map { m ->
@@ -998,6 +1006,8 @@ fun PaymentScreen(
             }
 
             Text("Select Payment Method", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (!payCardReady) Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
 
             // Method grid (2 cols)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

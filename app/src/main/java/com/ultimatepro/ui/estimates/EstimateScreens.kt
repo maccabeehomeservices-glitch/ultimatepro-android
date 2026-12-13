@@ -543,23 +543,20 @@ class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : V
         }
     }
     fun convert(id: String, onDone: (String) -> Unit) { viewModelScope.launch { when (val r = repo.convertEstimateToInvoice(id)) { is Result.Success -> { val inv = (r.data["invoice"] as? Map<*,*>)?.get("id") as? String ?: ""; _msg.value = "Converted!"; onDone(inv) }; is Result.Error -> _msg.value = r.message } } }
-    fun fetchJobInvoice(jobId: String, onResult: (existingItems: List<LineItem>) -> Unit) {
+    // David's 75: ask the server first. If the job already has an unpaid invoice the caller shows
+    // Cancel / Replace / Keep & Add; otherwise convert straight away. The old client-side merge
+    // (it made a second invoice and could bill twice) is gone.
+    fun convertChecked(id: String, onChoose: (Map<String, Any?>) -> Unit, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.getInvoices(jobId = jobId)) {
-                is Result.Success -> onResult(r.data.invoices.firstOrNull()?.line_items ?: emptyList())
-                is Result.Error   -> onResult(emptyList())
-            }
+            val opts = (repo.getConvertOptions(id) as? Result.Success)?.data
+            if (opts?.get("open_invoice") is Map<*, *>) onChoose(opts) else convert(id, onDone)
         }
     }
-    fun appendItemsToInvoice(invoiceId: String, extraItems: List<LineItem>, onDone: () -> Unit) {
+    fun convertMode(id: String, mode: String, invoiceId: String, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.getInvoice(invoiceId)) {
-                is Result.Success -> {
-                    val merged = r.data.line_items + extraItems
-                    repo.updateInvoice(invoiceId, mapOf("line_items" to merged))
-                    onDone()
-                }
-                is Result.Error -> onDone()
+            when (val r = repo.convertEstimateToInvoiceWith(id, mode, invoiceId)) {
+                is Result.Success -> { val inv = (r.data["invoice"] as? Map<*, *>)?.get("id") as? String ?: invoiceId; _msg.value = if (mode == "replace") "Invoice replaced" else "Added to the invoice"; onDone(inv) }
+                is Result.Error -> _msg.value = r.message
             }
         }
     }
@@ -801,7 +798,7 @@ fun EstimateRow(est: Estimate, onClick: () -> Unit) {
                 est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
                 if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
             }
-            Column(horizontalAlignment = Alignment.End) { Text(formatMoney(est.total), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
+            Column(horizontalAlignment = Alignment.End) { Text(estimateTotalText(est), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
         }
     }
 }
@@ -826,6 +823,9 @@ fun EstimateDetailScreen(
     var showApprovedBanner by remember { mutableStateOf(false) }
     var prevStatus by remember { mutableStateOf<String?>(null) }
     var showDepositDialog by remember { mutableStateOf(false) }
+    var convertChoice by remember { mutableStateOf<Map<String, Any?>?>(null) }   // David's 75
+    convertChoice?.let { o -> ConvertChoiceDialog(o, onCancel = { convertChoice = null },
+        onPick = { mode, invId -> convertChoice = null; converting = true; vm.convertMode(id, mode, invId) { onConvertToInvoice(it) } }) }
     LaunchedEffect(id) { vm.loadEst(id) }
     // Reload when returning from sign/edit screens so signature/changes appear immediately
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -1083,7 +1083,7 @@ fun EstimateDetailScreen(
                         if (e.isSigned) {
                             // Signed state: Convert to Invoice is the primary action
                             AppButton(
-                                onClick = { converting = true; vm.convert(e.id) { onConvertToInvoice(it) } },
+                                onClick = { converting = true; vm.convertChecked(e.id, { o -> converting = false; convertChoice = o }) { onConvertToInvoice(it) } },
                                 label = "Convert to Invoice",
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !converting,
@@ -1854,7 +1854,7 @@ fun EstimateSignScreen(
     var pendingNeedsDeposit by remember { mutableStateOf(false) }
     var showAddToInvoiceDialog by remember { mutableStateOf(false) }
     var showKeepReplaceDialog by remember { mutableStateOf(false) }
-    var pendingOldItems by remember { mutableStateOf<List<LineItem>>(emptyList()) }
+    var pendingChoice by remember { mutableStateOf<Map<String, Any?>?>(null) }
 
     LaunchedEffect(estimateId) { vm.loadEst(estimateId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
@@ -1916,14 +1916,7 @@ fun EstimateSignScreen(
                     showAddToInvoiceDialog = false
                     val jobId = pendingSignedJobId
                     if (jobId != null) {
-                        vm.fetchJobInvoice(jobId) { existingItems ->
-                            if (existingItems.isNotEmpty()) {
-                                pendingOldItems = existingItems
-                                showKeepReplaceDialog = true
-                            } else {
-                                vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                            }
-                        }
+                        vm.convertChecked(estimateId, { o -> pendingChoice = o; showKeepReplaceDialog = true }) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     } else {
                         vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     }
@@ -1935,27 +1928,33 @@ fun EstimateSignScreen(
         )
     }
 
-    if (showKeepReplaceDialog) {
-        AlertDialog(
-            onDismissRequest = { showKeepReplaceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) },
-            title = { Text("Invoice already has items") },
-            text = { Text("Keep existing items and add estimate items, or replace all items with estimate items?") },
-            confirmButton = {
-                AppButton(onClick = {
-                    showKeepReplaceDialog = false
-                    vm.convert(estimateId) { newInvId ->
-                        vm.appendItemsToInvoice(newInvId, pendingOldItems) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                    }
-                }, label = "Keep & Add")
-            },
-            dismissButton = {
-                AppButton(onClick = {
-                    showKeepReplaceDialog = false
-                    vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                }, label = "Replace")
-            }
-        )
+    if (showKeepReplaceDialog) pendingChoice?.let { o ->
+        ConvertChoiceDialog(o, onCancel = { showKeepReplaceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) },
+            onPick = { mode, invId -> showKeepReplaceDialog = false; vm.convertMode(estimateId, mode, invId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) } })
     }
+}
+
+/** David's 75: the job already has an unpaid invoice. Same text and choices as web. */
+@Composable
+private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPick: (mode: String, invoiceId: String) -> Unit) {
+    val inv = o["open_invoice"] as? Map<*, *> ?: return
+    val invId = inv["id"].toString()
+    val canReplace = o["can_replace"] == true
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("This job already has an unpaid invoice") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val n = (inv["items"] as? Number)?.toInt() ?: 0
+            Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
+            Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
+            if (!canReplace) Text("Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
+        } },
+        confirmButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppButton(onClick = { onPick("keep_add", invId) }, label = "Keep & Add", labelColor = AppColors.Blue)
+            AppButton(onClick = { onPick("replace", invId) }, label = "Replace", enabled = canReplace)
+            AppButton(onClick = onCancel, label = "Cancel")
+        } },
+    )
 }
 
 // ─── SCREEN: Deposit Collection ───────────────────────────────────────────
@@ -1978,6 +1977,7 @@ fun DepositCollectionScreen(
     var collectedBy by remember { mutableStateOf("") }   // David's 90
     val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val pmList by pmVm.methods.collectAsState()
+    val depCardReady by pmVm.cardReady.collectAsState()
     var amountText by remember { mutableStateOf("") }
     var collecting by remember { mutableStateOf(false) }
     var success by remember { mutableStateOf(false) }
@@ -2065,7 +2065,8 @@ fun DepositCollectionScreen(
                     CRMCard {
                         SectionLabel("PAYMENT METHOD")
                         // David's 91: the in-app card (ScanPay) + the methods the owner switched on.
-                        ((if (pmVm.inAppCardOn()) listOf("scanpay" to "Card in the app (ScanPay)") else emptyList()) +
+                        if (!depCardReady) Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ((if (depCardReady && pmVm.inAppCardOn()) listOf("scanpay" to "Card in the app (ScanPay)") else emptyList()) +
                             pmList.filter { it.enabled && it.key != "payment_link" }.map { it.key to it.label }).forEach { (value, label) ->
                             Row(Modifier.fillMaxWidth().clickable { method = value }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = method == value, onClick = { method = value })
@@ -2483,4 +2484,14 @@ fun EstimateSendScreen(
             )
         }
     }
+}
+
+
+/** David's 63: an unpicked Good/Better/Best estimate shows each option's own total, never one combined total. */
+fun estimateTotalText(e: Estimate): String {
+    val tiers = e.tier_totals.orEmpty()
+    // The server fills tier_totals only for option (GBB) estimates; staging also has presentation_mode "tiers".
+    return if (e.selectedTierId == null && tiers.isNotEmpty() && (e.isGbb || e.presentationMode in listOf("tiers", "good_better_best") || tiers.size > 1))
+        tiers.joinToString(" · ") { "${it.label} ${formatMoney(it.total)}" }
+    else formatMoney(e.total)
 }
