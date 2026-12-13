@@ -7,6 +7,8 @@ import androidx.compose.animation.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -229,6 +231,8 @@ fun App(
             wasLoggedIn.value = loggedIn
         }
 
+        // David's 81b: one app-wide layer for the small top save toasts.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         NavHost(
             navController    = navController,
             startDestination = if (loggedIn) Route.DASHBOARD else Route.LOGIN,
@@ -857,6 +861,8 @@ fun App(
             composable(Route.PROFIT_SIMULATOR) {
                 ProfitSimulatorScreen(onBack = { navController.popBackStack() })
             }
+        }
+        com.ultimatepro.ui.common.SaveToastOverlay(Modifier.align(androidx.compose.ui.Alignment.TopCenter).statusBarsPadding())
         }
     }
 }

@@ -282,6 +282,18 @@ class JobViewModel @Inject constructor(
             _s.update { it.copy(jobEvents = (r as? Result.Success)?.data ?: emptyList()) }
         }
     }
+    // David's 81a: in-place saves. Return true when the server accepted it; the job is refreshed.
+    suspend fun saveJobField(id: String, data: Map<String, Any?>): Boolean {
+        val r = repo.updateJob(id, data)
+        if (r is Result.Success) refreshJob(id)
+        return r is Result.Success
+    }
+    suspend fun saveCustomerField(customerId: String, jobId: String, data: Map<String, Any?>): Boolean {
+        val r = repo.updateCustomer(customerId, data + ("job_id" to jobId))
+        if (r is Result.Success) refreshJob(jobId)
+        return r is Result.Success
+    }
+
     // Item 84: stop / run again the auto dispatch on this job.
     fun dispatchAction(id: String, start: Boolean) {
         viewModelScope.launch {
@@ -1967,6 +1979,11 @@ fun JobDetailScreen(
                     Text("Customer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     AppButton(onClick = { onCustomer(job.customer_id) }, label = "View")
                 }
+                // David's 81a: edit in place; each field saves when you leave it (top toast; History logs it).
+                if (com.ultimatepro.domain.model.canPermission(state.perms, "customers", "full") && !isPartnerReceiver) {
+                    CustomerInPlaceFields(job) { data -> vm.saveCustomerField(job.customer_id, jobId, data) }
+                    Spacer(Modifier.height(8.dp))
+                }
                 InfoRow(Icons.Default.Person, "Name", job.customerName)
                 job.cust_phone?.let { ph ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2001,6 +2018,10 @@ fun JobDetailScreen(
                 }
                 job.custFullAddress.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.LocationOn, "Address", it) }
             } }
+            // David's 81a/e: job details in place (address, schedule, duration, tags); completed-job line.
+            if (com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "edit_self") && !isPartnerReceiver) {
+                item { JobDetailsInPlaceCard(job) { data -> vm.saveJobField(jobId, data) } }
+            }
             // Linked job card (go-back / follow-up reference)
             if (job.linked_job_id != null) {
                 item { CRMCard {
@@ -2052,19 +2073,10 @@ fun JobDetailScreen(
             item { CRMCard {
                 Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = notesText,
-                    onValueChange = { notesText = it },
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { fs ->
-                        if (!fs.isFocused && notesText != savedNotes) {
-                            savedNotes = notesText
-                            vm.updateNotes(jobId, notesText)
-                        }
-                    },
-                    placeholder = { Text("Add notes…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    minLines = 3,
-                    shape = RoundedCornerShape(10.dp)
-                )
+                // David's 80/81 + QA#71: saves on leaving the field, Back or the app going to the background
+                // ("" clears the note); top toast; the mic puts spoken text on top.
+                com.ultimatepro.ui.common.AutoSaveField("", job.notes.orEmpty(), { v -> vm.saveJobField(jobId, mapOf("notes" to v)) },
+                    Modifier.fillMaxWidth(), toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…")
             } }
             // Tech Permissions card (only show when this is a received job)
             if (isPartnerReceiver && job.tech_permissions.isNotEmpty()) {
@@ -4029,7 +4041,11 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
             // ── JOB NOTES ─────────────────────────────────────────────────
             SectionLabel("JOB NOTES")
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes for technician") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            // David's 80: speak a note; the words go on top of what is already there.
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes for technician") }, minLines = 3, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                com.ultimatepro.ui.common.MicButton(onText = { spoken -> notes = com.ultimatepro.ui.common.addOnTop(notes, spoken) })
+            }
 
             // ── SCHEDULE ──────────────────────────────────────────────────
             SectionLabel("SCHEDULE")
@@ -4733,17 +4749,53 @@ private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, o
 private val EVENT_KIND = mapOf(
     "offer_sent" to "Offer sent", "offer_accepted" to "Accepted", "offer_rejected" to "Rejected", "offer_expired" to "Offer expired", "offer_failed" to "Offer not delivered",
     "link_action" to "Through job link", "link_revoked" to "Job link turned off", "edit" to "Edited", "status" to "Status",
+    "payment" to "Payment", "parts" to "Parts", "dispatch_started" to "Auto dispatch started", "dispatch_nobody" to "Nobody accepted",
 )
+
+private fun eventDesc(e: Map<String, Any?>): String {
+    val kind = e["kind"]?.toString() ?: ""
+    val detail = e["detail"] as? Map<*, *>
+    return when {
+        kind == "edit" && e["field"] != null -> "${e["field"].toString().replace('_', ' ')}: ${e["old_value"] ?: "empty"} → ${e["new_value"] ?: "empty"}"
+        kind == "link_action" -> "${detail?.get("method") ?: ""} ${detail?.get("path") ?: ""}".trim()
+        kind == "offer_accepted" && detail?.get("auto") == true -> "Auto-accept"
+        detail?.get("channel") != null -> "by ${detail["channel"]}"
+        detail?.get("via") != null -> "by ${detail["via"]}"
+        else -> ""
+    }
+}
+
+// David's 81d: edits close together (2 min) by the same person show as one entry.
+private fun groupEvents(events: List<Map<String, Any?>>): List<Pair<Map<String, Any?>, List<Map<String, Any?>>>> {
+    val out = mutableListOf<Pair<Map<String, Any?>, MutableList<Map<String, Any?>>>>()
+    fun ms(e: Map<String, Any?>) = runCatching { java.time.OffsetDateTime.parse(e["created_at"].toString()).toInstant().toEpochMilli() }.getOrNull()
+    for (e in events) {
+        val last = out.lastOrNull()
+        val a = last?.let { ms(it.first) }; val b = ms(e)
+        if (last != null && e["kind"] == "edit" && last.first["kind"] == "edit" && last.first["actor"] == e["actor"] && a != null && b != null && kotlin.math.abs(a - b) < 120_000) {
+            last.second.add(e); continue
+        }
+        out.add(e to mutableListOf())
+    }
+    return out
+}
 
 @Composable
 private fun JobEventsCard(events: List<Map<String, Any?>>?) {
+    var only by remember { mutableStateOf("all") }
     CRMCard {
-        Text("Job history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Job history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            listOf("all" to "All", "edits" to "Edits").forEach { (v, l) ->
+                AppButton(onClick = { only = v }, label = (if (only == v) "✓ " else "") + l, labelColor = if (only == v) AppColors.Blue else Color(0xFF1D1C18), modifier = Modifier.padding(start = 4.dp))
+            }
+        }
         Spacer(Modifier.height(6.dp))
+        val shown = groupEvents((events ?: emptyList()).filter { only == "all" || it["kind"] == "edit" })
         when {
             events == null -> CircularProgressIndicator(Modifier.size(20.dp))
-            events.isEmpty() -> Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else -> events.forEach { e ->
+            shown.isEmpty() -> Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> shown.forEach { (e, more) ->
                 val kind = e["kind"]?.toString() ?: ""
                 val detail = e["detail"] as? Map<*, *>
                 val desc = when {
@@ -4761,6 +4813,7 @@ private fun JobEventsCard(events: List<Map<String, Any?>>?) {
                     }
                     Text(listOfNotNull(e["actor"]?.toString(), desc.ifBlank { null }).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    more.forEach { m -> Text(eventDesc(m), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }

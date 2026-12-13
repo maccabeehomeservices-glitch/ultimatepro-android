@@ -60,6 +60,8 @@ import javax.inject.Inject
 // ─── Invoice ViewModel ────────────────────────────────────────────────────
 @HiltViewModel
 class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    // David's 81f: PATCH /invoices/:id/notes (any time, signed and paid too).
+    suspend fun saveNotes(id: String, notes: String): Boolean = repo.patchInvoiceNotes(id, notes).also { if (it) loadInv(id) }
     private val _invs = MutableStateFlow<List<Invoice>>(emptyList()); val invoices = _invs.asStateFlow()
     private val _sel  = MutableStateFlow<Invoice?>(null);             val selected  = _sel.asStateFlow()
     private val _l    = MutableStateFlow(true);                       val loading   = _l.asStateFlow()
@@ -592,9 +594,10 @@ fun InvoiceDetailScreen(
                     }
                 } }
                 // Notes
-                i.notes?.takeIf { it.isNotBlank() }?.let { notes ->
-                    item { CRMCard { SectionLabel("NOTES"); Text(notes, style = MaterialTheme.typography.bodyMedium) } }
-                }
+                // David's 80/81f: invoice notes editable at any time (signed and paid too), autosave + top toast, mic on top.
+                item { CRMCard { SectionLabel("NOTES")
+                    com.ultimatepro.ui.common.AutoSaveField("", i.notes.orEmpty(), { v -> vm.saveNotes(i.id, v) }, Modifier.fillMaxWidth(),
+                        toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…") } }
                 // Terms (P2.17 PART 2 — company default or per-document override)
                 i.terms?.takeIf { it.isNotBlank() }?.let { terms ->
                     item { CRMCard { SectionLabel("TERMS"); Text(terms, style = MaterialTheme.typography.bodyMedium) } }

@@ -261,6 +261,9 @@ data class JobDispatch(
 ) : Parcelable
 
 @Parcelize
+data class JobMoneySaved(val by: String? = null, val at: String? = null) : Parcelable
+
+@Parcelize
 data class JobLinkInfo(
     val active: Boolean = false,
     val last_used_at: String? = null,
@@ -299,6 +302,8 @@ data class Job(
     val source_rate_overridden: Boolean = false,
     // Item 84: auto dispatch run on this job.
     val dispatch: JobDispatch? = null,
+    // David's 81e: who last saved the money section and when.
+    val money_saved: JobMoneySaved? = null,
     val tags: List<String> = emptyList(),
     val notes: String? = null,
     val internal_notes: String? = null,

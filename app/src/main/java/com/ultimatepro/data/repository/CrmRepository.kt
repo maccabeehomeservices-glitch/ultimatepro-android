@@ -518,6 +518,8 @@ class CrmRepository @Inject constructor(
     suspend fun closingAction(jobId: String, action: String, body: Map<String, Any?> = emptyMap()) = call { api.closingAction(jobId, action, body) }
     suspend fun setJobPaid(jobId: String, paid: Boolean) = call { api.setJobPaid(jobId, mapOf("paid" to paid)) }
     suspend fun getUnpaid()                              = call { api.getUnpaid() }
+    suspend fun patchEstimateNotes(id: String, notes: String) = call { api.patchEstimateNotes(id, mapOf("notes" to notes)) } is Result.Success
+    suspend fun patchInvoiceNotes(id: String, notes: String)  = call { api.patchInvoiceNotes(id, mapOf("notes" to notes)) } is Result.Success
     // P2.38: estimate deposit via ScanPay.
     suspend fun createDepositScanPayQr(id: String)                  = call { api.createDepositScanPayQr(id) }
     suspend fun createDepositScanPayLink(id: String, method: String = "sms") =

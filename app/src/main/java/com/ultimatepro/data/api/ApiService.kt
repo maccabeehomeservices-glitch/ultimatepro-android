@@ -529,6 +529,13 @@ interface ApiService {
     @POST("invoices/{id}/void")
     suspend fun voidInvoice(@Path("id") id: String): Response<Map<String, Any>>
 
+    // David's 81f: estimate / invoice notes save at any time (signed and paid too).
+    @PATCH("estimates/{id}/notes")
+    suspend fun patchEstimateNotes(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @PATCH("invoices/{id}/notes")
+    suspend fun patchInvoiceNotes(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     @PATCH("invoices/{id}/stop-followup")
     suspend fun stopInvoiceFollowup(@Path("id") id: String): Response<Map<String, Any>>
 

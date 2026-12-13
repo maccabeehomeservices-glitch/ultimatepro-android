@@ -452,6 +452,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
 // ─── Estimate List/Detail ViewModel ──────────────────────────────────────
 @HiltViewModel
 class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    // David's 81f: PATCH /estimates/:id/notes (any time, signed too).
+    suspend fun saveNotes(id: String, notes: String): Boolean = repo.patchEstimateNotes(id, notes).also { if (it) loadEst(id) }
     private val _ests     = MutableStateFlow<List<Estimate>>(emptyList()); val estimates   = _ests.asStateFlow()
     private val _sel      = MutableStateFlow<Estimate?>(null);             val selected    = _sel.asStateFlow()
     private val _customer = MutableStateFlow<Customer?>(null);             val customer    = _customer.asStateFlow()
@@ -1059,6 +1061,10 @@ fun EstimateDetailScreen(
                     if (disc.isNotEmpty()) item { CRMCard { SectionLabel("DISCOUNTS"); disc.forEach { li -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange, fontWeight = FontWeight.SemiBold) } } } }
                     item { TotalsCard(e.subtotal, e.tax_total, e.discount_total, e.total) }
                 }
+                // David's 80/81f: estimate notes editable at any time (signed too), autosave + top toast, mic on top.
+                item { CRMCard { SectionLabel("NOTES")
+                    com.ultimatepro.ui.common.AutoSaveField("", e.notes.orEmpty(), { v -> vm.saveNotes(e.id, v) }, Modifier.fillMaxWidth(),
+                        toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…") } }
                 // For GBB with a selected tier, show the selected totals
                 if (e.isGbb && e.selectedTierId != null) {
                     item { TotalsCard(e.subtotal, e.tax_total, e.discount_total, e.total) }
@@ -1250,11 +1256,27 @@ fun EstimateBuildScreen(
     }
     LaunchedEffect(st.error) { st.error?.let { snack.showSnackbar(it); vm.clearError() } }
 
+    // David's 81f: warn before leaving with unsaved changes (Back or the top arrow).
+    val contentKey = listOf(st.lineItems, st.tiers, st.notes, st.terms, st.depositAmount)
+    var baseline by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(st.loading) { if (!st.loading && baseline == null) baseline = contentKey }
+    var justSaved by remember { mutableStateOf(false) }
+    val dirty = baseline != null && contentKey != baseline && !justSaved
+    var askLeave by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = dirty) { askLeave = true }
+    if (askLeave) AlertDialog(
+        onDismissRequest = { askLeave = false },
+        title = { Text("Leave without saving?") },
+        text = { Text("You have changes that are not saved.") },
+        confirmButton = { AppButton(onClick = { askLeave = false; onBack() }, label = "Leave", labelColor = AppColors.Red) },
+        dismissButton = { AppButton(onClick = { askLeave = false }, label = "Stay") },
+    )
+
     Scaffold(snackbarHost = { SnackbarHost(snack) },
         topBar = {
             Column {
             TopAppBar(title = { Text(if (estimateId == null) "Create Estimate" else "Edit Estimate", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                navigationIcon = { IconButton(onClick = { if (dirty) askLeave = true else onBack() }) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = { if (st.saving) CircularProgressIndicator(Modifier.size(20.dp).padding(end = 8.dp), strokeWidth = 2.dp) })
             ShineHairline()
             }
@@ -1263,7 +1285,7 @@ fun EstimateBuildScreen(
             val hasItems = if (isGbb) st.tiers.any { it.lineItems.isNotEmpty() } else st.lineItems.isNotEmpty()
             Surface(tonalElevation = 8.dp) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { vm.save(jobId, estimateId) { scope.launch { snack.showSnackbar("Estimate saved") }; scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.weight(1f), enabled = !st.saving)
+                    AppButton(onClick = { vm.save(jobId, estimateId) { justSaved = true; com.ultimatepro.ui.common.SaveToasts.show(true, "Estimate"); scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.weight(1f), enabled = !st.saving)
                     AppButton(onClick = { vm.save(jobId, estimateId) { onSign(it) } }, label = "Get Signature", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
                     AppButton(onClick = { vm.save(jobId, estimateId) { onSend(it) } }, label = "Send for Sig", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
                 }
