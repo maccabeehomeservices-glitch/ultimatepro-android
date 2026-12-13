@@ -232,7 +232,7 @@ fun roleLabelFor(u: User, schema: PermSchema?): String {
     val labels = schema?.roleLabels?.ifEmpty { null } ?: FALLBACK_ROLE_LABELS
     if (u.role == "owner") return labels["owner"] ?: "Owner"
     u.custom_role_name?.takeIf { it.isNotBlank() }?.let { return it }
-    val custom = !u.permissions.isNullOrEmpty()
+    val custom = !u.permissions.isNullOrEmpty() || !u.permission_toggles.isNullOrEmpty()
     return (labels[u.role] ?: u.role) + if (custom) " (Custom)" else ""
 }
 
@@ -399,7 +399,7 @@ fun TeamMembersScreen(
     // Edit
     editTarget?.let { user ->
         @Suppress("UNCHECKED_CAST")
-        val overrides = flatPackage(user.permissions as? Map<*, *>)
+        val overrides = com.ultimatepro.domain.model.flattenPerms(user.permissions as? Map<*, *>, user.permission_toggles as? Map<*, *>)
         TeamMemberFormDialog(
             title   = "Edit ${user.first_name}",
             initial = TeamMemberForm(

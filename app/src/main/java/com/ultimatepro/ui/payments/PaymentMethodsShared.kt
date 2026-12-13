@@ -146,7 +146,7 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
                             value = if (m.feePct == 0.0) "" else m.feePct.toString().removeSuffix(".0"),
                             onValueChange = { v -> val d = v.filter { c -> c.isDigit() || c == '.' }.toDoubleOrNull() ?: 0.0
                                 vm.set(methods.map { if (it.key == m.key) it.copy(feePct = d) else it }) },
-                            enabled = canEdit, label = { Text("% fee") }, singleLine = true, modifier = Modifier.width(96.dp),
+                            enabled = canEdit, label = { Text("% fee") }, placeholder = { Text("0") }, singleLine = true, modifier = Modifier.width(96.dp),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), shape = RoundedCornerShape(10.dp))
                         AppSwitch(checked = m.enabled, onCheckedChange = { on -> if (canEdit) vm.set(methods.map { if (it.key == m.key) it.copy(enabled = on) else it }) })
                     }

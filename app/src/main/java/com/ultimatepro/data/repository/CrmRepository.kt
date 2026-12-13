@@ -127,7 +127,7 @@ class CrmRepository @Inject constructor(
     // Resolved per-section permission levels from /me (live refresh, e.g. Option B).
     suspend fun getMyPermissions(): Map<String, String> =
         when (val r = call { api.getMe() }) {
-            is Result.Success -> com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>)
+            is Result.Success -> com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>, r.data["toggles_resolved"] as? Map<*, *>)
             is Result.Error   -> emptyMap()
         }
 
@@ -149,7 +149,7 @@ class CrmRepository @Inject constructor(
             r.token, r.refresh_token,
             gson.toJson(r.user), gson.toJson(r.company),
             r.user.role, r.user.company_id, r.user.id,
-            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved))
+            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved, r.toggles_resolved))
         )
     }
 

@@ -30,7 +30,9 @@ data class AuthResponse(
     val company: Company,
     // Resolved package: section levels + a nested `toggles` object (permissions build).
     // Read with flattenPerms() so the rest of the app keeps a flat Map<String, String>.
-    val permissions_resolved: Map<String, Any?>? = null
+    val permissions_resolved: Map<String, Any?>? = null,
+    // Switches arrive in their own field (older servers nested them as permissions_resolved.toggles).
+    val toggles_resolved: Map<String, Any?>? = null,
 )
 
 // Permission RANK + check, mirroring backend utils/permissions.js (the server enforces the same
@@ -51,10 +53,11 @@ fun canPartners(perms: Map<String, String>?): Boolean =
     listOf("partners_send", "partners_manage", "partners_settle").any { canDo(perms, it) }
 
 // Server permissions_resolved ({ jobs: "full", ..., toggles: { refunds: true } }) -> flat map.
-fun flattenPerms(raw: Map<*, *>?): Map<String, String> {
-    if (raw == null) return emptyMap()
+fun flattenPerms(raw: Map<*, *>?, toggles: Map<*, *>? = null): Map<String, String> {
+    if (raw == null && toggles == null) return emptyMap()
     val out = mutableMapOf<String, String>()
-    raw.forEach { (k, v) ->
+    toggles?.forEach { (tk, tv) -> if (tk != null) out["toggle:$tk"] = (tv == true || tv == "true").toString() }
+    raw?.forEach { (k, v) ->
         if (k == "toggles" && v is Map<*, *>) v.forEach { (tk, tv) -> out["toggle:$tk"] = (tv == true || tv == "true").toString() }
         else if (k != null && v != null && v !is Map<*, *>) out[k.toString()] = v.toString()
     }
@@ -119,6 +122,7 @@ data class User(
     val internal_notes: String? = null,      // QA#44 (server column 0045)
     // Package overrides (sections + nested toggles); null = the role package as is.
     val permissions: @RawValue Map<String, Any?>? = null,
+    val permission_toggles: @RawValue Map<String, Any?>? = null,   // switch overrides (sections stay in permissions)
     val custom_role_id: String? = null,       // permissions build: saved role (e.g. Senior tech)
     val custom_role_name: String? = null,
     val invite_pending: Boolean = false,      // login invite emailed, password not set yet
