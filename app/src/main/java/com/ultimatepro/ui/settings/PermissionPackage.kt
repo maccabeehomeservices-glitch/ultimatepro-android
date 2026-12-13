@@ -120,15 +120,18 @@ fun PermissionPackageEditor(schema: PermSchema, value: Map<String, String>, onCh
                 if (open == s) {
                     Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (s != "partners") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                schema.levels.forEach { level ->
-                                    val active = value[s] == level
-                                    AppButton(
-                                        onClick = { onChange(value + (s to level)) },
-                                        label = (if (active) "✓ " else "") + (LEVEL_LABELS[level] ?: level),
-                                        labelColor = if (active) AppColors.Blue else Color(0xFF1D1C18),
-                                        modifier = Modifier.weight(1f),
-                                    )
+                            // 2 x 2 so each level label fits inside a dialog on a phone.
+                            schema.levels.chunked(2).forEach { pair ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    pair.forEach { level ->
+                                        val active = value[s] == level
+                                        AppButton(
+                                            onClick = { onChange(value + (s to level)) },
+                                            label = (if (active) "✓ " else "") + (LEVEL_LABELS[level] ?: level),
+                                            labelColor = if (active) AppColors.Blue else Color(0xFF1D1C18),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                         }
