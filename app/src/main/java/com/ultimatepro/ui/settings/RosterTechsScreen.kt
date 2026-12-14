@@ -39,6 +39,7 @@ import javax.inject.Inject
 data class RosterTechForm(
     val name: String, val phone: String, val email: String, val commissionPct: Double, val ccFeePct: Double,
     val notifyMethod: String, val offerMode: String, val linkPerms: Map<String, Boolean>, val mapColor: String,
+    val splitTax: String = "company",
 )
 
 data class RosterTechsState(
@@ -82,6 +83,7 @@ class RosterTechsViewModel @Inject constructor(
                 put("offer_mode",     f.offerMode)
                 put("link_perms",     f.linkPerms)
                 put("map_color",      f.mapColor)
+                put("split_tax",      f.splitTax)
             }
             val r = if (id == null) repo.createRosterTech(data)
                     else           repo.updateRosterTech(id, data)
@@ -260,6 +262,7 @@ private fun TechFormDialog(
     var offerMode     by remember(tech) { mutableStateOf(tech?.offer_mode ?: "accept_first") }
     var linkPerms     by remember(tech) { mutableStateOf(LINK_EXTRAS.associate { (k, _) -> k to (tech?.link_perms?.get(k) == true) }) }
     var mapColor      by remember(tech) { mutableStateOf(tech?.map_color ?: "#2E7D32") }
+    var splitTax      by remember(tech) { mutableStateOf(tech?.split_tax ?: "company") }
     var formError     by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -315,6 +318,14 @@ private fun TechFormDialog(
                     singleLine    = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                // David's item 97: follow the company's tax-in-split setting or override it for this tech.
+                Text("Tax in the split", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("company" to "Company setting", "off" to "Take tax off", "in" to "Keep tax in").forEach { (v, l) ->
+                        AppButton(onClick = { splitTax = v }, label = (if (splitTax == v) "✓ " else "") + l,
+                            labelColor = if (splitTax == v) AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18), modifier = Modifier.weight(1f))
+                    }
+                }
                 Text("Send jobs by", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("sms" to "Text", "email" to "Email", "both" to "Both").forEach { (v, l) ->
@@ -360,7 +371,7 @@ private fun TechFormDialog(
                     onSave(RosterTechForm(name.trim(), phone.trim(), email.trim(),
                         (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                         (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0),  // same 0-10 cap the old stepper had
-                        notifyMethod, offerMode, linkPerms, mapColor))
+                        notifyMethod, offerMode, linkPerms, mapColor, splitTax))
                 },
                 enabled  = !saving,
                 loading  = saving,

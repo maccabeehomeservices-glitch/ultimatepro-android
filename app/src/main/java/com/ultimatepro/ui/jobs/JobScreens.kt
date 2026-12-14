@@ -1811,51 +1811,8 @@ fun JobDetailScreen(
                     }
                 }
             }
-            // Completion status banner: partner jobs only. Every completion writes a 'pending' row, but
-            // review/confirm exists only between partners; on our own jobs it opened an empty sheet (David 2026-12-14).
-            if (job.status == "completed" && completion != null && job.agreement_id != null) {
-                item {
-                    when (completion.status) {
-                        "confirmed" -> Surface(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            color = AppColors.Green.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green, modifier = Modifier.size(18.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("Job completion confirmed", fontWeight = FontWeight.SemiBold, color = AppColors.Green)
-                                    if (completion.sender_earns > 0 || completion.receiver_earns > 0) {
-                                        Text("Your share: ${formatMoney(
-                                            if (isPartnerSender) completion.sender_earns else completion.receiver_earns
-                                        )}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                AppButton(onClick = { showCompletionSheet = true }, label = "Details")
-                            }
-                        }
-                        else -> Surface(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { showCompletionSheet = true },
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.HourglassEmpty, null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(18.dp))
-                                Column(Modifier.weight(1f)) {
-                                    val partnerName = job.sent_to_company_name ?: job.sent_by_company_name
-                                    Text(
-                                        if (partnerName != null) "Awaiting confirmation from $partnerName" else "Completion pending review",
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                    Text("Tap to review or confirm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
+            // No "Completion pending review" card (David 2026-12-14): a closed job is closed. Anyone with
+            // the reopen permission reopens it to edit the closing. Partners approve closings in their own section.
 
             item { CRMCard {
                 Text("Job Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

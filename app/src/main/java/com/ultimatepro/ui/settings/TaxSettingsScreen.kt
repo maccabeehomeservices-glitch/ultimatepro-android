@@ -52,12 +52,15 @@ data class TaxSettings(
     val laborTaxable: Boolean = false,
     val rates: List<TaxRateOpt> = emptyList(),
     val defaultRateId: String? = null,
+    // David's item 97: take the collected tax off before the split (company choice; a tech's profile can override).
+    val splitTaxOff: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "labor_taxable" to laborTaxable,
         "rates" to rates.map { mapOf("id" to it.id, "name" to it.name, "rate" to it.rate, "labor_taxable" to it.laborTaxable,
             "cities" to it.cities.map { c -> mapOf("city" to c.city, "state" to c.state) }) },
         "default_rate_id" to defaultRateId,
+        "split_tax_off" to splitTaxOff,
     )
     companion object {
         fun fromMap(m: Map<String, Any>?): TaxSettings {
@@ -74,7 +77,7 @@ data class TaxSettings(
                         if (city.isBlank()) null else TaxCity(city, cm["state"]?.toString().orEmpty())
                     })
             }
-            return TaxSettings(global, rates, m["default_rate_id"]?.toString())
+            return TaxSettings(global, rates, m["default_rate_id"]?.toString(), m["split_tax_off"] == true)
         }
     }
 }
@@ -178,6 +181,17 @@ fun TaxSettingsScreen(onBack: () -> Unit, vm: TaxSettingsViewModel = hiltViewMod
             CRMCard {
                 Text("Parts and materials are always taxed. Each area decides whether labor is taxed. A city in no area gets no tax rate until you set one on the job.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            CRMCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Take tax off before the split", fontWeight = FontWeight.SemiBold)
+                        Text(if (s.tax.splitTaxOff) "On: the tax collected comes off before techs, sources and the company split the job. A tech's profile can override this."
+                             else "Off: the tax collected stays in the money that is split. A tech's profile can override this.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppSwitch(checked = s.tax.splitTaxOff, onCheckedChange = { vm.save(s.tax.copy(splitTaxOff = it)) })
+                }
             }
             if (s.tax.rates.isEmpty()) {
                 CRMCard { Text("No tax areas yet. Tap Add Area to create one.", color = MaterialTheme.colorScheme.onSurfaceVariant) }

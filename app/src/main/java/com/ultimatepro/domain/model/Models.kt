@@ -235,6 +235,8 @@ data class RosterTech(
     val offer_mode: String = "accept_first",    // accept_first | auto_accept
     val link_perms: @RawValue Map<String, Any?>? = null,
     val map_color: String? = null,
+    // David's item 97: tax in the split for this tech: company | off | in.
+    val split_tax: String? = "company",
 ) : Parcelable
 
 // ─── Job ──────────────────────────────────────────────────────────────────

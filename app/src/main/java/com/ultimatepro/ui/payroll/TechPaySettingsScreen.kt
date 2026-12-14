@@ -42,7 +42,7 @@ data class TechProfileState(
     val preferredPay:String="check", val reimbNote:String="", val internalNotes:String="",
     // David's 93: team member pay setup (roster techs and partners stay percentage only).
     val payType:String="commission", val baseSalary:String="", val payPeriod:String="monthly",
-    val deductParts:Boolean=true, val deductFees:Boolean=true
+    val deductParts:Boolean=true, val deductFees:Boolean=true, val splitTax:String="company"
 )
 
 @HiltViewModel
@@ -67,7 +67,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             payType=m["pay_type"]?.toString() ?: when(m["pay_model"]?.toString()){"combination"->"hourly_commission";"hourly"->"hourly";else->if((m["hourly_rate"].asDouble()?:0.0)>0 && (m["commission_pct"].asDouble()?:0.0)==0.0)"hourly" else "commission"},
             baseSalary=m["base_salary"].asDouble()?.let{v->fmtPct(v)}?:"",
             payPeriod=m["pay_period"]?.toString()?:"monthly",
-            deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false)}}
+            deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false, splitTax=m["split_tax"]?.toString()?:"company")}}
         _s.update{it.copy(loading=false)}
     }}
 
@@ -80,7 +80,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
         // QA#44: PUT /users/:id silently dropped worker_type, material_policy, sub_pct and the
         // other pay fields while saying "Profile saved". Profile -> /users/:id, pay -> the
         // registered /payroll/tech-settings/:id; report success only when both saved.
-        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
         val profileOk = repo.saveUserProfile(userId,data) is Result.Success
         val payOk = profileOk && repo.updateTechPaySettings(userId,pay) is Result.Success
         if(profileOk && payOk){_s.update{it.copy(saving=false,message="Profile saved")};onDone()}
@@ -192,6 +192,14 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
                 Text("Before the commission is worked out, take off",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Parts",Modifier.weight(1f));AppSwitch(checked=s.deductParts,onCheckedChange={v->vm.update{copy(deductParts=v)}})}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Card fees",Modifier.weight(1f));AppSwitch(checked=s.deductFees,onCheckedChange={v->vm.update{copy(deductFees=v)}})}
+                // David's item 97: follow the company's tax-in-split setting or override it for this person.
+                Text("Tax in the split",style=MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("company" to "Company setting","off" to "Take tax off","in" to "Keep tax in").forEach{(v,l)->
+                        AppButton(onClick={vm.update{copy(splitTax=v)}},label=(if(s.splitTax==v)"✓ " else "")+l,modifier=Modifier.weight(1f),
+                            labelColor=if(s.splitTax==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
+                    }
+                }
             }
         } else {
             SectionLabel("SUBCONTRACTOR RATE")
