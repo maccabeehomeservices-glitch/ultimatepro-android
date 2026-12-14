@@ -1688,7 +1688,7 @@ private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit
 }
 
 @Composable
-private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (EditableLineItem) -> Unit) {
+internal fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (EditableLineItem) -> Unit) {
     var name      by remember { mutableStateOf("") }
     var amount    by remember { mutableStateOf("") }
     var isPercent by remember { mutableStateOf(false) }

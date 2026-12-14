@@ -239,6 +239,31 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         }
     }
 
+    // David 2026-12-13: Add Discount / remove discount on an invoice, exactly like estimates.
+    // Saved through the same PUT as Edit items (server: paid/void refused, never below money
+    // collected, a signed invoice must be re-signed). Existing lines keep every field.
+    private fun lineMaps(lines: List<LineItem>) = lines.map { li ->
+        mapOf("name" to li.name, "description" to li.description,
+            "quantity" to li.quantity, "unit_price" to li.unit_price,
+            "item_type" to li.item_type, "taxable" to li.taxable,
+            "tax_rate" to li.tax_rate, "image_url" to li.image_url,
+            "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
+            "sku" to li.sku, "discount_pct" to li.discount_pct, "total" to li.total)
+    }
+    fun addDiscount(invoiceId: String, d: com.ultimatepro.ui.estimates.EditableLineItem, onResign: () -> Unit) {
+        val current = _sel.value ?: return
+        val disc = mapOf("name" to d.name, "description" to null, "quantity" to 1.0, "unit_price" to d.unit_price,
+            "item_type" to "discount", "taxable" to false, "tax_rate" to 0.0, "image_url" to null,
+            "pricebook_id" to null, "price_overridden" to false, "sku" to null, "discount_pct" to 0.0,
+            "total" to d.unit_price)
+        saveLineItems(invoiceId, lineMaps(current.line_items) + disc, onResign = onResign)
+    }
+    fun removeDiscount(invoiceId: String, index: Int, onResign: () -> Unit) {
+        val current = _sel.value ?: return
+        if (index !in current.line_items.indices) return
+        saveLineItems(invoiceId, lineMaps(current.line_items.filterIndexed { i, _ -> i != index }), onResign = onResign)
+    }
+
     // P2.40: persist inline line-item edits (remove / price edit). The composable builds the
     // full line_items array; a 400 (money guard: new total < money already collected) surfaces
     // the server's "already collected — refund/void first" message; a 200 whose body carries
@@ -437,6 +462,15 @@ fun InvoiceDetailScreen(
     var editing by remember(id) { mutableStateOf(false) }
     val draft = remember(id) { mutableStateListOf<EditItem>() }
     var showLinkPicker by remember(id) { mutableStateOf(false) } // P2.41 #4
+    // David 2026-12-13: Add Discount on an invoice, same dialog as the estimate builder.
+    var showInvDiscount by remember(id) { mutableStateOf(false) }
+    if (showInvDiscount) inv?.let { cur ->
+        val base = cur.line_items.filter { it.item_type != "discount" }.sumOf { it.quantity * it.unit_price }
+        com.ultimatepro.ui.estimates.DiscountDialog(subtotal = base, onDismiss = { showInvDiscount = false }, onAdd = { d ->
+            showInvDiscount = false
+            vm.addDiscount(cur.id, d) { onSign(cur.id) }
+        })
+    }
     // Picker is activity-scoped; clear stale picks from a previous caller on mount.
     LaunchedEffect(Unit) { pickerVm?.clearPicked() }
     LaunchedEffect(id) { vm.loadInv(id) }
@@ -526,7 +560,21 @@ fun InvoiceDetailScreen(
                 } else {
                     if (svcs.isNotEmpty()) item { InvLineItemsCard("LABOR", svcs) }
                     if (mats.isNotEmpty()) item { InvLineItemsCard("MATERIALS", mats) }
-                    if (discs.isNotEmpty()) item { InvLineItemsCard("DISCOUNTS", discs, isDiscount = true) }
+                    // David 2026-12-13: Discounts card exactly like the estimate builder: Add Discount
+                    // (Fixed $ / Percentage %) and "name, -$X" rows with remove, while it can change.
+                    val canDiscount = i.status !in listOf("paid", "void", "cancelled")
+                    if (discs.isNotEmpty() || canDiscount) item { CRMCard {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            SectionLabel("DISCOUNTS")
+                            if (canDiscount) AppButton(onClick = { showInvDiscount = true }, label = "Add Discount")
+                        }
+                        i.line_items.forEachIndexed { idx, li ->
+                            if (li.item_type == "discount") Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange) }
+                                if (canDiscount) IconButton(onClick = { vm.removeDiscount(i.id, idx) { onSign(i.id) } }, Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Remove discount", Modifier.size(16.dp)) }
+                            }
+                        }
+                    } }
                     if (others.isNotEmpty()) item { InvLineItemsCard("ITEMS", others) }
                     // Edit items (P2.40) + Add Item
                     item {
@@ -565,9 +613,14 @@ fun InvoiceDetailScreen(
                 } }
                 item { CRMCard {
                     SectionLabel("SUMMARY")
-                    listOf("Subtotal" to formatMoney(i.subtotal), (if (i.tax_enabled == true && i.tax_area_name != null) "Tax, ${i.tax_area_name} ${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}%" else "Tax") to formatMoney(i.tax_total)).forEach { (l,v) -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(l); Text(v) } }
+                    // David 2026-12-13: same rows as the estimate builder: Subtotal (before
+                    // discounts), Potential Savings, Tax, Grand Total.
+                    val invDisc = i.line_items.filter { it.item_type == "discount" }.sumOf { it.quantity * it.unit_price }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(formatMoney(i.subtotal + invDisc)) }
+                    if (invDisc > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Potential Savings", color = AppColors.Orange); Text("-${formatMoney(invDisc)}", color = AppColors.Orange) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (i.tax_enabled == true && i.tax_area_name != null) "Tax, ${i.tax_area_name} ${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}%" else "Tax"); Text(formatMoney(i.tax_total)) }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Total", fontWeight = FontWeight.Bold); Text(formatMoney(i.total), fontWeight = FontWeight.Bold, color = AppColors.Blue) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Grand Total", fontWeight = FontWeight.Bold); Text(formatMoney(i.total), fontWeight = FontWeight.Bold, color = AppColors.Blue) }
                     if (i.deposit_paid > 0) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
