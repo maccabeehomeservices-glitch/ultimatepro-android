@@ -445,7 +445,7 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
             return
         }
         // Voice to estimate: a "Check this" line needs a price before saving.
-        val needsPrice = (st.lineItems + st.tiers.flatMap { it.lineItems }).firstOrNull { it.check && it.unit_price == 0.0 }
+        val needsPrice = (if (st.presentationMode == "gbb") st.tiers.flatMap { it.lineItems } else st.lineItems).firstOrNull { it.check && it.unit_price == 0.0 }
         if (needsPrice != null) { _s.update { it.copy(error = "Add a price for \"${needsPrice.name}\" before saving") }; return }
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
@@ -1276,6 +1276,18 @@ fun EstimateBuildScreen(
     var showDiscount by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var voiceAsk by remember { mutableStateOf<Pair<String, Double?>?>(null) }
+    // A spoken discount that needs an amount waits here (shown in DISCOUNTS with "Add it") while a
+    // line still has no price, so a percent is worked out on the real subtotal.
+    var pendingAsk by remember { mutableStateOf<Pair<String, Double?>?>(null) }
+    val pendingRow: @Composable () -> Unit = {
+        pendingAsk?.let { p ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Spoken: ${p.first}${p.second?.let { " " + it.toBigDecimal().stripTrailingZeros().toPlainString() + "%" } ?: ""}. Price every line, then add it.",
+                    color = AppColors.Orange, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                AppButton(onClick = { voiceAsk = p; pendingAsk = null }, label = "Add it")
+            }
+        }
+    }
     val canSpeak = com.ultimatepro.ui.common.speechAvailable()
     var showTaxPicker by remember { mutableStateOf(false) }   // QA#57
     var depositAmtText by remember { mutableStateOf("") }
@@ -1468,6 +1480,7 @@ fun EstimateBuildScreen(
                         SectionLabel("DISCOUNTS")
                         AppButton(onClick = { showDiscount = true }, label = "Add Discount")
                     }
+                    pendingRow()
                     tierDiscounts.forEach { li ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Column(Modifier.weight(1f)) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange) }
@@ -1497,6 +1510,7 @@ fun EstimateBuildScreen(
                 // Discounts
                 CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); AppButton(onClick = { showDiscount = true }, label = "Add Discount") }
+                    pendingRow()
                     vm.discounts.forEach { li -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Column(Modifier.weight(1f)) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange) }; IconButton(onClick = { vm.removeLineItem(li.id) }, Modifier.size(32.dp)) { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) } } }
                 }
             } // end if/else isGbb
@@ -1629,7 +1643,10 @@ fun EstimateBuildScreen(
     }
     if (showVoice) com.ultimatepro.ui.common.VoiceLinesDialog(docType = "estimate", onDismiss = { showVoice = false }, onDraft = { d ->
         showVoice = false
-        voiceAsk = vm.applyVoice(d).firstOrNull()
+        val ask = vm.applyVoice(d).firstOrNull()
+        val s2 = vm.state.value
+        val active = if (s2.presentationMode == "gbb") s2.tiers.getOrNull(s2.selectedGbbTab)?.lineItems.orEmpty() else s2.lineItems
+        if (ask != null) { if (active.any { it.check && it.unit_price == 0.0 }) pendingAsk = ask else voiceAsk = ask }
     })
 }
 
