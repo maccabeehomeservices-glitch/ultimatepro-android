@@ -1811,8 +1811,9 @@ fun JobDetailScreen(
                     }
                 }
             }
-            // Completion status banner
-            if (job.status == "completed" && completion != null) {
+            // Completion status banner: partner jobs only. Every completion writes a 'pending' row, but
+            // review/confirm exists only between partners; on our own jobs it opened an empty sheet (David 2026-12-14).
+            if (job.status == "completed" && completion != null && job.agreement_id != null) {
                 item {
                     when (completion.status) {
                         "confirmed" -> Surface(
