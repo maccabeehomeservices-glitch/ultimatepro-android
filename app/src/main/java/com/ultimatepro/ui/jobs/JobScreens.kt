@@ -4757,6 +4757,16 @@ private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, o
                     AppButton(onClick = onResend, label = if (offer.status == "sent") "Send offer again" else "Send job text again")
                 if (offer.status == "accepted" && link?.active == true) AppButton(onClick = onRevoke, label = "Turn off job link")
             }
+            // The real tech link (/j/<token>), so the office can test or forward it. Never the office job page address.
+            val url = link?.url
+            if (offer.status == "accepted" && link?.active == true && !url.isNullOrBlank()) {
+                val clipboard = LocalClipboardManager.current
+                val ctx = LocalContext.current
+                AppButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(url))
+                    android.widget.Toast.makeText(ctx, "Tech link copied", android.widget.Toast.LENGTH_SHORT).show()
+                }, label = "Copy tech link", modifier = Modifier.padding(top = 6.dp))
+            }
         }
     }
 }
