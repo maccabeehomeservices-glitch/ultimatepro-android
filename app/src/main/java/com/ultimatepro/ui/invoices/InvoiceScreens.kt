@@ -496,15 +496,16 @@ fun InvoiceDetailScreen(
             showVoice = false
             if (!editing) { draft.clear(); draft.addAll(cur.line_items.map { EditItem.from(it) }); editing = true }
             val goodsNow = draft.filter { it.item_type != "discount" }
-            val plan = com.ultimatepro.ui.common.planVoice(goodsNow.sumOf { it.lineTotal }, goodsNow.none { it.check && it.price <= 0.0 }, d.lines)
+            val plan = com.ultimatepro.ui.common.planVoice(goodsNow.sumOf { it.lineTotal }, goodsNow.none { it.check && it.priceText.isBlank() }, d.lines)
             fun q(x: Double) = if (x == x.toLong().toDouble()) x.toLong().toString() else x.toString()
             val rows = (plan.goods + plan.discounts).map { v ->
                 EditItem(v.name, q(v.quantity), v.unitPrice?.let { "%.2f".format(it) } ?: "", v.description,
                     when (v.itemType) { "material", "part" -> "material"; "discount" -> "discount"; else -> "labor" },
                     v.taxable, 0.0, v.imageUrl, v.pricebookId, v.priceOverridden, check = v.check, sku = v.sku)
             } + plan.ask.map { (n, p) -> EditItem(if (p != null) "$n (${p.toBigDecimal().stripTrailingZeros().toPlainString()}%)" else n, "1", "",
-                null, "discount", false, 0.0, null, null, false, check = true) }
+                null, "discount", false, 0.0, null, null, false, check = true, pct = p) }
             draft.addAll(rows)
+            fillPercentRows(draft)
             if (d.notes != null || d.tax != null) voicePending = d.notes to d.tax
             val toCheck = rows.count { it.check && it.price <= 0.0 }
             vm.say(if (toCheck > 0) "${rows.size} lines added. $toCheck need a price (marked Check this). Save changes when ready." else "${rows.size} lines added. Save changes when ready.")
@@ -584,11 +585,11 @@ fun InvoiceDetailScreen(
                             draft = draft,
                             amountPaid = i.amount_paid,
                             onAdd = { draft.add(EditItem("", "1", "0.00", null, "service", false, 0.0, null, null, false)) },
-                            onRemove = { idx -> if (idx in draft.indices) draft.removeAt(idx) },
-                            onChange = { idx, item -> if (idx in draft.indices) draft[idx] = item },
+                            onRemove = { idx -> if (idx in draft.indices) { draft.removeAt(idx); fillPercentRows(draft) } },
+                            onChange = { idx, item -> if (idx in draft.indices) { draft[idx] = item; fillPercentRows(draft) } },
                             onCancel = { editing = false; draft.clear(); voicePending = null },
                             onSave = {
-                                val needs = draft.firstOrNull { it.check && it.price <= 0.0 }
+                                val needs = draft.firstOrNull { it.check && it.priceText.isBlank() }
                                 if (needs != null) { vm.say("Add a price for \"${needs.name}\" before saving"); return@EditableInvoiceItemsCard }
                                 val payload = draft.filter { it.name.isNotBlank() }.map { it.toApiMap() }
                                 vm.saveLineItems(i.id, payload, onResign = { onSign(i.id) }, onSuccess = {
@@ -818,7 +819,8 @@ private data class EditItem(
     val description: String?, val item_type: String, val taxable: Boolean,
     val tax_rate: Double, val image_url: String?, val pricebook_id: String?, val price_overridden: Boolean,
     val check: Boolean = false,   // voice to invoice: a spoken line that needs a price ("Check this")
-    val sku: String? = null
+    val sku: String? = null,
+    val pct: Double? = null       // voice to invoice: a spoken % discount, turned into dollars once all lines are priced
 ) {
     val qty get() = qtyText.toDoubleOrNull() ?: 1.0
     val price get() = priceText.toDoubleOrNull() ?: 0.0
@@ -834,6 +836,21 @@ private data class EditItem(
             return EditItem(li.name, q, "%.2f".format(li.unit_price), li.description, li.item_type,
                 li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden, sku = li.sku)
         }
+    }
+}
+
+// Same rule as web (lib/voiceLines fillPercentRows): once every non-discount line has a price, a
+// spoken % discount row gets its dollars from labor + materials; until then it stays "Check this".
+private fun fillPercentRows(draft: MutableList<EditItem>) {
+    if (draft.none { it.pct != null }) return
+    val goods = draft.filter { it.item_type != "discount" }
+    val priced = goods.none { it.check && it.priceText.isBlank() }
+    val base = goods.sumOf { it.lineTotal }
+    draft.indices.forEach { i ->
+        val r = draft[i]; val p = r.pct ?: return@forEach
+        val next = if (priced && base > 0) r.copy(priceText = "%.2f".format(Math.round(base * p) / 100.0), check = false)
+                   else r.copy(priceText = "", check = true)
+        if (next != r) draft[i] = next
     }
 }
 
@@ -856,7 +873,7 @@ private fun EditableInvoiceItemsCard(
                             label = { Text("Qty") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.width(84.dp), shape = RoundedCornerShape(8.dp))
-                        OutlinedTextField(it.priceText, { v -> onChange(idx, it.copy(priceText = v, price_overridden = true, check = it.check && (v.toDoubleOrNull() ?: 0.0) <= 0.0)) },
+                        OutlinedTextField(it.priceText, { v -> onChange(idx, it.copy(priceText = v, price_overridden = true, check = it.check && v.isBlank(), pct = if (v.isBlank()) it.pct else null)) },
                             label = { Text("Price") }, prefix = { Text("$") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.width(120.dp), shape = RoundedCornerShape(8.dp))

@@ -1278,13 +1278,14 @@ fun EstimateBuildScreen(
     var voiceAsk by remember { mutableStateOf<Pair<String, Double?>?>(null) }
     // A spoken discount that needs an amount waits here (shown in DISCOUNTS with "Add it") while a
     // line still has no price, so a percent is worked out on the real subtotal.
-    var pendingAsk by remember { mutableStateOf<Pair<String, Double?>?>(null) }
+    // Every spoken discount is kept (two discounts = two rows here, added one by one).
+    val pendingAsks = remember { mutableStateListOf<Pair<String, Double?>>() }
     val pendingRow: @Composable () -> Unit = {
-        pendingAsk?.let { p ->
+        pendingAsks.toList().forEach { p ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Spoken: ${p.first}${p.second?.let { " " + it.toBigDecimal().stripTrailingZeros().toPlainString() + "%" } ?: ""}. Price every line, then add it.",
                     color = AppColors.Orange, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                AppButton(onClick = { voiceAsk = p; pendingAsk = null }, label = "Add it")
+                AppButton(onClick = { voiceAsk = p; pendingAsks.remove(p) }, label = "Add it")
             }
         }
     }
@@ -1343,10 +1344,13 @@ fun EstimateBuildScreen(
         bottomBar = {
             val hasItems = if (isGbb) st.tiers.any { it.lineItems.isNotEmpty() } else st.lineItems.isNotEmpty()
             Surface(tonalElevation = 8.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { vm.save(jobId, estimateId) { justSaved = true; com.ultimatepro.ui.common.SaveToasts.show(true, "Estimate"); scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.weight(1f), enabled = !st.saving)
-                    AppButton(onClick = { vm.save(jobId, estimateId) { onSign(it) } }, label = "Get Signature", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
-                    AppButton(onClick = { vm.save(jobId, estimateId) { onSend(it) } }, label = "Send for Sig", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
+                // Two rows so "Get Signature" / "Send for Sig" are never cut off on a phone (were "Get" / "Send").
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppButton(onClick = { vm.save(jobId, estimateId) { onSign(it) } }, label = "Get Signature", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
+                        AppButton(onClick = { vm.save(jobId, estimateId) { onSend(it) } }, label = "Send for Sig", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
+                    }
+                    AppButton(onClick = { vm.save(jobId, estimateId) { justSaved = true; com.ultimatepro.ui.common.SaveToasts.show(true, "Estimate"); scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.fillMaxWidth(), enabled = !st.saving)
                 }
             }
         }
@@ -1643,10 +1647,14 @@ fun EstimateBuildScreen(
     }
     if (showVoice) com.ultimatepro.ui.common.VoiceLinesDialog(docType = "estimate", onDismiss = { showVoice = false }, onDraft = { d ->
         showVoice = false
-        val ask = vm.applyVoice(d).firstOrNull()
+        val asks = vm.applyVoice(d)
         val s2 = vm.state.value
         val active = if (s2.presentationMode == "gbb") s2.tiers.getOrNull(s2.selectedGbbTab)?.lineItems.orEmpty() else s2.lineItems
-        if (ask != null) { if (active.any { it.check && it.unit_price == 0.0 }) pendingAsk = ask else voiceAsk = ask }
+        // All priced: the first opens the Add Discount dialog now, the rest wait with "Add it".
+        if (asks.isNotEmpty()) {
+            if (active.any { it.check && it.unit_price == 0.0 }) pendingAsks.addAll(asks)
+            else { voiceAsk = asks.first(); pendingAsks.addAll(asks.drop(1)) }
+        }
     })
 }
 
@@ -1732,7 +1740,9 @@ private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit
                 if (editing) {
                     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         QtyStepperRow(qty = qtyInt, onDecrement = { qtyInt = (qtyInt - 1).coerceAtLeast(1) }, onIncrement = { qtyInt++ }, minQty = 1)
-                        OutlinedTextField(priceText, { priceText = it }, label = { Text("Price") }, prefix = { Text("$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(110.dp), shape = RoundedCornerShape(8.dp))
+                        // Same rule as web: a typed price counts at once (no need to tap the check
+                        // first) and clears "Check this", so Save is never blocked by a priced line.
+                        OutlinedTextField(priceText, { v -> priceText = v; v.toDoubleOrNull()?.let { p -> onUpdate(li.copy(unit_price = p, price_overridden = true, check = false)) } }, label = { Text("Price") }, prefix = { Text("$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(110.dp), shape = RoundedCornerShape(8.dp))
                     }
                 } else {
                     Text("${formatQty(li.quantity)} × ${formatMoney(li.unit_price)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
