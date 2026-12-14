@@ -791,14 +791,24 @@ fun EstimateListScreen(
 fun EstimateRow(est: Estimate, onClick: () -> Unit) {
     val sc = when (est.status) { "approved" -> AppColors.Green; "sent" -> AppColors.Blue; "declined" -> AppColors.Red; else -> AppColors.Slate }
     Card(onClick = onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(est.estimate_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(est.customerName, fontWeight = FontWeight.SemiBold)
-                est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
-                if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+        // Good/Better/Best totals are long: they get their own line under the name, so the number
+        // and customer never get squeezed out (one total stays on the right as before).
+        val totalText = estimateTotalText(est)
+        val optionLine = totalText.contains(" · ")
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(est.estimate_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(est.customerName, fontWeight = FontWeight.SemiBold)
+                    est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
+                    if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (!optionLine) { Text(totalText, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)) }
+                    StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true)
+                }
             }
-            Column(horizontalAlignment = Alignment.End) { Text(estimateTotalText(est), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
+            if (optionLine) Text(totalText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

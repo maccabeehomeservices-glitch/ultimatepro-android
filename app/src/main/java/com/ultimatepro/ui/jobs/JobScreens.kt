@@ -2182,8 +2182,9 @@ fun JobDetailScreen(
                                             Icon(Icons.Default.Description, null, Modifier.size(15.dp), tint = AppColors.Blue)
                                             Text(est.estimate_number, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(com.ultimatepro.ui.estimates.estimateTotalText(est), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium)
+                                        // weight(fill=false): long Good/Better/Best totals wrap instead of pushing the number out
+                                        Row(Modifier.weight(1f, fill = false).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(com.ultimatepro.ui.estimates.estimateTotalText(est), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f, fill = false))
                                             Surface(shape = RoundedCornerShape(4.dp), color = estStatusColor.copy(alpha = 0.12f)) {
                                                 Text(
                                                     est.status.replaceFirstChar { it.uppercase() },
