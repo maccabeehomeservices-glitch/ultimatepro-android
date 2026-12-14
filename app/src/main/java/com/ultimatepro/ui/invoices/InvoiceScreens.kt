@@ -327,6 +327,14 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     }
 
     fun clearMsg() { _msg.value = null }
+    fun say(m: String) { _msg.value = m }
+    /** Voice to invoice: after the spoken lines are saved, put the notes on top and run Add tax / Remove. */
+    fun applyVoiceExtras(inv: Invoice, notes: String?, tax: String?) = viewModelScope.launch {
+        if (notes != null) repo.patchInvoiceNotes(inv.id, com.ultimatepro.ui.common.addOnTop(inv.notes, notes))
+        if (tax == "on" && inv.tax_enabled != true) addTax(inv).join()
+        if (tax == "off" && inv.tax_enabled == true) removeTax(inv.id).join()
+        loadInv(inv.id)
+    }
 }
 
 // ─── SCREEN: Invoice List ─────────────────────────────────────────────────
@@ -465,6 +473,11 @@ fun InvoiceDetailScreen(
     // P2.40: inline line-item edit mode + the editable draft (seeded from the invoice on open).
     var editing by remember(id) { mutableStateOf(false) }
     val draft = remember(id) { mutableStateListOf<EditItem>() }
+    // Voice to invoice (David 2026-12-14): the spoken draft goes into the item editor; notes and the
+    // tax on/off apply after Save changes. A discount still needing an amount is a "Check this" row.
+    var showVoice by remember(id) { mutableStateOf(false) }
+    var voicePending by remember(id) { mutableStateOf<Pair<String?, String?>?>(null) }
+    val canSpeak = com.ultimatepro.ui.common.speechAvailable()
     var showLinkPicker by remember(id) { mutableStateOf(false) } // P2.41 #4
     // David 2026-12-13: Add Discount on an invoice, same dialog as the estimate builder.
     var showInvDiscount by remember(id) { mutableStateOf(false) }
@@ -478,6 +491,25 @@ fun InvoiceDetailScreen(
     // Picker is activity-scoped; clear stale picks from a previous caller on mount.
     LaunchedEffect(Unit) { pickerVm?.clearPicked() }
     LaunchedEffect(id) { vm.loadInv(id) }
+    if (showVoice) inv?.let { cur ->
+        com.ultimatepro.ui.common.VoiceLinesDialog(docType = "invoice", onDismiss = { showVoice = false }, onDraft = { d ->
+            showVoice = false
+            if (!editing) { draft.clear(); draft.addAll(cur.line_items.map { EditItem.from(it) }); editing = true }
+            val goodsNow = draft.filter { it.item_type != "discount" }
+            val plan = com.ultimatepro.ui.common.planVoice(goodsNow.sumOf { it.lineTotal }, goodsNow.none { it.check && it.price <= 0.0 }, d.lines)
+            fun q(x: Double) = if (x == x.toLong().toDouble()) x.toLong().toString() else x.toString()
+            val rows = (plan.goods + plan.discounts).map { v ->
+                EditItem(v.name, q(v.quantity), v.unitPrice?.let { "%.2f".format(it) } ?: "", v.description,
+                    when (v.itemType) { "material", "part" -> "material"; "discount" -> "discount"; else -> "labor" },
+                    v.taxable, 0.0, v.imageUrl, v.pricebookId, v.priceOverridden, check = v.check, sku = v.sku)
+            } + plan.ask.map { (n, p) -> EditItem(if (p != null) "$n (${p.toBigDecimal().stripTrailingZeros().toPlainString()}%)" else n, "1", "",
+                null, "discount", false, 0.0, null, null, false, check = true) }
+            draft.addAll(rows)
+            if (d.notes != null || d.tax != null) voicePending = d.notes to d.tax
+            val toCheck = rows.count { it.check && it.price <= 0.0 }
+            vm.say(if (toCheck > 0) "${rows.size} lines added. $toCheck need a price (marked Check this). Save changes when ready." else "${rows.size} lines added. Save changes when ready.")
+        })
+    }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
     // Card payments only with this company's own ScanPay account.
     val detailPm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
@@ -554,11 +586,17 @@ fun InvoiceDetailScreen(
                             onAdd = { draft.add(EditItem("", "1", "0.00", null, "service", false, 0.0, null, null, false)) },
                             onRemove = { idx -> if (idx in draft.indices) draft.removeAt(idx) },
                             onChange = { idx, item -> if (idx in draft.indices) draft[idx] = item },
-                            onCancel = { editing = false; draft.clear() },
+                            onCancel = { editing = false; draft.clear(); voicePending = null },
                             onSave = {
+                                val needs = draft.firstOrNull { it.check && it.price <= 0.0 }
+                                if (needs != null) { vm.say("Add a price for \"${needs.name}\" before saving"); return@EditableInvoiceItemsCard }
                                 val payload = draft.filter { it.name.isNotBlank() }.map { it.toApiMap() }
-                                vm.saveLineItems(i.id, payload, onResign = { onSign(i.id) }, onSuccess = { editing = false; draft.clear() })
-                            }
+                                vm.saveLineItems(i.id, payload, onResign = { onSign(i.id) }, onSuccess = {
+                                    editing = false; draft.clear()
+                                    voicePending?.let { (n, t) -> vm.applyVoiceExtras(i, n, t) }; voicePending = null
+                                })
+                            },
+                            onSpeak = if (canSpeak) ({ showVoice = true }) else null
                         )
                     }
                 } else {
@@ -590,6 +628,9 @@ fun InvoiceDetailScreen(
                                     leadingIcon = Icons.Default.Edit,
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                            if (canSpeak && i.status != "paid" && i.status != "void") {
+                                AppButton(onClick = { showVoice = true }, label = "Speak", leadingIcon = Icons.Default.Mic, modifier = Modifier.weight(1f))
                             }
                             AppButton(
                                 onClick = onAddItem,
@@ -775,7 +816,9 @@ fun InvoiceDetailScreen(
 private data class EditItem(
     val name: String, val qtyText: String, val priceText: String,
     val description: String?, val item_type: String, val taxable: Boolean,
-    val tax_rate: Double, val image_url: String?, val pricebook_id: String?, val price_overridden: Boolean
+    val tax_rate: Double, val image_url: String?, val pricebook_id: String?, val price_overridden: Boolean,
+    val check: Boolean = false,   // voice to invoice: a spoken line that needs a price ("Check this")
+    val sku: String? = null
 ) {
     val qty get() = qtyText.toDoubleOrNull() ?: 1.0
     val price get() = priceText.toDoubleOrNull() ?: 0.0
@@ -784,12 +827,12 @@ private data class EditItem(
         "name" to name, "description" to description, "quantity" to qty, "unit_price" to price,
         "item_type" to item_type, "taxable" to taxable, "tax_rate" to tax_rate,
         "image_url" to image_url, "pricebook_id" to pricebook_id,
-        "price_overridden" to price_overridden, "total" to lineTotal)
+        "price_overridden" to price_overridden, "sku" to sku, "total" to lineTotal)
     companion object {
         fun from(li: LineItem): EditItem {
             val q = if (li.quantity == li.quantity.toLong().toDouble()) li.quantity.toLong().toString() else li.quantity.toString()
             return EditItem(li.name, q, "%.2f".format(li.unit_price), li.description, li.item_type,
-                li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden)
+                li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden, sku = li.sku)
         }
     }
 }
@@ -798,7 +841,7 @@ private data class EditItem(
 private fun EditableInvoiceItemsCard(
     draft: List<EditItem>, amountPaid: Double,
     onAdd: () -> Unit, onRemove: (Int) -> Unit, onChange: (Int, EditItem) -> Unit,
-    onCancel: () -> Unit, onSave: () -> Unit
+    onCancel: () -> Unit, onSave: () -> Unit, onSpeak: (() -> Unit)? = null
 ) {
     CRMCard {
         SectionLabel("LINE ITEMS")
@@ -806,13 +849,14 @@ private fun EditableInvoiceItemsCard(
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     OutlinedTextField(it.name, { v -> onChange(idx, it.copy(name = v)) },
-                        label = { Text("Item") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
+                        label = { Text(if (it.item_type == "discount") "Discount" else "Item") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
+                    if (it.check) Box(Modifier.padding(top = 4.dp)) { com.ultimatepro.ui.common.CheckThisChip() }
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(it.qtyText, { v -> onChange(idx, it.copy(qtyText = v)) },
                             label = { Text("Qty") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.width(84.dp), shape = RoundedCornerShape(8.dp))
-                        OutlinedTextField(it.priceText, { v -> onChange(idx, it.copy(priceText = v, price_overridden = true)) },
+                        OutlinedTextField(it.priceText, { v -> onChange(idx, it.copy(priceText = v, price_overridden = true, check = it.check && (v.toDoubleOrNull() ?: 0.0) <= 0.0)) },
                             label = { Text("Price") }, prefix = { Text("$") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.width(120.dp), shape = RoundedCornerShape(8.dp))
@@ -824,7 +868,10 @@ private fun EditableInvoiceItemsCard(
             }
             HorizontalDivider()
         }
-        AppButton(onClick = onAdd, label = "Add item", modifier = Modifier.padding(top = 4.dp), ghost = true, leadingIcon = Icons.Default.Add)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppButton(onClick = onAdd, label = "Add item", modifier = Modifier.padding(top = 4.dp), ghost = true, leadingIcon = Icons.Default.Add)
+            if (onSpeak != null) AppButton(onClick = onSpeak, label = "Speak items", modifier = Modifier.padding(top = 4.dp), ghost = true, leadingIcon = Icons.Default.Mic)
+        }
         val editTotal = draft.sumOf { if (it.item_type == "discount") -it.lineTotal else it.lineTotal }
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

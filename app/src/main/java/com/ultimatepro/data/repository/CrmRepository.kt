@@ -692,6 +692,8 @@ class CrmRepository @Inject constructor(
 
     // ── Ticket parsing ──────────────────────────────────────────────────
     suspend fun parseTicket(text: String) = call { api.parseTicket(mapOf("text" to text)) }
+    suspend fun voiceLines(text: String, docType: String) = call { api.voiceLines(mapOf("text" to text, "doc_type" to docType)) }
+    suspend fun aiUsage() = call { api.aiUsage() }
 
     // ── Contractor Network ───────────────────────────────────────────────
     suspend fun getMyNetworkId()                                   = call { api.getMyNetworkId() }

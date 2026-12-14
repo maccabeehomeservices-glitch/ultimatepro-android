@@ -78,7 +78,9 @@ data class EditableLineItem(
     val tax_rate: Double = 0.0,
     val image_url: String? = null,
     val pricebook_id: String? = null,
-    val price_overridden: Boolean = false
+    val price_overridden: Boolean = false,
+    // Voice to estimate: a spoken line not in the price book ("Check this"). Client only; not sent.
+    val check: Boolean = false
 ) {
     val total get() = quantity * unit_price
     fun toApiMap() = mapOf(
@@ -326,7 +328,36 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
 
     fun addLineItem(li: EditableLineItem) { _s.update { it.copy(lineItems = it.lineItems + li) } }
     fun removeLineItem(id: String) { _s.update { it.copy(lineItems = it.lineItems.filter { l -> l.id != id }) } }
-    fun updateLineItem(li: EditableLineItem) { _s.update { it.copy(lineItems = it.lineItems.map { l -> if (l.id == li.id) li else l }) } }
+    fun updateLineItem(li: EditableLineItem) { val v = uncheck(li); _s.update { it.copy(lineItems = it.lineItems.map { l -> if (l.id == v.id) v else l }) } }
+    private fun uncheck(li: EditableLineItem) = if (li.check && li.unit_price > 0) li.copy(check = false) else li
+
+    /**
+     * Voice to estimate (David 2026-12-14): the spoken draft goes into the current lines (or the open
+     * option); notes go on top; "add tax" / "no tax" run the same Add tax / Remove. Nothing is saved
+     * until Save. Returns the discounts that still need an amount, for the Add Discount dialog.
+     */
+    fun applyVoice(d: com.ultimatepro.ui.common.VoiceDraft): List<Pair<String, Double?>> {
+        val st = _s.value
+        val gbb = st.presentationMode == "gbb"
+        val current = if (gbb) st.tiers.getOrNull(st.selectedGbbTab)?.lineItems.orEmpty() else st.lineItems
+        val goodsNow = current.filter { it.item_type != "discount" }
+        val plan = com.ultimatepro.ui.common.planVoice(goodsNow.sumOf { it.total }, goodsNow.none { it.check && it.unit_price == 0.0 }, d.lines)
+        val toItem = { v: com.ultimatepro.ui.common.VoiceLine -> EditableLineItem(name = v.name, description = v.description, sku = v.sku,
+            quantity = v.quantity, unit_price = v.unitPrice ?: 0.0,
+            item_type = when (v.itemType) { "material", "part" -> "material"; "discount" -> "discount"; else -> "labor" },
+            taxable = v.taxable, image_url = v.imageUrl, pricebook_id = v.pricebookId, price_overridden = v.priceOverridden, check = v.check) }
+        val added = (plan.goods + plan.discounts).map(toItem)
+        _s.update { s ->
+            val withNotes = if (d.notes != null) s.copy(notes = com.ultimatepro.ui.common.addOnTop(s.notes, d.notes)) else s
+            if (gbb) withNotes.copy(tiers = withNotes.tiers.mapIndexed { i, t -> if (i == s.selectedGbbTab) t.copy(lineItems = t.lineItems + added) else t })
+            else withNotes.copy(lineItems = withNotes.lineItems + added)
+        }
+        if (d.tax == "on" && st.appliedTax == null) addTax()
+        if (d.tax == "off" && st.appliedTax != null) removeTax()
+        val toCheck = added.count { it.check && it.unit_price == 0.0 }
+        _s.update { it.copy(error = if (toCheck > 0) "${added.size} lines added. $toCheck need a price (marked Check this)." else "${added.size} lines added") }
+        return plan.ask
+    }
     fun setNotes(v: String) { _s.update { it.copy(notes = v) } }
     fun setTerms(v: String) { _s.update { it.copy(terms = v) } }
     fun clearError() { _s.update { it.copy(error = null) } }
@@ -341,7 +372,7 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
     fun updateTierDescription(idx: Int, desc: String) { _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == idx) t.copy(description = desc) else t }) } }
     fun addTierLineItem(tierIdx: Int, li: EditableLineItem) { _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == tierIdx) t.copy(lineItems = t.lineItems + li) else t }) } }
     fun removeTierLineItem(tierIdx: Int, itemId: String) { _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == tierIdx) t.copy(lineItems = t.lineItems.filter { l -> l.id != itemId }) else t }) } }
-    fun updateTierLineItem(tierIdx: Int, li: EditableLineItem) { _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == tierIdx) t.copy(lineItems = t.lineItems.map { l -> if (l.id == li.id) li else l }) else t }) } }
+    fun updateTierLineItem(tierIdx: Int, li0: EditableLineItem) { val li = uncheck(li0); _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == tierIdx) t.copy(lineItems = t.lineItems.map { l -> if (l.id == li.id) li else l }) else t }) } }
     fun addTier() {
         _s.update { st ->
             if (st.tiers.size >= MAX_TIERS) return@update st
@@ -413,6 +444,9 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
             _s.update { it.copy(error = "Customer not loaded yet. Please try again.") }
             return
         }
+        // Voice to estimate: a "Check this" line needs a price before saving.
+        val needsPrice = (st.lineItems + st.tiers.flatMap { it.lineItems }).firstOrNull { it.check && it.unit_price == 0.0 }
+        if (needsPrice != null) { _s.update { it.copy(error = "Add a price for \"${needsPrice.name}\" before saving") }; return }
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
             // For GBB, use first tier's items (or empty) as the base estimate line_items
@@ -1240,6 +1274,9 @@ fun EstimateBuildScreen(
     // it worked). Stale picks are now cleared at NAVIGATION time (onAddFromPricebook in
     // Navigation.kt) instead, so a returned pick is always consumed by LaunchedEffect(picked).
     var showDiscount by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
+    var voiceAsk by remember { mutableStateOf<Pair<String, Double?>?>(null) }
+    val canSpeak = com.ultimatepro.ui.common.speechAvailable()
     var showTaxPicker by remember { mutableStateOf(false) }   // QA#57
     var depositAmtText by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
@@ -1417,6 +1454,7 @@ fun EstimateBuildScreen(
                 val tierServices  = tier.lineItems.filter { it.item_type in listOf("service","labor") }
                 val tierMaterials = tier.lineItems.filter { it.item_type == "material" }
                 val tierDiscounts = tier.lineItems.filter { it.item_type == "discount" }
+                if (canSpeak) AppButton(onClick = { showVoice = true }, label = "Speak items", leadingIcon = Icons.Default.Mic, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                 LineItemSection("LABOR", tierServices,   // P2.22: Services→Labor
                     onAdd = { onAddFromPricebook("labor") },
                     onRemove = { vm.removeTierLineItem(tIdx, it) },
@@ -1451,6 +1489,7 @@ fun EstimateBuildScreen(
                 }
             } else {
                 // Standard mode
+                if (canSpeak) AppButton(onClick = { showVoice = true }, label = "Speak items", leadingIcon = Icons.Default.Mic, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                 // Services
                 LineItemSection("LABOR", vm.services, onAdd = { onAddFromPricebook("labor") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) })  // P2.22: Services→Labor
                 // Materials
@@ -1579,13 +1618,19 @@ fun EstimateBuildScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
-    if (showDiscount) {
+    if (showDiscount || voiceAsk != null) {
         val discSubtotal = if (isGbb) st.tiers.getOrNull(st.selectedGbbTab)?.subtotal ?: 0.0 else vm.subtotal
-        DiscountDialog(subtotal = discSubtotal, onDismiss = { showDiscount = false }, onAdd = { li ->
+        val ask = voiceAsk
+        DiscountDialog(subtotal = discSubtotal, initialName = ask?.first ?: "", initialPercent = ask?.second,
+            onDismiss = { showDiscount = false; voiceAsk = null }, onAdd = { li ->
             if (isGbb) vm.addTierLineItem(st.selectedGbbTab, li) else vm.addLineItem(li)
-            showDiscount = false
+            showDiscount = false; voiceAsk = null
         })
     }
+    if (showVoice) com.ultimatepro.ui.common.VoiceLinesDialog(docType = "estimate", onDismiss = { showVoice = false }, onDraft = { d ->
+        showVoice = false
+        voiceAsk = vm.applyVoice(d).firstOrNull()
+    })
 }
 
 // Detail-screen tier line item row. Mirrors web TierCard fidelity:
@@ -1663,7 +1708,8 @@ private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit
             }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(li.name, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(li.name, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                    if (li.check) { Spacer(Modifier.width(6.dp)); com.ultimatepro.ui.common.CheckThisChip() }
                     if (li.price_overridden) { Spacer(Modifier.width(4.dp)); Icon(Icons.Default.Warning, null, tint = AppColors.Orange, modifier = Modifier.size(12.dp)) }
                 }
                 if (editing) {
@@ -1689,10 +1735,12 @@ private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit
 }
 
 @Composable
-internal fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (EditableLineItem) -> Unit) {
-    var name      by remember { mutableStateOf("") }
-    var amount    by remember { mutableStateOf("") }
-    var isPercent by remember { mutableStateOf(false) }
+internal fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (EditableLineItem) -> Unit,
+                            initialName: String = "", initialPercent: Double? = null) {
+    // initialName / initialPercent: a spoken discount (voice to estimate) that still needs an amount.
+    var name      by remember { mutableStateOf(initialName) }
+    var amount    by remember { mutableStateOf(initialPercent?.toBigDecimal()?.stripTrailingZeros()?.toPlainString() ?: "") }
+    var isPercent by remember { mutableStateOf(initialPercent != null) }
 
     val dollarAmount = if (isPercent) {
         amount.toDoubleOrNull()?.let { pct -> subtotal * pct / 100.0 }

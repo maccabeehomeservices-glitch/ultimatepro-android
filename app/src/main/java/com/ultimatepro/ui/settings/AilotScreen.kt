@@ -198,6 +198,7 @@ fun AilotScreen(
             ) {
                 // David's 84: Ailot is the home for automations; Auto dispatch sits above the alert rules.
                 item { com.ultimatepro.ui.settings.AutoDispatchCard() }
+                item { com.ultimatepro.ui.common.VoiceUsageCard() }
                 if (state.rules.isEmpty()) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No automation rules", style = MaterialTheme.typography.titleMedium)

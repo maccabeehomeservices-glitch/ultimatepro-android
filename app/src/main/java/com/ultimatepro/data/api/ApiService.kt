@@ -866,6 +866,12 @@ interface ApiService {
     @POST("jobs/parse-ticket")
     suspend fun parseTicket(@Body body: Map<String, String>): Response<Map<String, Any>>
 
+    // ── Voice to estimate / invoice (Ailot allowance) ──────────────────
+    @POST("ai/voice-lines")
+    suspend fun voiceLines(@Body body: Map<String, String>): Response<Map<String, Any>>
+    @GET("ai/usage")
+    suspend fun aiUsage(): Response<Map<String, Any>>
+
     // ── Contractor Network ─────────────────────────────────────────────
     @GET("network/connections")
     suspend fun getConnections(): Response<List<Map<String, Any>>>
