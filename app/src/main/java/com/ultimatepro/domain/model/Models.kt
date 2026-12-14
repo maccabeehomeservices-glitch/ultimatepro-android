@@ -912,6 +912,7 @@ data class ParsedTicket(
     val jobDescription:     String? = null,
     val scheduledDate:      String? = null,
     val scheduledTime:      String? = null,
+    val scheduledEndTime:   String? = null,   // arrival-window end ("tomorrow 12 to 2"), HH:mm
     val source:             String? = null,
     val sourceReviewLink:   String? = null,
     val existingCustomerId: String? = null,

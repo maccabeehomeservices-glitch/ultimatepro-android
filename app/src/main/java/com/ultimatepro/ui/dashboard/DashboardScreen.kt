@@ -64,6 +64,10 @@ fun DashboardScreen(
     val tsStatus  by tsVm.timesheetStatus.collectAsState()
     val tsMsg     by tsVm.message.collectAsState()
     val clipboard =  LocalClipboardManager.current
+    var showVoiceJob by remember { mutableStateOf(false) }   // Voice to job (2026-12-14)
+    val canSpeak = com.ultimatepro.ui.common.speechAvailable()
+    if (showVoiceJob) com.ultimatepro.ui.common.VoiceJobDialog(onDismiss = { showVoiceJob = false },
+        onFill = { words -> showVoiceJob = false; onPasteTicket(words) })
     val density   = LocalDensity.current
     val snack     = remember { SnackbarHostState() }
 
@@ -372,9 +376,22 @@ fun DashboardScreen(
                                 }
                             }
 
-                            // New Job + Paste Ticket — both AppButton, on the map face
-                            Row(
+                            // New Job + Paste Ticket — both AppButton, on the map face.
+                            // Voice to job: the mic sits right above Paste Ticket (three buttons in one
+                            // row cut the "Paste Ticket" label on a phone).
+                            Column(
                                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                            if (canSpeak) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                AppButton(
+                                    onClick     = { showVoiceJob = true },
+                                    label       = "Speak Job",
+                                    leadingIcon = Icons.Default.Mic
+                                )
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 AppButton(
@@ -389,6 +406,7 @@ fun DashboardScreen(
                                     leadingPainter = androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_paste_ticket),
                                     modifier       = Modifier.weight(1f)
                                 )
+                            }
                             }
                         }
                         Spacer(Modifier.height(14.dp))

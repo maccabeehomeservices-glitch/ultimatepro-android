@@ -448,6 +448,7 @@ class JobViewModel @Inject constructor(
                         jobDescription     = m["job_description"] as? String,
                         scheduledDate      = m["scheduled_date"] as? String,
                         scheduledTime      = m["scheduled_time"] as? String,
+                        scheduledEndTime   = m["scheduled_end_time"] as? String,
                         source             = m["source"] as? String,
                         sourceReviewLink   = m["source_review_link"] as? String,
                         existingCustomerId = existingCustId,
@@ -3518,6 +3519,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     // ── Assignment ─────────────────────────────────────────────────────────
     var assignCat             by remember { mutableStateOf("self") }
     var fromPaste             by remember { mutableStateOf(false) }   // David's 84: created from Paste Ticket
+    var showVoiceJob          by remember { mutableStateOf(false) }   // Voice to job (2026-12-14)
+    val canSpeak = com.ultimatepro.ui.common.speechAvailable()
+    if (showVoiceJob) com.ultimatepro.ui.common.VoiceJobDialog(onDismiss = { showVoiceJob = false },
+        onFill = { words -> showVoiceJob = false; vm.parseTicket(words) })
     var assignedTo            by remember { mutableStateOf<String?>(null) }
     var assignedRosterTechId  by remember { mutableStateOf<String?>(null) }
     var showAssignDialog      by remember { mutableStateOf(false) }
@@ -3609,6 +3614,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             t.ticketRef?.let        { ticketNum = it }
             t.scheduledDate?.let    { schedDate = it }
             t.scheduledTime?.let    { schedTime = it }
+            t.scheduledEndTime?.let { schedEndTime = it }
             t.source?.let           { selectedSourceName = it }
             // P2.1l Part B: only a PHONE match auto-attaches. A name-only match leaves
             // customerId null so dismissing the sheet defaults to Create New (the parsed
@@ -3806,6 +3812,8 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AppColors.Blue)
                         }
                     } else {
+                        // Voice to job: mic next to Paste Ticket; the words go through the same parse.
+                        if (canSpeak) AppButton(onClick = { showVoiceJob = true }, label = "", leadingIcon = Icons.Default.Mic)
                         AppButton(onClick = { clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { vm.parseTicket(it) } }, label = "Paste Ticket", leadingIcon = Icons.Default.ContentPaste)
                     }
                 }
@@ -4602,6 +4610,10 @@ fun PlacesAddressField(
     // P2.18: skip the debounced query for one change after a programmatic set (select/clear)
     // so choosing a suggestion doesn't immediately reopen the dropdown.
     var suppressQuery by remember { mutableStateOf(false) }
+    // Suggestions only while the person is typing in this box (same as web). A Paste Ticket or
+    // Speak Job fill sets the street without focus, so no list opens over the form where a stray
+    // tap would pick a different address (seen in the voice-to-job test: Norfolk became Richmond).
+    var focused by remember { mutableStateOf(false) }
     var fieldSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
 
@@ -4611,6 +4623,7 @@ fun PlacesAddressField(
     // a non-focus-stealing Popup (below) so the keyboard stays up continuously.
     LaunchedEffect(value) {
         if (suppressQuery) { suppressQuery = false; return@LaunchedEffect }
+        if (!focused) { predictions = emptyList(); showSuggestions = false; return@LaunchedEffect }
         if (value.trim().length < 3) { predictions = emptyList(); showSuggestions = false; return@LaunchedEffect }
         delay(300)
         val req = FindAutocompletePredictionsRequest.builder().setQuery(value).build()
@@ -4657,7 +4670,8 @@ fun PlacesAddressField(
             onValueChange = { onValueChange(it) },   // P2.18: no inline Places call — the debounced effect drives it
             label      = { Text("Street") },
             singleLine = true,
-            modifier   = Modifier.fillMaxWidth().onGloballyPositioned { fieldSize = it.size },
+            modifier   = Modifier.fillMaxWidth().onGloballyPositioned { fieldSize = it.size }
+                .onFocusChanged { focused = it.isFocused },
             shape      = RoundedCornerShape(12.dp),
             trailingIcon = {
                 if (value.isNotBlank()) {

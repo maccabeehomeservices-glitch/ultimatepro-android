@@ -85,10 +85,21 @@ fun SaveToastOverlay(modifier: Modifier = Modifier) {
     }
 }
 
-/** Framed mic button: opens the phone's speech recognizer and hands back the words. */
+/** True when this phone has a speech recognizer (no recognizer: no mic buttons, same as web). */
 @Composable
-fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier) {
+fun speechAvailable(): Boolean {
     val ctx = LocalContext.current
+    return remember { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(ctx.packageManager) != null }
+}
+
+/**
+ * Framed mic button: opens the phone's speech recognizer and hands back the words.
+ * Voice to job (2026-12-14): [prompt], a longer pause before it stops ([longPause]) and
+ * [autoStart] (listen as soon as it shows). The notes mic (80) uses the defaults, unchanged.
+ */
+@Composable
+fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: String = "Speak your note",
+              longPause: Boolean = false, autoStart: Boolean = false) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val words = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!words.isNullOrBlank()) onText(words.trim())
@@ -96,13 +107,46 @@ fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier) {
     val intent = remember {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your note")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            if (longPause) {
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+            }
         }
     }
     // No speech recognizer on this device: no button (same as web).
-    val available = remember { intent.resolveActivity(ctx.packageManager) != null }
-    if (!available) return
+    if (!speechAvailable()) return
+    LaunchedEffect(Unit) { if (autoStart) runCatching { launcher.launch(intent) } }
     AppButton(onClick = { runCatching { launcher.launch(intent) } }, label = "", leadingIcon = Icons.Default.Mic, modifier = modifier)
+}
+
+/**
+ * Voice to job (2026-12-14): speak the job; the words go through the same Paste Ticket route and
+ * open the same pre-filled job form and customer choice. Free (phone speech to text + the
+ * existing Paste Ticket). The words can be fixed or added to before Fill Job.
+ */
+@Composable
+fun VoiceJobDialog(onDismiss: () -> Unit, onFill: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Speak the Job") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MicButton(onText = { spoken -> text = if (text.isBlank()) spoken else "${text.trim()} $spoken" },
+                        prompt = "Speak the job", longPause = true, autoStart = true)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Say the customer, address, phone, the job, notes and the appointment. Tap the mic to add more.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+                    placeholder = { Text("Your words show here. You can fix them before Fill Job.") })
+            }
+        },
+        confirmButton = { AppButton(onClick = { text.trim().takeIf { it.isNotBlank() }?.let(onFill) }, enabled = text.isNotBlank(), label = "Fill Job") },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /**
