@@ -863,7 +863,7 @@ fun PricebookItemDetailScreen(
                     }
                     onAdded()
                 },
-                label = if (entry != null) "Update in Estimate" else "Add to Estimate",
+                label = if (entry != null) "Update item" else "Add item",   // shared by estimate, invoice and job pickers (was "Add to Estimate" everywhere)
                 modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
                 leadingIcon = Icons.Default.AddShoppingCart
             )

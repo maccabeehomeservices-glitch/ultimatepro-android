@@ -117,7 +117,9 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     fun removeTax(invId: String) = viewModelScope.launch { _taxBusy.value = true; applyTax(invId, null); _taxBusy.value = false }
     fun dismissTaxLookup() { _taxLookup.value = null }
     private val _taxAreas = MutableStateFlow<List<com.ultimatepro.ui.settings.TaxRateOpt>>(emptyList()); val taxAreas = _taxAreas.asStateFlow()
-    fun loadTaxAreas() = viewModelScope.launch { (repo.getTaxSettings() as? Result.Success)?.let { _taxAreas.value = it.data.rates } }
+    // David 2026-12-14: a rate for this invoice only follows the company labor setting, same as estimates.
+    private val _companyLaborTaxable = MutableStateFlow(false); val companyLaborTaxable = _companyLaborTaxable.asStateFlow()
+    fun loadTaxAreas() = viewModelScope.launch { (repo.getTaxSettings() as? Result.Success)?.let { _taxAreas.value = it.data.rates; _companyLaborTaxable.value = it.data.laborTaxable } }
     fun applyArea(invId: String, name: String?, rate: Double, labor: Boolean) = viewModelScope.launch {
         _taxBusy.value = true; applyTax(invId, mapOf("name" to name, "rate" to rate, "labor_taxable" to labor)); _taxBusy.value = false
     }
@@ -233,7 +235,8 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "total" to li.total)
             }
             when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existingItems + newItems))) {
-                is Result.Success -> { _sel.value = r.data; _msg.value = "Item added" }
+                // reload: the PUT reply has no customer join, so the screen showed "Customer null"
+                is Result.Success -> { _sel.value = r.data; loadInv(invoiceId); _msg.value = "Item added" }
                 is Result.Error   -> _msg.value = r.message
             }
         }
@@ -441,12 +444,13 @@ fun InvoiceDetailScreen(
                 else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // no city: pick an existing area, or a rate for this invoice only
                     val areas by vm.taxAreas.collectAsState()
+                    val companyLabor by vm.companyLaborTaxable.collectAsState()
                     LaunchedEffect(Unit) { vm.loadTaxAreas() }
                     areas.forEach { a -> AppButton(onClick = { inv?.id?.let { vm.applyArea(it, a.name, a.rate, a.laborTaxable) }; vm.dismissTaxLookup() },
                         label = "${a.name}  ${com.ultimatepro.ui.settings.fmtRate(a.rate)}%", modifier = Modifier.fillMaxWidth()) }
                     OutlinedTextField(rateText, { rateText = it }, label = { Text("Or a rate for this invoice only (%)") }, singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.applyArea(it, null, r, false) } }; vm.dismissTaxLookup() },
+                    AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.applyArea(it, null, r, companyLabor) } }; vm.dismissTaxLookup() },
                         label = "Use this rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, modifier = Modifier.fillMaxWidth())
                 } },
             dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") })

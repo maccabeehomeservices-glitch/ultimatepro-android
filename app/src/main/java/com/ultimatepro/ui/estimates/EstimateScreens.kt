@@ -1469,7 +1469,8 @@ fun EstimateBuildScreen(
             CRMCard {
                 SectionLabel("TAX")
                 val labor = st.taxLabor ?: st.taxSettings.laborTaxable
-                val rateName = st.taxAreaName ?: st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name
+                // name by rate only for estimates taxed before areas (taxLabor null); a one-off rate has no area name
+                val rateName = st.taxAreaName ?: if (st.taxLabor == null) st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name else null
                 Text(if (st.appliedTax == null) "No tax on this estimate"
                      else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
