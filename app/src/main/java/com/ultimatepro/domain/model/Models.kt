@@ -3,6 +3,7 @@ package com.ultimatepro.domain.model
 import android.os.Parcelable
 import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
+import kotlinx.parcelize.RawValue
 
 // ─── Auth ─────────────────────────────────────────────────────────────────
 
@@ -27,22 +28,41 @@ data class AuthResponse(
     val refresh_token: String,
     val user: User,
     val company: Company,
-    // Resolved per-section permission levels (Phase 3a-0). null on older responses.
-    val permissions_resolved: Map<String, String>? = null
+    // Resolved package: section levels + a nested `toggles` object (permissions build).
+    // Read with flattenPerms() so the rest of the app keeps a flat Map<String, String>.
+    val permissions_resolved: Map<String, Any?>? = null,
+    // Switches arrive in their own field (older servers nested them as permissions_resolved.toggles).
+    val toggles_resolved: Map<String, Any?>? = null,
 )
 
-// Permission RANK + check, mirroring backend utils/permissions.js. Phase 3a-0:
-// available for UI gating; nothing is hidden yet.
+// Permission RANK + check, mirroring backend utils/permissions.js (the server enforces the same
+// model; screens hide what it refuses).
 val PERMISSION_RANK = mapOf("none" to 0, "view" to 1, "edit_self" to 2, "full" to 3)
 fun canPermission(perms: Map<String, String>?, section: String, level: String): Boolean =
     (PERMISSION_RANK[perms?.get(section)] ?: 0) >= (PERMISSION_RANK[level] ?: 0)
 
-// UI gate with an owner/admin backstop (Phase 3a fix). owner/admin are always full
-// (matches web + server templates), so an empty/stale perms map never blanks their
-// nav. NON-owner roles fall through to the rank check — the backstop is owner/admin
-// ONLY, it does NOT grant other roles full access.
+// UI gate (permissions build): follows the saved package for every role, like the web. Owner
+// stays safe because the server always resolves the owner package to everything. Only the
+// owner keeps a backstop for an empty map (old session before /me refreshes).
 fun canUi(role: String?, perms: Map<String, String>?, section: String, level: String): Boolean =
-    role == "owner" || role == "admin" || canPermission(perms, section, level)
+    (role == "owner" && perms.isNullOrEmpty()) || canPermission(perms, section, level)
+
+// On/off switches live in the flat map as "toggle:<key>" -> "true"/"false".
+fun canDo(perms: Map<String, String>?, key: String): Boolean = perms?.get("toggle:$key") == "true"
+fun canPartners(perms: Map<String, String>?): Boolean =
+    listOf("partners_send", "partners_manage", "partners_settle").any { canDo(perms, it) }
+
+// Server permissions_resolved ({ jobs: "full", ..., toggles: { refunds: true } }) -> flat map.
+fun flattenPerms(raw: Map<*, *>?, toggles: Map<*, *>? = null): Map<String, String> {
+    if (raw == null && toggles == null) return emptyMap()
+    val out = mutableMapOf<String, String>()
+    toggles?.forEach { (tk, tv) -> if (tk != null) out["toggle:$tk"] = (tv == true || tv == "true").toString() }
+    raw?.forEach { (k, v) ->
+        if (k == "toggles" && v is Map<*, *>) v.forEach { (tk, tv) -> out["toggle:$tk"] = (tv == true || tv == "true").toString() }
+        else if (k != null && v != null && v !is Map<*, *>) out[k.toString()] = v.toString()
+    }
+    return out
+}
 
 // ─── Company ──────────────────────────────────────────────────────────────
 
@@ -89,6 +109,7 @@ data class User(
     val country: String? = "US",
     // Pay
     val is_active: Boolean = true,
+    val on_team: Boolean = true,   // QA#126: false = removed themselves from the team (login stays)
     val hourly_rate: Double = 0.0,
     val commission_pct: Double = 0.0,
     val worker_type: String? = "employee",
@@ -98,8 +119,13 @@ data class User(
     // Emergency
     val emergency_name: String? = null,
     val emergency_phone: String? = null,
-    // Granular permissions overrides (Phase 1: stored; null = use role template).
-    val permissions: Map<String, String>? = null,
+    val internal_notes: String? = null,      // QA#44 (server column 0045)
+    // Package overrides (sections + nested toggles); null = the role package as is.
+    val permissions: @RawValue Map<String, Any?>? = null,
+    val permission_toggles: @RawValue Map<String, Any?>? = null,   // switch overrides (sections stay in permissions)
+    val custom_role_id: String? = null,       // permissions build: saved role (e.g. Senior tech)
+    val custom_role_name: String? = null,
+    val invite_pending: Boolean = false,      // login invite emailed, password not set yet
     val last_login: String? = null,
     val created_at: String? = null
 ) : Parcelable {
@@ -184,6 +210,8 @@ data class Lead(
     val assigned_to: String? = null,
     val follow_up_at: String? = null,
     val tags: List<String> = emptyList(),
+    val company: String? = null,   // QA#84
+    val address: String? = null,   // QA#84
     // Joined fields
     val assigned_first: String? = null,
     val assigned_last: String? = null,
@@ -201,10 +229,46 @@ data class RosterTech(
     val commission_pct: Double = 0.0,
     val cc_fee_pct: Double = 0.0,
     val is_active: Boolean = true,
-    val created_at: String? = null
+    val created_at: String? = null,
+    // Permissions build: how jobs reach him and what his private job link may do.
+    val notify_method: String = "sms",          // sms | email | both
+    val offer_mode: String = "accept_first",    // accept_first | auto_accept
+    val link_perms: @RawValue Map<String, Any?>? = null,
+    val map_color: String? = null,
 ) : Parcelable
 
 // ─── Job ──────────────────────────────────────────────────────────────────
+
+@Parcelize
+data class JobOffer(
+    val id: String = "",
+    val status: String = "",            // sent | accepted | rejected | expired | cancelled
+    val auto_accepted: Boolean = false,
+    val tech_name: String? = null,
+    val sent_at: String? = null,
+    val responded_at: String? = null,
+) : Parcelable
+
+@Parcelize
+data class JobDispatch(
+    val status: String = "",          // running | accepted | nobody | cancelled
+    val mode: String? = null,
+    val total: Int = 0,
+    val position: Int = 0,
+    val offering_to: List<String> = emptyList(),
+    val seconds_left: Int? = null,
+    val accepted_by: String? = null,
+) : Parcelable
+
+@Parcelize
+data class JobMoneySaved(val by: String? = null, val at: String? = null) : Parcelable
+
+@Parcelize
+data class JobLinkInfo(
+    val active: Boolean = false,
+    val last_used_at: String? = null,
+    val url: String? = null,
+) : Parcelable
 
 @Parcelize
 data class Job(
@@ -230,6 +294,16 @@ data class Job(
     val lng: Double? = null,
     val job_timezone: String? = null,
     val effective_timezone: String? = null,
+    // Permissions build: roster tech offer status + his private job link (office view).
+    val latest_offer: JobOffer? = null,
+    val job_link: JobLinkInfo? = null,
+    // David's 89: the SOURCE's own rate (or its override) for the Source chip.
+    val source_rate_pct: Double? = null,
+    val source_rate_overridden: Boolean = false,
+    // Item 84: auto dispatch run on this job.
+    val dispatch: JobDispatch? = null,
+    // David's 81e: who last saved the money section and when.
+    val money_saved: JobMoneySaved? = null,
     val tags: List<String> = emptyList(),
     val notes: String? = null,
     val internal_notes: String? = null,
@@ -280,6 +354,10 @@ data class Job(
     val ad_channel_name: String? = null,
     val ad_channel_custom: String? = null,
     val resolved_commission_pct: Double? = null,
+    // QA#73: profit allocation override (same fields web edits via PUT /jobs/:id)
+    val profit_override: Boolean? = null,
+    val override_source_pct: Double? = null,
+    val override_tech_pct: Double? = null,
     val membership_id: String? = null,
     val assigned_roster_tech_id: String? = null,
     val tech_notify_method: String? = null,
@@ -351,6 +429,13 @@ data class Estimate(
     val id: String = "",
     val customer_id: String = "",
     val job_id: String? = null,
+    // David's 77: the stored Add tax decision + the job's city (GET /estimates/:id)
+    val tax_enabled: Boolean? = null,
+    val tax_area_name: String? = null,
+    val tax_labor: Boolean? = null,
+    @com.google.gson.annotations.SerializedName("tax_rate") val doc_tax_rate: Double? = null,
+    val job_city: String? = null,
+    val job_state: String? = null,
     val estimate_number: String = "",
     val title: String? = null,
     val status: String = "draft",
@@ -393,6 +478,8 @@ data class Estimate(
     @SerializedName("presentation_mode") val presentationMode: String = "standard",
     @SerializedName("selected_tier_id")  val selectedTierId: String? = null,
     val tiers: List<EstimateTier>? = null,
+    // David's 63: each Good/Better/Best option's own total (GET /estimates), shown until one is picked.
+    val tier_totals: List<TierTotal>? = null,
     val qbo_id: String? = null,
     val created_at: String? = null
 ) : Parcelable {
@@ -400,6 +487,9 @@ data class Estimate(
     val isSigned get() = customer_signature != null
     val isGbb get() = presentationMode == "gbb"
 }
+
+@Parcelize
+data class TierTotal(val label: String = "", val total: Double = 0.0) : Parcelable
 
 // ─── Invoice ──────────────────────────────────────────────────────────────
 
@@ -438,6 +528,15 @@ data class Invoice(
     val cust_last: String? = null,
     val cust_email: String? = null,
     val cust_phone: String? = null,
+    // David's 77: stored Add tax decision + the job's / customer's city (GET /invoices/:id)
+    val tax_enabled: Boolean? = null,
+    val tax_area_name: String? = null,
+    val tax_labor: Boolean? = null,
+    @com.google.gson.annotations.SerializedName("tax_rate") val doc_tax_rate: Double? = null,
+    val job_city: String? = null,
+    val job_state: String? = null,
+    val cust_city: String? = null,
+    val cust_state: String? = null,
     val is_overdue: Boolean = false,
     val deposit_paid: Double = 0.0,
     val deposit_paid_at: String? = null,
@@ -616,7 +715,9 @@ data class DashboardResponse(
     val jobs: DashboardKpis? = null,
     val calls: DashboardKpis? = null,
     val second_chance: DashboardKpis? = null,
-    val top_techs: List<User> = emptyList()
+    val top_techs: List<User>? = emptyList(),
+    // Permissions build: true when the viewer's Money reports switch is off (revenue comes back null).
+    val money_hidden: Boolean = false,
 )
 
 // ─── GPS ─────────────────────────────────────────────────────────────────
@@ -747,12 +848,18 @@ data class SecondChanceResponse(
     val page: Int = 1
 )
 
+// QA#77: the server sends new_count / called_count / booked_count / lost_count (phone.js).
+// The old fields (total, booked, recovery_rate_pct) were never sent, so everything showed 0.
 data class SecondChanceStats(
-    val total: Int = 0,
-    val booked: Int = 0,
+    val new_count: Int = 0,
     val called_count: Int = 0,
-    val recovery_rate_pct: Double? = null
-)
+    val booked_count: Int = 0,
+    val lost_count: Int = 0,
+) {
+    val total: Int get() = new_count + called_count + booked_count + lost_count
+    val booked: Int get() = booked_count
+    val recovery_rate_pct: Double? get() = if (total > 0) booked_count * 100.0 / total else null
+}
 
 data class JobPhoto(
     val id: Int = 0,
@@ -960,7 +1067,9 @@ data class ContractorConnection(
     val status: String = "pending",        // pending, active, paused, declined
     val invitedBy: String? = null,
     val latestAgreement: ContractorAgreement? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    // QA#41: what this company lets the partner do on jobs it sends (money / edits only).
+    val partnerPermissions: Map<String, Boolean> = mapOf("collect_payments" to true, "edit_details" to false, "cancel_job" to false)
 )
 
 data class SimpleConnection(
@@ -1383,6 +1492,7 @@ data class JobyRule(
     val notify_owner: Boolean? = null,
     val dispatch_logic: String? = null,
     val sms_template: String? = null,
+    val email_subject: String? = null,   // QA#22
     val email_template: String? = null,
     val created_at: String = ""
 )

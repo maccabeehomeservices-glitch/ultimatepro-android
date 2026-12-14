@@ -374,13 +374,10 @@ fun QuickBooksScreen(
             title   = { Text("Disconnect QuickBooks?") },
             text    = { Text("Your data will remain in QuickBooks but will no longer sync. You can reconnect at any time.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.disconnect(); showDisconnectDialog = false },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("Disconnect") }
+                AppButton(onClick = { vm.disconnect(); showDisconnectDialog = false }, label = "Disconnect", labelColor = MaterialTheme.colorScheme.error)
             },
             dismissButton = {
-                TextButton(onClick = { showDisconnectDialog = false }) { Text("Cancel") }
+                AppButton(onClick = { showDisconnectDialog = false }, label = "Cancel")
             }
         )
     }

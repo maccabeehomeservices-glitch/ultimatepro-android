@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.settings
 
+import com.ultimatepro.ui.common.AppButton
 import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -58,6 +59,7 @@ fun SettingsScreen(
     onEstimates:  () -> Unit,
     onInvoices:   () -> Unit,
     onPayments:   () -> Unit,
+    onLeads:      () -> Unit = {},   // QA#84
     onReports:    () -> Unit,
     onPayroll:    () -> Unit,
     onLiveMap:    () -> Unit,
@@ -67,6 +69,8 @@ fun SettingsScreen(
     onOnlineBooking:    () -> Unit = {},
     onJobSources:          () -> Unit = {},
     onJobTypes:            () -> Unit = {},
+    onTaxSettings:         () -> Unit = {},
+    onPaymentMethods:      () -> Unit = {},
     onMembershipPlans:     () -> Unit = {},
     onInventory:           () -> Unit = {},
     onTechnicians:         () -> Unit = {},
@@ -83,6 +87,10 @@ fun SettingsScreen(
     networkIdVm: NetworkIdViewModel = hiltViewModel()
 ) {
     var showLogout by remember { mutableStateOf(false) }
+    var showMyAccount by remember { mutableStateOf(false) }   // QA#126
+    val notifSync: NotifPrefsSyncViewModel = hiltViewModel()   // QA#118
+    LaunchedEffect(notifPrefs) { notifPrefs?.let { notifSync.pull(it) } }
+    if (showMyAccount) MyAccountDialog(onDismiss = { showMyAccount = false })
     val scope = rememberCoroutineScope()
     val perms by authVm.permissions.collectAsState()   // Phase 3a: hide entries a user can't use
     val role by authVm.role.collectAsState()           // owner/admin backstop (canUi)
@@ -137,6 +145,8 @@ fun SettingsScreen(
                     description = "Name, logo, contact info, address")
                 Item("Price Book", Icons.Default.MenuBook,      onPricebook,
                     description = "Manage services, materials, and pricing")
+                // Permissions build: the Network screen needs a Partners switch (server enforces the same).
+                if (com.ultimatepro.domain.model.canPartners(perms))
                 Item("My Network", Icons.Default.People,        onNetwork,
                     description = "Connect with contractors, share jobs, split revenue")
                 if (canUi(role, perms,"job_sources_commissions", "view"))
@@ -144,6 +154,11 @@ fun SettingsScreen(
                         description = "Track where jobs come from — contacts, ads, network")
                 Item("Job Types",        Icons.Default.Build,          onJobTypes,
                     description = "Pick your trades and the job types shown when creating a job")
+                if (canUi(role, perms, "team_settings", "view"))
+                    Item("Payment Methods", Icons.Default.Payments, onPaymentMethods,
+                        description = "Which ways customers can pay, custom methods, card fees")
+                Item("Tax Areas",        Icons.Default.Percent,        onTaxSettings,
+                    description = "Tax rate for each area, and whether labor is taxed")
                 if (canUi(role, perms,"team_settings", "view"))
                     Item("Review Platforms", Icons.Default.Star,   onReviewPlatforms,
                         description = "Manage review links sent with payment receipts")
@@ -169,11 +184,15 @@ fun SettingsScreen(
             }
 
             Section("Notifications") {
-                NotifToggle("New Jobs",            Icons.Default.Work,           notifNewJobs)     { on -> scope.launch { notifPrefs?.setNewJobs(on) } }
-                NotifToggle("Job Status Updates",  Icons.Default.Update,         notifStatus)      { on -> scope.launch { notifPrefs?.setStatusUpdates(on) } }
-                NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) } }
-                NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) } }
-                NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) } }
+                NotifToggle("New Jobs",            Icons.Default.Work,           notifNewJobs)     { on -> scope.launch { notifPrefs?.setNewJobs(on) }; notifSync.push("new_jobs", on) }
+                NotifToggle("Job Status Updates",  Icons.Default.Update,         notifStatus)      { on -> scope.launch { notifPrefs?.setStatusUpdates(on) }; notifSync.push("job_status", on) }
+                NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) }; notifSync.push("partner_jobs", on) }
+                NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) }; notifSync.push("new_bookings", on) }
+                NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) }; notifSync.push("estimate_signed", on) }
+            }
+
+            if (canUi(role, perms, "jobs", "view")) Section("Sales") {
+                Item("Leads", Icons.Default.TrendingUp, onLeads)   // QA#84: same as web /leads
             }
 
             Section("Finance") {
@@ -249,6 +268,7 @@ fun SettingsScreen(
             }
 
             Section("Account") {
+                Item("My Account", Icons.Default.AccountCircle, { showMyAccount = true })   // QA#126
                 Item("Sign Out",   Icons.Default.Logout, { showLogout = true }, tint = AppColors.Red)
             }
 
@@ -291,10 +311,9 @@ fun SettingsScreen(
             title   = { Text("Sign Out?") },
             text    = { Text("You will be signed out of UltimatePro.") },
             confirmButton = {
-                TextButton(onClick = { onLogout(); showLogout = false },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)) { Text("Sign Out") }
+                AppButton(onClick = { onLogout(); showLogout = false }, label = "Sign Out", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showLogout = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showLogout = false }, label = "Cancel") }
         )
     }
 }

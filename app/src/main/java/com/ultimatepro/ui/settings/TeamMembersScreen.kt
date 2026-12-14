@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import com.ultimatepro.domain.model.User
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.ShineHairline
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,6 +39,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // ─── State ────────────────────────────────────────────────────────────────────
+// Permissions build (David, 2026-12-13): Add opens a role list; a role opens its setup screen
+// with the package pre-filled (summary per section, tap to adjust), pay, map color, a login
+// invite and "Save as new role". Changing a switch on a person marks him Custom. Same as web
+// (web/src/pages/settings/UserManagement.jsx).
 
 data class TeamMembersState(
     val loading:    Boolean       = true,
@@ -46,13 +51,8 @@ data class TeamMembersState(
     val permSchema: PermSchema?   = null,
     val snack:      String?       = null,
     val snackError: Boolean       = false,
-)
-
-// Permission model fetched from GET /users/permission-schema (single source of truth).
-data class PermSchema(
-    val sections: List<String> = emptyList(),
-    val levels: List<String> = emptyList(),
-    val roleTemplates: Map<String, Map<String, String>> = emptyMap(),
+    val meId:       String?       = null,   // QA#126: the signed-in user's own row
+    val canInvite:  Boolean       = false,  // invite_team switch
 )
 
 data class TeamMemberForm(
@@ -62,19 +62,14 @@ data class TeamMemberForm(
     val phone:     String = "",
     val role:      String = "technician",
     val password:  String = "",
-    // Full per-section grid shown in the form; save sends only the delta vs template.
+    val sendInvite: Boolean = true,
+    val color:     String = "#1565C0",
+    val commissionPct: String = "",
+    val hourlyRate: String = "",
+    val customRoleId: String? = null,
+    val roleName:  String = "",             // "New role" mode
+    // Full package (flat: section -> level, "toggle:<key>" -> "true"/"false").
     val permissions: Map<String, String> = emptyMap(),
-)
-
-// Display labels for the permission grid (model itself comes from the backend schema).
-private val SECTION_LABELS = mapOf(
-    "jobs" to "Jobs", "customers" to "Customers", "estimates_invoices" to "Estimates & Invoices",
-    "payments_refunds" to "Payments & Refunds", "pricebook" to "Pricebook",
-    "accounting_earnings" to "Accounting & Earnings", "reports" to "Reports",
-    "job_sources_commissions" to "Job Sources & Commissions", "team_settings" to "Team & Settings",
-)
-private val LEVEL_LABELS = mapOf(
-    "none" to "None", "view" to "View", "edit_self" to "Edit (self)", "full" to "Full",
 )
 
 // ─── ViewModel ────────────────────────────────────────────────────────────────
@@ -92,9 +87,12 @@ class TeamMembersViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             _s.update { it.copy(loading = true) }
-            when (val r = repo.getUsers()) {
-                is Result.Success -> _s.update { it.copy(loading = false, users = r.data) }
-                is Result.Error   -> _s.update { it.copy(loading = false, snack = "Failed to load", snackError = true) }
+            val me = repo.getCurrentUser()?.id
+            val canInvite = com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }, "invite_team")
+            // QA#126: include people who left the team so they show (marked) and can rejoin.
+            when (val r = repo.getUsers(includeOffTeam = true)) {
+                is Result.Success -> _s.update { it.copy(loading = false, users = r.data, meId = me, canInvite = canInvite) }
+                is Result.Error   -> _s.update { it.copy(loading = false, snack = "Failed to load", snackError = true, canInvite = canInvite) }
             }
         }
     }
@@ -102,50 +100,86 @@ class TeamMembersViewModel @Inject constructor(
     fun loadPermSchema() {
         viewModelScope.launch {
             when (val r = repo.getPermissionSchema()) {
-                is Result.Success -> {
-                    val d = r.data
-                    val sections = (d["sections"] as? List<*>)?.map { it.toString() } ?: emptyList()
-                    val levels   = (d["levels"]   as? List<*>)?.map { it.toString() } ?: emptyList()
-                    @Suppress("UNCHECKED_CAST")
-                    val tpl = (d["role_templates"] as? Map<String, Map<String, String>>) ?: emptyMap()
-                    _s.update { it.copy(permSchema = PermSchema(sections, levels, tpl)) }
-                }
-                is Result.Error -> { /* schema optional; the grid simply won't render */ }
+                is Result.Success -> _s.update { it.copy(permSchema = parsePermSchema(r.data)) }
+                is Result.Error -> { /* schema optional; the package editor simply won't render */ }
             }
         }
     }
 
-    fun templateFor(role: String): Map<String, String> =
-        _s.value.permSchema?.roleTemplates?.get(role) ?: emptyMap()
-
-    // Delta vs the role template — only sections that differ are stored as overrides.
-    private fun deltaPermissions(role: String, grid: Map<String, String>): Map<String, String> {
-        val tpl = templateFor(role)
-        return grid.filterKeys { tpl.containsKey(it) }.filter { (k, v) -> v != tpl[k] }
+    private fun pay(form: TeamMemberForm): Map<String, Any?> = buildMap {
+        form.commissionPct.toDoubleOrNull()?.let { put("commission_pct", it) }
+        form.hourlyRate.toDoubleOrNull()?.let { put("hourly_rate", it) }
     }
 
-    fun create(form: TeamMemberForm) {
+    fun create(form: TeamMemberForm, onDone: () -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true) }
-            val data = mapOf<String, Any?>(
-                "first_name" to form.firstName.trim(),
-                "last_name"  to form.lastName.trim(),
-                "email"      to form.email.trim(),
-                "phone"      to form.phone.trim().ifEmpty { null },
-                "role"       to form.role,
-                "password"   to form.password,
-                "permissions" to deltaPermissions(form.role, form.permissions).ifEmpty { null },
-            )
+            val data = buildMap<String, Any?> {
+                put("first_name", form.firstName.trim())
+                put("last_name", form.lastName.trim())
+                put("email", form.email.trim())
+                put("phone", form.phone.trim().ifEmpty { null })
+                put("role", form.role)
+                put("permissions", diffPackage(_s.value.permSchema, form.role, form.permissions))
+                put("custom_role_id", form.customRoleId)
+                put("color", form.color)
+                putAll(pay(form))
+                if (form.sendInvite) put("send_invite", true) else put("password", form.password)
+            }
             when (val r = repo.createUser(data)) {
                 is Result.Success -> {
-                    _s.update { it.copy(saving = false, users = it.users + r.data, snack = "Team member added", snackError = false) }
+                    _s.update { it.copy(saving = false, snack = if (form.sendInvite) "Added. Login invite sent." else "Added", snackError = false) }
+                    onDone(); load()
                 }
                 is Result.Error -> _s.update { it.copy(saving = false, snack = r.message, snackError = true) }
             }
         }
     }
 
-    fun update(id: String, form: TeamMemberForm) {
+    fun saveRole(name: String, baseRole: String, pkg: Map<String, String>, onSaved: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            if (name.isBlank()) { _s.update { it.copy(snack = "Give the role a name", snackError = true) }; return@launch }
+            val data = mapOf<String, Any?>("name" to name.trim(), "base_role" to baseRole,
+                "permissions" to (diffPackage(_s.value.permSchema, baseRole, pkg) ?: emptyMap<String, Any>()))
+            when (val r = repo.createCustomRole(data)) {
+                is Result.Success -> {
+                    _s.update { it.copy(snack = "Role \"${name.trim()}\" saved", snackError = false) }
+                    onSaved(r.data["id"]?.toString() ?: ""); loadPermSchema()
+                }
+                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun deleteRole(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.deleteCustomRole(id)) {
+                is Result.Success -> { _s.update { it.copy(snack = "Role deleted", snackError = false) }; loadPermSchema() }
+                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun resendInvite(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.resendInvite(id)) {
+                is Result.Success -> _s.update { it.copy(snack = if (r.data["invite_sent"] == true) "Invite sent" else "The invite email failed", snackError = r.data["invite_sent"] != true) }
+                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    /** QA#126 (David's 78): leave or rejoin the team yourself; login unchanged. */
+    fun setOnTeam(onTeam: Boolean) {
+        viewModelScope.launch {
+            when (val r = repo.setOnTeam(onTeam)) {
+                is Result.Success -> { _s.update { it.copy(snack = if (onTeam) "You are back on the team" else "You left the team. Your login still works.", snackError = false) }; load() }
+                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+            }
+        }
+    }
+
+    fun update(id: String, form: TeamMemberForm, onDone: () -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true) }
             val data = buildMap<String, Any?> {
@@ -153,18 +187,20 @@ class TeamMembersViewModel @Inject constructor(
                 put("last_name",  form.lastName.trim())
                 put("email",      form.email.trim())
                 put("phone",      form.phone.trim().ifEmpty { null })
-                put("role",       form.role)
-                put("permissions", deltaPermissions(form.role, form.permissions).ifEmpty { null })
+                if (form.role != "owner") {   // QA#126: owner edits own row; role and package stay
+                    put("role", form.role)
+                    // QA#95: {} resets to the role package
+                    put("permissions", diffPackage(_s.value.permSchema, form.role, form.permissions) ?: emptyMap<String, Any>())
+                    put("custom_role_id", form.customRoleId)
+                }
+                put("color", form.color)
+                putAll(pay(form))
                 if (form.password.isNotEmpty()) put("password", form.password)
             }
             when (val r = repo.updateUser(id, data)) {
                 is Result.Success -> {
-                    _s.update { it.copy(
-                        saving = false,
-                        users  = it.users.map { u -> if (u.id == id) r.data else u },
-                        snack  = "User updated",
-                        snackError = false
-                    )}
+                    _s.update { it.copy(saving = false, snack = "Saved", snackError = false) }
+                    onDone(); load()
                 }
                 is Result.Error -> _s.update { it.copy(saving = false, snack = r.message, snackError = true) }
             }
@@ -174,9 +210,7 @@ class TeamMembersViewModel @Inject constructor(
     fun delete(id: String) {
         viewModelScope.launch {
             when (val r = repo.deleteUser(id)) {
-                is Result.Success -> {
-                    _s.update { it.copy(users = it.users.filter { u -> u.id != id }, snack = "User removed", snackError = false) }
-                }
+                is Result.Success -> { _s.update { it.copy(snack = "User removed", snackError = false) }; load() }
                 is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
             }
         }
@@ -185,13 +219,7 @@ class TeamMembersViewModel @Inject constructor(
     fun reactivate(id: String) {
         viewModelScope.launch {
             when (val r = repo.reactivateUser(id)) {
-                is Result.Success -> {
-                    _s.update { it.copy(
-                        users = it.users.map { u -> if (u.id == id) r.data else u },
-                        snack = "User reactivated",
-                        snackError = false
-                    )}
-                }
+                is Result.Success -> { _s.update { it.copy(snack = "User reactivated", snackError = false) }; load() }
                 is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
             }
         }
@@ -200,24 +228,44 @@ class TeamMembersViewModel @Inject constructor(
     fun clearSnack() = _s.update { it.copy(snack = null) }
 }
 
+fun roleLabelFor(u: User, schema: PermSchema?): String {
+    val labels = schema?.roleLabels?.ifEmpty { null } ?: FALLBACK_ROLE_LABELS
+    if (u.role == "owner") return labels["owner"] ?: "Owner"
+    u.custom_role_name?.takeIf { it.isNotBlank() }?.let { return it }
+    val custom = !u.permissions.isNullOrEmpty() || !u.permission_toggles.isNullOrEmpty()
+    return (labels[u.role] ?: u.role) + if (custom) " (Custom)" else ""
+}
+
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeamMembersScreen(
     onBack: () -> Unit,
+    onAddRosterTech: () -> Unit = {},
     vm: TeamMembersViewModel = hiltViewModel()
 ) {
     val s by vm.state.collectAsState()
-    var showAdd    by remember { mutableStateOf(false) }
+    var picker     by remember { mutableStateOf(false) }
+    var addForm    by remember { mutableStateOf<Pair<String, TeamMemberForm>?>(null) }   // mode to form
     var editTarget by remember { mutableStateOf<User?>(null) }
     var deleteTarget by remember { mutableStateOf<User?>(null) }
+    var leaveConfirm by remember { mutableStateOf(false) }   // QA#126
+    val labels = s.permSchema?.roleLabels?.ifEmpty { null } ?: FALLBACK_ROLE_LABELS
 
     LaunchedEffect(s.snack) {
         if (s.snack != null) {
             kotlinx.coroutines.delay(3000)
             vm.clearSnack()
         }
+    }
+
+    fun startWith(role: String, custom: CustomRole? = null) {
+        picker = false
+        val base = custom?.baseRole ?: if (role == "newrole") "technician" else role
+        addForm = (if (role == "newrole") "newrole" else "person") to TeamMemberForm(
+            role = base, customRoleId = custom?.id,
+            permissions = resolvePackage(s.permSchema, base, custom?.permissions ?: emptyMap()))
     }
 
     Scaffold(
@@ -231,9 +279,7 @@ fun TeamMembersScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showAdd = true }) {
-                            Icon(Icons.Default.PersonAdd, "Add member")
-                        }
+                        if (s.canInvite) AppButton(onClick = { picker = true }, label = "+ Add")
                     }
                 )
                 ShineHairline()
@@ -289,33 +335,71 @@ fun TeamMembersScreen(
             items(s.users, key = { it.id }) { user ->
                 UserCard(
                     user        = user,
+                    roleLabel   = roleLabelFor(user, s.permSchema),
+                    isSelf      = user.id == s.meId,
+                    canManage   = s.canInvite,
                     onEdit      = { editTarget = user },
                     onDelete    = { deleteTarget = user },
-                    onReactivate = { vm.reactivate(user.id) }
+                    onReactivate = { vm.reactivate(user.id) },
+                    onLeave     = { leaveConfirm = true },
+                    onRejoin    = { vm.setOnTeam(true) },
+                    onResendInvite = { vm.resendInvite(user.id) },
                 )
             }
         }
     }
 
-    // Add modal
-    if (showAdd) {
+    // Add: role list
+    if (picker) {
+        AlertDialog(
+            onDismissRequest = { picker = false },
+            title = { Text("Add a person", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TEAM_ROLES.forEach { r ->
+                        AppButton(onClick = { startWith(r) }, label = "${labels[r] ?: r}  ·  Login", fillMaxWidth = true)
+                    }
+                    AppButton(onClick = { picker = false; onAddRosterTech() }, label = "Roster technician  ·  No login, jobs by text", fillMaxWidth = true)
+                    val custom = s.permSchema?.customRoles ?: emptyList()
+                    if (custom.isNotEmpty()) Text("Saved roles", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    custom.forEach { cr ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppButton(onClick = { startWith(cr.baseRole, cr) }, label = "${cr.name}  ·  ${labels[cr.baseRole] ?: cr.baseRole}", modifier = Modifier.weight(1f))
+                            AppButton(onClick = { vm.deleteRole(cr.id) }, label = "Delete", labelColor = AppColors.Red)
+                        }
+                    }
+                    AppButton(onClick = { startWith("newrole") }, label = "New role", fillMaxWidth = true, labelColor = AppColors.Blue)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { AppButton(onClick = { picker = false }, label = "Cancel") },
+        )
+    }
+
+    // Add: role setup screen
+    addForm?.let { (mode, initial) ->
+        val customName = s.permSchema?.customRoles?.firstOrNull { it.id == initial.customRoleId }?.name
         TeamMemberFormDialog(
-            title    = "Add Team Member",
-            initial  = TeamMemberForm(),
+            title    = if (mode == "newrole") "New role" else "New ${customName ?: labels[initial.role] ?: initial.role}",
+            initial  = initial,
             saving   = s.saving,
-            requirePassword = true,
+            isNew    = true,
+            newRoleMode = mode == "newrole",
             schema   = s.permSchema,
-            initialOverrides = emptyMap(),
-            onDismiss = { showAdd = false },
+            labels   = labels,
+            onDismiss = { addForm = null },
+            onSaveRole = { name, base, pkg, onSaved -> vm.saveRole(name, base, pkg, onSaved) },
             onSave   = { form ->
-                vm.create(form)
-                showAdd = false
+                if (mode == "newrole") vm.saveRole(form.roleName, form.role, form.permissions) { addForm = null }
+                else vm.create(form) { addForm = null }
             }
         )
     }
 
-    // Edit modal
+    // Edit
     editTarget?.let { user ->
+        @Suppress("UNCHECKED_CAST")
+        val overrides = com.ultimatepro.domain.model.flattenPerms(user.permissions as? Map<*, *>, user.permission_toggles as? Map<*, *>)
         TeamMemberFormDialog(
             title   = "Edit ${user.first_name}",
             initial = TeamMemberForm(
@@ -324,17 +408,32 @@ fun TeamMembersScreen(
                 email     = user.email,
                 phone     = user.phone ?: "",
                 role      = user.role,
+                sendInvite = false,
+                color     = user.color,
+                commissionPct = if (user.commission_pct != 0.0) user.commission_pct.toString() else "",
+                hourlyRate = if (user.hourly_rate != 0.0) user.hourly_rate.toString() else "",
+                customRoleId = user.custom_role_id,
+                permissions = resolvePackage(s.permSchema, user.role, overrides),
             ),
             saving  = s.saving,
-            requirePassword = false,
+            isNew   = false,
             isOwner = user.role == "owner",
             schema  = s.permSchema,
-            initialOverrides = user.permissions ?: emptyMap(),
+            labels  = labels,
             onDismiss = { editTarget = null },
-            onSave   = { form ->
-                vm.update(user.id, form)
-                editTarget = null
-            }
+            onSaveRole = { name, base, pkg, onSaved -> vm.saveRole(name, base, pkg, onSaved) },
+            onSave   = { form -> vm.update(user.id, form) { editTarget = null } }
+        )
+    }
+
+    // Leave team confirm (QA#126)
+    if (leaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { leaveConfirm = false },
+            title = { Text("Leave the team?") },
+            text = { Text("You will no longer show as a team member or technician, and jobs can't be assigned to you. Your login, email, password and access stay the same. You can rejoin at any time.") },
+            confirmButton = { AppButton(onClick = { leaveConfirm = false; vm.setOnTeam(false) }, label = "Leave team", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { leaveConfirm = false }, label = "Cancel") },
         )
     }
 
@@ -345,12 +444,9 @@ fun TeamMembersScreen(
             title = { Text("Remove Team Member?") },
             text  = { Text("${user.first_name} ${user.last_name} will be deactivated and lose app access.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.delete(user.id); deleteTarget = null },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Remove") }
+                AppButton(onClick = { vm.delete(user.id); deleteTarget = null }, label = "Remove", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { deleteTarget = null }, label = "Cancel") }
         )
     }
 }
@@ -360,9 +456,15 @@ fun TeamMembersScreen(
 @Composable
 private fun UserCard(
     user: User,
+    roleLabel: String,
+    isSelf: Boolean = false,
+    canManage: Boolean = false,
+    onResendInvite: () -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onReactivate: () -> Unit,
+    onLeave: () -> Unit = {},
+    onRejoin: () -> Unit = {},
 ) {
     val roleColor = when (user.role) {
         "owner"      -> AppColors.Purple
@@ -370,6 +472,7 @@ private fun UserCard(
         "manager"    -> AppColors.Green
         "technician" -> AppColors.Orange
         "dispatcher" -> Color(0xFF4338CA)
+        "billing"    -> Color(0xFF0F766E)
         else         -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -411,6 +514,22 @@ private fun UserCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
+                    if (!user.on_team) {   // QA#126
+                        Spacer(Modifier.width(4.dp))
+                        Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFFF3F4F6)) {
+                            Text("Not on team", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                    if (user.invite_pending) {
+                        Spacer(Modifier.width(4.dp))
+                        Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFFFEF3C7)) {
+                            Text("Invite sent", style = MaterialTheme.typography.labelSmall, color = Color(0xFF92400E),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                    if (isSelf) { Spacer(Modifier.width(4.dp)); Text("(you)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 Text(user.email, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -420,14 +539,22 @@ private fun UserCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 Surface(shape = RoundedCornerShape(4.dp), color = roleColor.copy(alpha = 0.12f)) {
-                    Text(user.role.replaceFirstChar { it.uppercase() },
+                    Text(roleLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = roleColor,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
             }
 
-            if (user.role != "owner") {
+            if (isSelf) {
+                // QA#126: your own row (owner included): Edit, and Leave / Rejoin team.
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, "Edit my details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (user.on_team) AppButton(onClick = onLeave, label = "Leave")
+                else AppButton(onClick = onRejoin, label = "Rejoin")
+            } else if (user.role != "owner" && canManage) {
+                if (user.invite_pending) AppButton(onClick = onResendInvite, label = "Resend invite")
                 if (!user.is_active) {
                     IconButton(onClick = onReactivate) {
                         Icon(Icons.Default.Refresh, "Reactivate", tint = AppColors.Blue)
@@ -445,32 +572,57 @@ private fun UserCard(
     }
 }
 
-// ─── Form Dialog ──────────────────────────────────────────────────────────────
+// ─── Role setup screen (form dialog) ──────────────────────────────────────────
 
 @Composable
 private fun TeamMemberFormDialog(
     title: String,
     initial: TeamMemberForm,
     saving: Boolean,
-    requirePassword: Boolean,
+    isNew: Boolean,
+    newRoleMode: Boolean = false,
     isOwner: Boolean = false,
     schema: PermSchema? = null,
-    initialOverrides: Map<String, String> = emptyMap(),
+    labels: Map<String, String> = FALLBACK_ROLE_LABELS,
     onDismiss: () -> Unit,
+    onSaveRole: (name: String, baseRole: String, pkg: Map<String, String>, onSaved: (String) -> Unit) -> Unit,
     onSave: (TeamMemberForm) -> Unit,
 ) {
     var form by remember { mutableStateOf(initial) }
     var showPassword by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var roleNote by remember { mutableStateOf("") }
+    var saveAsName by remember { mutableStateOf<String?>(null) }
 
-    val roles = listOf("technician", "dispatcher", "manager", "admin")
-
-    // Seed the full grid (template + initial overrides) once the schema is available.
+    // If the schema arrives after the dialog opened, fill the package once.
     LaunchedEffect(schema) {
-        if (schema != null && !isOwner && form.permissions.isEmpty()) {
-            val tpl = schema.roleTemplates[form.role] ?: emptyMap()
-            form = form.copy(permissions = schema.sections.associateWith { initialOverrides[it] ?: tpl[it] ?: "none" })
+        if (schema != null && !isOwner && form.permissions.isEmpty()) form = form.copy(permissions = resolvePackage(schema, form.role))
+    }
+    val isCustom = !isOwner && form.customRoleId == null && diffPackage(schema, form.role, form.permissions) != null
+
+    @Composable
+    fun field(value: String, label: String, kb: KeyboardType = KeyboardType.Text, mod: Modifier = Modifier.fillMaxWidth(), on: (String) -> Unit) =
+        OutlinedTextField(value = value, onValueChange = on, label = { Text(label) }, modifier = mod,
+            shape = RoundedCornerShape(12.dp), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = kb))
+
+    @Composable
+    fun roleDropdown() {
+        var expanded by remember { mutableStateOf(false) }
+        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+            OutlinedTextField(
+                value = labels[form.role] ?: form.role, onValueChange = {}, readOnly = true,
+                label = { Text(if (newRoleMode) "Start from" else "Role") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                modifier = Modifier.fillMaxWidth().menuAnchor(), shape = RoundedCornerShape(12.dp)
+            )
+            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                TEAM_ROLES.forEach { r ->
+                    DropdownMenuItem(text = { Text(labels[r] ?: r) }, onClick = {
+                        // A new role re-fills the package and clears any saved role.
+                        form = form.copy(role = r, customRoleId = null, permissions = resolvePackage(schema, r))
+                        expanded = false
+                    })
+                }
+            }
         }
     }
 
@@ -478,154 +630,107 @@ private fun TeamMemberFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = form.firstName,
-                        onValueChange = { form = form.copy(firstName = it) },
-                        label = { Text("First Name") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = form.lastName,
-                        onValueChange = { form = form.copy(lastName = it) },
-                        label = { Text("Last Name") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true
-                    )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (newRoleMode) {
+                    field(form.roleName, "Role name *") { form = form.copy(roleName = it) }
+                    roleDropdown()
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        field(form.firstName, "First name *", mod = Modifier.weight(1f)) { form = form.copy(firstName = it) }
+                        field(form.lastName, "Last name *", mod = Modifier.weight(1f)) { form = form.copy(lastName = it) }
+                    }
+                    field(form.email, "Email *", KeyboardType.Email) { form = form.copy(email = it) }
+                    field(form.phone, "Phone", KeyboardType.Phone) { form = form.copy(phone = it) }
+                    if (!isOwner) {
+                        roleDropdown()
+                        if (isCustom) Text("Custom: changed from the ${labels[form.role] ?: form.role} package.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                OutlinedTextField(
-                    value = form.email,
-                    onValueChange = { form = form.copy(email = it) },
-                    label = { Text("Email") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
-                )
-                OutlinedTextField(
-                    value = form.phone,
-                    onValueChange = { form = form.copy(phone = it) },
-                    label = { Text("Phone") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
-                )
-                if (!isOwner) {
-                    ExposedDropdownMenuBox(
-                        expanded = false,
-                        onExpandedChange = {}
-                    ) {
-                        var expanded by remember { mutableStateOf(false) }
-                        OutlinedTextField(
-                            value = form.role.replaceFirstChar { it.uppercase() },
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Role") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                            modifier = Modifier.fillMaxWidth().menuAnchor(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = expanded,
-                            onDismissRequest = { expanded = false }
-                        ) {
-                            roles.forEach { r ->
-                                DropdownMenuItem(
-                                    text = { Text(r.replaceFirstChar { it.uppercase() }) },
-                                    onClick = {
-                                        // Re-seed the grid to the new role template + clear overrides.
-                                        val tpl = schema?.roleTemplates?.get(r) ?: emptyMap()
-                                        val sections = schema?.sections ?: tpl.keys.toList()
-                                        form = form.copy(role = r, permissions = sections.associateWith { tpl[it] ?: "none" })
-                                        roleNote = "Reset to $r defaults"
-                                        expanded = false
-                                    }
-                                )
-                            }
+
+                if (isOwner) {
+                    Surface(color = AppColors.Blue.copy(alpha = 0.10f), shape = RoundedCornerShape(10.dp)) {
+                        Text("Owner has every permission. It cannot be changed.",
+                            modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (schema != null && form.permissions.isNotEmpty()) {
+                    Text("Permissions (tap a section to adjust)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    // Changing a switch by hand makes the person Custom (clears the saved role).
+                    PermissionPackageEditor(schema, form.permissions) { form = form.copy(permissions = it, customRoleId = null) }
+                    if (!newRoleMode) {
+                        val n = saveAsName
+                        if (n == null) AppButton(onClick = { saveAsName = "" }, label = "Save as new role", fillMaxWidth = true)
+                        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            field(n, "Role name, e.g. Senior tech", mod = Modifier.weight(1f)) { saveAsName = it }
+                            AppButton(onClick = {
+                                onSaveRole(n, form.role, form.permissions) { id -> form = form.copy(customRoleId = id.ifBlank { null }); saveAsName = null }
+                            }, label = "Save role")
                         }
                     }
                 }
 
-                // Permission grid (Phase 1: stored + editable; nothing enforces it yet).
-                if (isOwner) {
-                    Surface(color = AppColors.Blue.copy(alpha = 0.10f), shape = RoundedCornerShape(10.dp)) {
-                        Text("Owner has full access to everything.",
-                            modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                if (!newRoleMode) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        field(form.commissionPct, "Commission %", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(commissionPct = it) }
+                        field(form.hourlyRate, "Hourly rate $", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(hourlyRate = it) }
                     }
-                } else if (schema != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Permissions", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        if (roleNote.isNotEmpty()) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(roleNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Map color", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MAP_COLORS.forEach { c ->
+                            val col = Color(android.graphics.Color.parseColor(c))
+                            Surface(
+                                shape = RoundedCornerShape(50), color = col,
+                                border = androidx.compose.foundation.BorderStroke(if (form.color.equals(c, true)) 3.dp else 1.dp,
+                                    if (form.color.equals(c, true)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.size(32.dp),
+                                onClick = { form = form.copy(color = c) },
+                            ) {}
                         }
                     }
-                    schema.sections.forEach { section ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(SECTION_LABELS[section] ?: section, style = MaterialTheme.typography.labelLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                schema.levels.forEach { level ->
-                                    FilterChip(
-                                        selected = form.permissions[section] == level,
-                                        onClick = { form = form.copy(permissions = form.permissions + (section to level)) },
-                                        label = { Text(LEVEL_LABELS[level] ?: level, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                    if (isNew) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Email a login invite", Modifier.weight(1f))
+                            com.ultimatepro.ui.common.AppSwitch(checked = form.sendInvite, onCheckedChange = { form = form.copy(sendInvite = it) })
+                        }
+                    }
+                    if (!isNew || !form.sendInvite) {
+                        OutlinedTextField(
+                            value = form.password,
+                            onValueChange = { form = form.copy(password = it) },
+                            label = { Text(if (isNew) "Password *" else "New password (optional)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                        }
+                        )
                     }
                 }
-                OutlinedTextField(
-                    value = form.password,
-                    onValueChange = { form = form.copy(password = it) },
-                    label = { Text(if (requirePassword) "Password *" else "New Password (optional)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                null, tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                )
-                if (error.isNotEmpty()) {
-                    Text(error, color = AppColors.Red, style = MaterialTheme.typography.bodySmall)
-                }
+                if (error.isNotEmpty()) Text(error, color = AppColors.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
-            Button(
+            AppButton(
                 onClick = {
                     when {
+                        newRoleMode && form.roleName.isBlank() -> error = "Give the role a name"
+                        newRoleMode -> { error = ""; onSave(form) }
                         form.firstName.isBlank() -> error = "First name is required"
                         form.lastName.isBlank()  -> error = "Last name is required"
                         form.email.isBlank()     -> error = "Email is required"
-                        requirePassword && form.password.length < 8 -> error = "Password must be at least 8 characters"
+                        isNew && !form.sendInvite && form.password.length < 8 -> error = "Set a password (8 or more characters) or send a login invite"
                         else -> { error = ""; onSave(form) }
                     }
                 },
-                enabled = !saving,
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Blue)
-            ) {
-                if (saving) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(if (requirePassword) "Create" else "Save")
-            }
+                label = if (newRoleMode) "Save role" else if (isNew) "Add" else "Save",
+                enabled = !saving, loading = saving, labelColor = AppColors.Blue,
+            )
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }

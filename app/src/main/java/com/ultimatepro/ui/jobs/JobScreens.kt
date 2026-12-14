@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.jobs
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatPhone
 
 import com.ultimatepro.util.asInt
@@ -79,6 +80,9 @@ import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.data.repository.Result
 import coil.compose.AsyncImage
 import com.ultimatepro.domain.model.ContractorConnection
+import com.ultimatepro.domain.model.JobOffer
+import com.ultimatepro.domain.model.JobLinkInfo
+import com.ultimatepro.domain.model.JobDispatch
 import com.ultimatepro.domain.model.CustomerHistory
 import com.ultimatepro.domain.model.DuplicateCustomerInfo
 import com.ultimatepro.domain.model.EstimateSummary
@@ -122,6 +126,10 @@ data class SendToRecipient(
 data class JobsState(
     val loading:            Boolean         = true,
     val jobs:               List<Job>       = emptyList(),
+    val jobsPage:           Int             = 1,     // QA#70 paging
+    val jobsPages:          Int             = 1,
+    val jobsTotal:          Int             = 0,
+    val loadingMore:        Boolean         = false,
     val selected:           Job?            = null,
     val error:              String?         = null,
     val saved:              Boolean         = false,
@@ -149,6 +157,8 @@ data class JobsState(
     val customerHistory:    CustomerHistory? = null,
     val historyLoading:     Boolean         = false,
     val currentUserRole:    String?         = null,
+    val perms:              Map<String, String> = emptyMap(),   // permissions build (flat, incl. toggle:*)
+    val jobEvents:          List<Map<String, Any?>>? = null,
     val sendToRecipients:   List<SendToRecipient> = emptyList(),
     val sendToLoading:      Boolean         = false,
     val sendToMsg:          String?         = null,
@@ -181,14 +191,18 @@ class JobViewModel @Inject constructor(
         activityTo: String? = null,
         partnerView: Boolean = false,
         search: String? = null,
-        sort: String = "upcoming"
+        sort: String = "upcoming",
+        page: Int = 1
     ) {
+        // QA#70: remember the query so Load more fetches the next page of the SAME list.
+        lastLoad = { p -> load(statuses, types, techIds, from, to, activityFrom, activityTo, partnerView, search, sort, p) }
         viewModelScope.launch {
-            _s.update { it.copy(loading = true) }
-            val r = if (partnerView) {
-                repo.getJobs(partnerView = true, sort = sort)
-            } else {
+            _s.update { if (page == 1) it.copy(loading = true) else it.copy(loadingMore = true) }
+            // QA#97: "Received from partners" no longer drops the other filters; the server ANDs
+            // partner_view with status/type/tech/dates, same as web.
+            val r = run {
                 repo.getJobs(
+                    partnerView  = partnerView,
                     status       = statuses?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     type         = types?.takeIf { it.isNotEmpty() }?.joinToString(","),
                     // QA#20: roster techs are keyed "r:<id>" in the same selection set (matches web).
@@ -200,17 +214,30 @@ class JobViewModel @Inject constructor(
                     activityTo   = activityTo,
                     search       = search,
                     sort         = sort,
+                    page         = page,
                     includeAllStatuses = statuses?.contains("deleted") == true
                 )
             }
-            _s.update { it.copy(loading = false, jobs = (r as? Result.Success)?.data?.jobs ?: emptyList(), error = (r as? Result.Error)?.message) }
+            val data = (r as? Result.Success)?.data
+            _s.update { st -> st.copy(
+                loading = false, loadingMore = false,
+                jobs = if (page == 1) data?.jobs ?: emptyList() else (st.jobs + (data?.jobs ?: emptyList())).distinctBy { it.id },
+                jobsPage = data?.page ?: page, jobsPages = data?.pages ?: 1, jobsTotal = data?.total ?: 0,
+                error = (r as? Result.Error)?.message) }
         }
+    }
+    private var lastLoad: ((Int) -> Unit)? = null
+    fun loadMore() {
+        val st = _s.value
+        if (st.loading || st.loadingMore || st.jobsPage >= st.jobsPages) return
+        lastLoad?.invoke(st.jobsPage + 1)
     }
     fun deleteJob(id: String) {
         viewModelScope.launch {
-            when (repo.deleteJob(id)) {
+            when (val r = repo.deleteJob(id)) {
                 is Result.Success -> { load(); _deleteSuccess.value = true }
-                is Result.Error   -> { /* Silently ignore — dialog already closed */ }
+                // QA#104: a refused archive (e.g. 403 for a tech) is shown, not swallowed.
+                is Result.Error   -> _s.update { it.copy(dispatchMsg = r.message) }
             }
         }
     }
@@ -225,8 +252,11 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch {
             val r = repo.getJob(id)
             val user = repo.getCurrentUser()
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
             _s.update { it.copy(
                 selected        = (r as? Result.Success)?.data,
+                perms           = perms,
+                jobEvents       = null,
                 currentUserRole = user?.role,
                 currentUser     = user,
                 // Reset history when loading a new job
@@ -236,6 +266,57 @@ class JobViewModel @Inject constructor(
             loadPhotos(id)
             loadCompletion(id)
             loadParts(id)
+        }
+    }
+
+    // Permissions build: refresh only the job (offer status) without resetting the screen.
+    fun refreshJob(id: String) {
+        viewModelScope.launch {
+            val r = repo.getJob(id)
+            if (r is Result.Success) _s.update { it.copy(selected = r.data) }
+        }
+    }
+    fun loadJobEvents(id: String) {
+        viewModelScope.launch {
+            val r = repo.getJobEvents(id)
+            _s.update { it.copy(jobEvents = (r as? Result.Success)?.data ?: emptyList()) }
+        }
+    }
+    // David's 81a: in-place saves. Return true when the server accepted it; the job is refreshed.
+    suspend fun saveJobField(id: String, data: Map<String, Any?>): Boolean {
+        val r = repo.updateJob(id, data)
+        if (r is Result.Success) refreshJob(id)
+        return r is Result.Success
+    }
+    suspend fun saveCustomerField(customerId: String, jobId: String, data: Map<String, Any?>): Boolean {
+        val r = repo.updateCustomer(customerId, data + ("job_id" to jobId))
+        if (r is Result.Success) refreshJob(jobId)
+        return r is Result.Success
+    }
+
+    // Item 84: stop / run again the auto dispatch on this job.
+    fun dispatchAction(id: String, start: Boolean) {
+        viewModelScope.launch {
+            when (val r = if (start) repo.startDispatch(id) else repo.stopDispatch(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = if (start) "Auto dispatch started" else "Auto dispatch stopped") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+    fun resendJobLink(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.resendJobLink(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = "Sent again") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+    fun revokeJobLink(id: String) {
+        viewModelScope.launch {
+            when (val r = repo.revokeJobLink(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = "Job link turned off") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
         }
     }
 
@@ -290,7 +371,8 @@ class JobViewModel @Inject constructor(
     }
     fun loadPhotos(jobId: String) { viewModelScope.launch { fetchPhotos(jobId) } }
     fun updateNotes(jobId: String, notes: String) {
-        viewModelScope.launch { repo.updateJob(jobId, mapOf("notes" to notes.ifBlank { null })) }
+        // QA#71: send "" (not null) when cleared; the server COALESCEs null back to the old notes.
+        viewModelScope.launch { repo.updateJob(jobId, mapOf("notes" to notes)) }
     }
     fun uploadPhoto(jobId: String, purpose: String, bytes: ByteArray, localUri: Uri? = null) {
         viewModelScope.launch {
@@ -488,6 +570,45 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch { repo.deleteJobPart(jobId, partId); loadParts(jobId) }
     }
 
+    // QA#73: inline Add Charge on Job Detail (web parity): append one line to the job's invoice.
+    fun addChargeToJobInvoice(jobId: String, invoiceId: String, name: String, qty: Double, unitPrice: Double, onDone: () -> Unit) {
+        viewModelScope.launch {
+            when (val cur = repo.getInvoice(invoiceId)) {
+                is Result.Success -> {
+                    val existing = cur.data.line_items.map { li ->
+                        mapOf("name" to li.name, "description" to li.description,
+                            "quantity" to li.quantity, "unit_price" to li.unit_price,
+                            "item_type" to li.item_type, "taxable" to li.taxable,
+                            "tax_rate" to li.tax_rate, "image_url" to li.image_url,
+                            "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
+                            "total" to li.total)
+                    }
+                    val added = mapOf("name" to name, "quantity" to qty, "unit_price" to unitPrice,
+                        "item_type" to "service", "total" to qty * unitPrice)
+                    when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existing + listOf(added)))) {
+                        is Result.Success -> { _s.update { it.copy(jobInvoice = r.data, sendToMsg = "Charge added") }; onDone() }
+                        is Result.Error   -> _s.update { it.copy(error = r.message) }
+                    }
+                }
+                is Result.Error -> _s.update { it.copy(error = cur.message) }
+            }
+        }
+    }
+
+    // QA#73: Profit Allocation edit (web parity), office roles only.
+    fun saveProfitAllocation(jobId: String, override: Boolean, sourcePct: Double?, techPct: Double?, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val body = buildMap<String, Any?> {
+                put("profit_override", override)
+                if (override) { put("override_source_pct", sourcePct); put("override_tech_pct", techPct) }
+            }
+            when (val r = repo.updateJob(jobId, body)) {
+                is Result.Success -> { loadJob(jobId); _s.update { it.copy(sendToMsg = "Profit allocation saved") }; onDone() }
+                is Result.Error   -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+
     fun createJobInvoice(jobId: String, customerId: String) {
         viewModelScope.launch {
             val r = repo.createInvoice(mapOf(
@@ -611,8 +732,9 @@ class JobViewModel @Inject constructor(
             }
             roster.forEach { recipients.add(SendToRecipient(it.id, it.name, "roster_tech", it.phone, it.email)) }
 
-            // 4. Active network partners
-            val connR = repo.getActiveConnectionsSimple()
+            // 4. Active network partners (permissions build: only with the "Send jobs to partners" switch;
+            //    a 403 from the server just leaves partners out).
+            val connR = if (com.ultimatepro.domain.model.canDo(_s.value.perms, "partners_send")) repo.getActiveConnectionsSimple() else null
             if (connR is Result.Success) {
                 connR.data.forEach { conn -> recipients.add(SendToRecipient(conn.partnerId, conn.partnerName, "partner")) }
             }
@@ -625,7 +747,8 @@ class JobViewModel @Inject constructor(
     // backend notify-tech route, which carries the P3.6 content contract. The
     // backend now handles method 'both' directly, so no client-side fan-out.
     fun notifyTech(jobId: String, techId: String, techType: String, method: String, techName: String) {
-        viewModelScope.launch {
+        // QA#67: NonCancellable so the send still completes when Save & Send closes the form right after.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             when (val r = repo.notifyTech(jobId, techId, techType, method)) {
                 is Result.Success -> _s.update { it.copy(sendToMsg = "Job details sent to $techName") }
                 is Result.Error   -> _s.update { it.copy(error = r.message) }
@@ -702,7 +825,7 @@ private fun isoDate(cal: Calendar): String =
     "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
 
 /** Returns (from, to) ISO 8601 bounds for a named range. Monday-Sunday week boundary. */
-private fun dateBoundsFor(
+internal fun dateBoundsFor(
     range: String,
     customFrom: String? = null,
     customTo: String? = null
@@ -839,24 +962,19 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
             activityFrom = from,
             activityTo   = to,
             partnerView  = partnerView,
+            search       = search.trim().takeIf { it.isNotEmpty() },   // QA#70: server search (all pages)
             sort         = sortFor(dateRange, customTo)
         )
     }
-    LaunchedEffect(dateRange, customFrom, customTo, selectedStatuses, selectedTechIds, selectedTypes, partnerView, resumeKey) { doLoad() }
+    // QA#70: debounce typing, then search on the server instead of filtering the first 50 only.
+    var searchKey by remember { mutableStateOf("") }
+    LaunchedEffect(search) { kotlinx.coroutines.delay(400); searchKey = search.trim() }
+    LaunchedEffect(dateRange, customFrom, customTo, selectedStatuses, selectedTechIds, selectedTypes, partnerView, resumeKey, searchKey) { doLoad() }
     if (pullState.isRefreshing) { LaunchedEffect(Unit) { doLoad() } }
     LaunchedEffect(state.loading) { if (!state.loading && pullState.isRefreshing) pullState.endRefresh() }
 
-    val displayedJobs = remember(state.jobs, search) {
-        if (search.isBlank()) state.jobs
-        else state.jobs.filter { job ->
-            val q = search.trim()
-            job.title.contains(q, ignoreCase = true) ||
-            job.job_number.contains(q, ignoreCase = true) ||
-            job.customerName.contains(q, ignoreCase = true) ||
-            job.cust_phone?.contains(q, ignoreCase = true) == true ||
-            job.fullAddress.contains(q, ignoreCase = true)
-        }
-    }
+    // QA#70: the server already applied the search (all pages), so show what it returned.
+    val displayedJobs = state.jobs
 
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
@@ -960,6 +1078,10 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
                             onClick   = { if (job.status != "deleted") onJob(job.id) },
                             onRestore = { vm.restoreJob(job.id) }
                         )
+                    }
+                    if (state.jobsPage < state.jobsPages) item {
+                        AppButton(onClick = { vm.loadMore() }, label = "Load more (${state.jobs.size} of ${state.jobsTotal})",
+                            loading = state.loadingMore, fillMaxWidth = true)
                     }
                     item { Spacer(Modifier.height(80.dp)) }
                 }
@@ -1125,7 +1247,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                             color = sc,
                             fontWeight = FontWeight.Medium
                         )
-                        job.techName?.let {
+                        (job.techName ?: job.roster_tech_name)?.let {   // QA#99: roster techs too
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 it,
@@ -1164,20 +1286,17 @@ private fun CustomDateRangeDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (fromDate != null && toDate != null) onApply(fromDate, toDate) },
-                enabled = fromDate != null && toDate != null
-            ) { Text("Apply") }
+            AppButton(onClick = { if (fromDate != null && toDate != null) onApply(fromDate, toDate) }, enabled = fromDate != null && toDate != null, label = "Apply")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 
     if (pickerTarget != null) {
-        val state = rememberDatePickerState()
+        val state = rememberMondayDatePickerState()
         DatePickerDialog(
             onDismissRequest = { pickerTarget = null },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     state.selectedDateMillis?.let { millis ->
                         val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
                         val iso = "%04d-%02d-%02d".format(
@@ -1188,10 +1307,10 @@ private fun CustomDateRangeDialog(
                         if (pickerTarget == "from") fromDate = iso else toDate = iso
                     }
                     pickerTarget = null
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { pickerTarget = null }) { Text("Cancel") } }
-        ) { DatePicker(state = state) }
+            dismissButton = { AppButton(onClick = { pickerTarget = null }, label = "Cancel") }
+        ) { MondayDatePicker(state = state) }
     }
 }
 
@@ -1299,12 +1418,12 @@ private fun StatusTechFilterDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onApply(ss, st, ty, pv) }) { Text("Apply") } },
+        confirmButton = { AppButton(onClick = { onApply(ss, st, ty, pv) }, label = "Apply") },
         dismissButton = {
             Row {
-                TextButton(onClick = onClear) { Text("Clear All") }
+                AppButton(onClick = onClear, label = "Clear All")
                 Spacer(Modifier.width(4.dp))
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                AppButton(onClick = onDismiss, label = "Cancel")
             }
         }
     )
@@ -1332,6 +1451,9 @@ fun JobDetailScreen(
     val state         by vm.state.collectAsState()
     val deleteSuccess by vm.deleteSuccess.collectAsState()
     val ctx = LocalContext.current
+    var photoToDelete       by remember { mutableStateOf<String?>(null) }   // QA#72
+    var showAddCharge       by remember { mutableStateOf(false) }           // QA#73
+    var showProfitEdit      by remember { mutableStateOf(false) }           // QA#73
     var selectedTab         by remember { mutableStateOf(0) }
     var showStatus          by remember { mutableStateOf(false) }
     var showPaymentPrompt   by remember { mutableStateOf(false) }
@@ -1488,7 +1610,8 @@ fun JobDetailScreen(
                         Icon(Icons.Default.LocationOn, "Arrived", tint = AppColors.Green)
                     }
                 }
-                IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+                if (job.status != "deleted" && (state.jobsPermission ?: "full") == "full")   // QA#104: same gate as web
+                    IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Archive job", tint = AppColors.Red) }
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit job") }
                 // P2.1b item 2: removed the duplicate top-bar status (Update) icon —
                 // the inline status control (tap the status pill below) is the single way.
@@ -1500,18 +1623,28 @@ fun JobDetailScreen(
         if (job == null) { LoadingView(); return@Scaffold }
         val sc = AppColors.jobStatus(job.status)
 
-        // Permission check for History tab
+        // History gate (permissions build; mirrors web JobDetail.jsx): by the person's switches, not
+        // the role name. Own-jobs people also honour the per-job view_history switch.
         val currentRole    = state.currentUserRole ?: "technician"
-        val isTech         = currentRole !in listOf("owner", "admin", "manager")
-        val canViewHistory = !isTech || job.tech_permissions["view_history"] != false
+        val perms          = state.perms
+        val isTech         = !com.ultimatepro.domain.model.canPermission(perms, "jobs", "full")
+        val jobHistOk      = !isTech || job.tech_permissions["view_history"] != false
+        val canCustHistory = com.ultimatepro.domain.model.canDo(perms, "customer_history") && jobHistOk
+        val canJobHistory  = com.ultimatepro.domain.model.canDo(perms, "job_history") && jobHistOk
+        val canViewHistory = canCustHistory || canJobHistory
+        // While a roster tech offer waits for an answer, refresh every 10 s (Accepted / Rejected shows on its own).
+        LaunchedEffect(job.latest_offer?.status, job.dispatch?.status) {
+            while (job.latest_offer?.status == "sent" || job.dispatch?.status == "running") { kotlinx.coroutines.delay(10_000); vm.refreshJob(jobId) }
+        }
 
         val smsState by smsVm.state.collectAsState()
 
         // Trigger history/messages load when tab changes
         LaunchedEffect(selectedTab) {
             when (selectedTab) {
-                1 -> if (state.customerHistory == null && !state.historyLoading) {
-                    vm.loadCustomerHistory(job.customer_id, jobId)
+                1 -> {
+                    if (canCustHistory && state.customerHistory == null && !state.historyLoading) vm.loadCustomerHistory(job.customer_id, jobId)
+                    if (canJobHistory && state.jobEvents == null) vm.loadJobEvents(jobId)
                 }
                 2 -> smsVm.loadJobMessages(jobId)
             }
@@ -1535,14 +1668,16 @@ fun JobDetailScreen(
             }
 
             when (selectedTab) {
-                1 -> if (canViewHistory) {
-                    CustomerHistoryTab(
+                1 -> if (canViewHistory) Column {
+                    if (canJobHistory) JobEventsCard(state.jobEvents)
+                    if (canCustHistory) CustomerHistoryTab(
                         history    = state.customerHistory,
                         loading    = state.historyLoading,
                         onJob      = onLinkedJob,
                         onEstimate = onViewEstimate,
                         onInvoice  = onViewInvoice,
-                        onPhoto    = { url -> historyViewerUrl = url }
+                        onPhoto    = { url -> historyViewerUrl = url },
+                        zone       = job?.effective_timezone
                     )
                 }
                 2 -> {
@@ -1572,7 +1707,8 @@ fun JobDetailScreen(
             // release button; everyone else sees it as informational.
             if (job.review_status == "pending_review") {
                 item {
-                    val canApproveEarnings = currentRole in listOf("owner", "admin")
+                    val canApproveEarnings = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
+                        com.ultimatepro.domain.model.canDo(perms, "approve_payout")
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         color = AppColors.Orange.copy(alpha = 0.12f),
@@ -1600,16 +1736,16 @@ fun JobDetailScreen(
                         color = AppColors.Green.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Inbox, null, tint = AppColors.Green, modifier = Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Received from ${job.sent_by_company_name}", fontWeight = FontWeight.SemiBold, color = AppColors.Green)
-                                // P2.31a: partner_status now holds the receiver's PROPOSED status
-                                // awaiting sender confirm (was the literal 'pending' workflow flag).
-                                if (job.partner_status != null) {
-                                    Text("Awaiting confirmation from sender", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text("This job was sent by a network partner", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                        // David's 87: both sides approve a partner closing and any change.
+                        PartnerClosingCard(jobId, canAct = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"), onChanged = { vm.refreshJob(jobId) })
                         }
                     }
                 }
@@ -1620,20 +1756,16 @@ fun JobDetailScreen(
                         color = AppColors.Blue.copy(alpha = 0.10f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Share, null, tint = AppColors.Blue, modifier = Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Sent to ${job.sent_to_company_name}", fontWeight = FontWeight.SemiBold, color = AppColors.Blue)
-                                job.partner_status?.let { ps ->
-                                    Text("Status: ${ps.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text("This job was forwarded to a network partner", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (job.partner_status != null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "confirm") }, label = "Confirm", ghost = true, labelColor = AppColors.Green)
-                                    AppButton(onClick = { vm.confirmPartnerStatus(jobId, "dispute") }, label = "Dispute", ghost = true, labelColor = AppColors.Red)
-                                }
-                            }
+                        }
+                        // David's 87: replaces Confirm / Dispute; both sides approve the closing and any change.
+                        PartnerClosingCard(jobId, canAct = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"), onChanged = { vm.refreshJob(jobId) })
                         }
                     }
                 }
@@ -1654,16 +1786,8 @@ fun JobDetailScreen(
                         }
                         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!isTech) {
-                            Text("·", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (job.resolved_commission_pct != null) {
-                                Text("Commission: ${job.resolved_commission_pct.toInt()}% (source rule)",
-                                    style = MaterialTheme.typography.bodySmall, color = AppColors.Purple)
-                            } else {
-                                Text("Commission: default rate",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        // David's 89: the old "Commission: N% (source rule)" (a tech %) is gone; the Source
+                        // cell below shows the source's own rate, like web.
                     }
                 }
             }
@@ -1705,7 +1829,7 @@ fun JobDetailScreen(
                                         )}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                TextButton(onClick = { showCompletionSheet = true }) { Text("Details") }
+                                AppButton(onClick = { showCompletionSheet = true }, label = "Details")
                             }
                         }
                         else -> Surface(
@@ -1808,6 +1932,11 @@ fun JobDetailScreen(
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
+                        // David's 89: the SOURCE's own rate (or its override), only with See job source.
+                        if (com.ultimatepro.domain.model.canDo(state.perms, "see_job_source") && job.source_rate_pct != null) {
+                            Text("Source rate: ${fmtPctNum(job.source_rate_pct)}%" + if (job.source_rate_overridden) " (overridden)" else "",
+                                style = MaterialTheme.typography.labelSmall, color = AppColors.Purple, maxLines = 1)
+                        }
                     }
                     Box(Modifier.width(1.dp).height(36.dp).align(Alignment.CenterVertically).background(MaterialTheme.colorScheme.outlineVariant))
                     Column(
@@ -1836,11 +1965,24 @@ fun JobDetailScreen(
                         )
                     }
                 }
+                job.dispatch?.let { d ->
+                    DispatchLine(d, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
+                        onStart = { vm.dispatchAction(jobId, start = true) }, onStop = { vm.dispatchAction(jobId, start = false) })
+                }
+                job.latest_offer?.let { offer ->
+                    OfferLine(offer, job.job_link, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
+                        onResend = { vm.resendJobLink(jobId) }, onRevoke = { vm.revokeJobLink(jobId) })
+                }
             } }
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Customer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { onCustomer(job.customer_id) }) { Text("View") }
+                    AppButton(onClick = { onCustomer(job.customer_id) }, label = "View")
+                }
+                // David's 81a: edit in place; each field saves when you leave it (top toast; History logs it).
+                if (com.ultimatepro.domain.model.canPermission(state.perms, "customers", "full") && !isPartnerReceiver) {
+                    CustomerInPlaceFields(job) { data -> vm.saveCustomerField(job.customer_id, jobId, data) }
+                    Spacer(Modifier.height(8.dp))
                 }
                 InfoRow(Icons.Default.Person, "Name", job.customerName)
                 job.cust_phone?.let { ph ->
@@ -1876,12 +2018,16 @@ fun JobDetailScreen(
                 }
                 job.custFullAddress.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.LocationOn, "Address", it) }
             } }
+            // David's 81a/e: job details in place (address, schedule, duration, tags); completed-job line.
+            if (com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "edit_self") && !isPartnerReceiver) {
+                item { JobDetailsInPlaceCard(job) { data -> vm.saveJobField(jobId, data) } }
+            }
             // Linked job card (go-back / follow-up reference)
             if (job.linked_job_id != null) {
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Linked Job", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { onLinkedJob(job.linked_job_id) }) { Text("View") }
+                        AppButton(onClick = { onLinkedJob(job.linked_job_id) }, label = "View")
                     }
                     job.linked_job_number?.let { InfoRow(Icons.Default.ConfirmationNumber, "Job #", it) }
                     job.linked_job_title?.let  { InfoRow(Icons.Default.Work,               "Title", it) }
@@ -1919,7 +2065,7 @@ fun JobDetailScreen(
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Total", fontWeight = FontWeight.Bold)
-                        Text(formatMoney(job.subtotal ?: 0.0), fontWeight = FontWeight.Bold, color = AppColors.Blue)
+                        Text(formatMoney(job.subtotal ?: job.line_items.sumOf { it.total }), fontWeight = FontWeight.Bold, color = AppColors.Blue)   // QA#73: detail has no subtotal
                     }
                 } }
             }
@@ -1927,19 +2073,10 @@ fun JobDetailScreen(
             item { CRMCard {
                 Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = notesText,
-                    onValueChange = { notesText = it },
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { fs ->
-                        if (!fs.isFocused && notesText != savedNotes) {
-                            savedNotes = notesText
-                            vm.updateNotes(jobId, notesText)
-                        }
-                    },
-                    placeholder = { Text("Add notes…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    minLines = 3,
-                    shape = RoundedCornerShape(10.dp)
-                )
+                // David's 80/81 + QA#71: saves on leaving the field, Back or the app going to the background
+                // ("" clears the note); top toast; the mic puts spoken text on top.
+                com.ultimatepro.ui.common.AutoSaveField("", job.notes.orEmpty(), { v -> vm.saveJobField(jobId, mapOf("notes" to v)) },
+                    Modifier.fillMaxWidth(), toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…")
             } }
             // Tech Permissions card (only show when this is a received job)
             if (isPartnerReceiver && job.tech_permissions.isNotEmpty()) {
@@ -1975,7 +2112,7 @@ fun JobDetailScreen(
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { showTechPerms = true }) { Text("Edit") }
+                        AppButton(onClick = { showTechPerms = true }, label = "Edit")
                     }
                     val permLabels = mapOf(
                         "collect_payments" to "Collect Payments",
@@ -2045,8 +2182,9 @@ fun JobDetailScreen(
                                             Icon(Icons.Default.Description, null, Modifier.size(15.dp), tint = AppColors.Blue)
                                             Text(est.estimate_number, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(formatMoney(est.total), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium)
+                                        // weight(fill=false): long Good/Better/Best totals wrap instead of pushing the number out
+                                        Row(Modifier.weight(1f, fill = false).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(com.ultimatepro.ui.estimates.estimateTotalText(est), fontWeight = FontWeight.SemiBold, color = AppColors.Blue, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f, fill = false))
                                             Surface(shape = RoundedCornerShape(4.dp), color = estStatusColor.copy(alpha = 0.12f)) {
                                                 Text(
                                                     est.status.replaceFirstChar { it.uppercase() },
@@ -2068,6 +2206,10 @@ fun JobDetailScreen(
                                     AppButton(onClick = { onViewInvoice(jobInvoice.id) }, label = "View Invoice", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Receipt)
                                 }
                             }
+                            // QA#73: inline Add Charge to the job's invoice (web parity)
+                            if (jobInvoice != null && jobInvoice.status !in listOf("paid", "void", "voided") && job.status !in listOf("deleted", "cancelled")) {
+                                AppButton(onClick = { showAddCharge = true }, label = "+ Add Charge", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Add)
+                            }
                         }
                     }
                     // Add to Invoice button
@@ -2083,6 +2225,24 @@ fun JobDetailScreen(
                     }
                 }
             }
+            // QA#73: Profit Allocation (web parity). Money field: owner / admin / manager only.
+            if (!isTech) item { CRMCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Profit Allocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        val src = job.override_source_pct; val tech = job.override_tech_pct
+                        val line = if (job.profit_override == true && src != null && tech != null) {
+                            val sum = src + tech
+                            fun f(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.2f".format(d)
+                            if (sum > 100) "Source ${f(src)}% + Tech ${f(tech)}% = ${f(sum)}% (exceeds 100%). Adjust before completing."
+                            else "Custom split: Source ${f(src)}% · Tech ${f(tech)}% · Company ${f(100 - sum)}%"
+                        } else "Default split: from source + tech defaults"
+                        Text(line, style = MaterialTheme.typography.bodySmall,
+                            color = if (line.contains("exceeds")) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppButton(onClick = { showProfitEdit = true }, label = "Edit")
+                }
+            } }
             // Before/After photos — side by side
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2096,7 +2256,7 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
-                                    IconButton(onClick = { vm.deletePhoto(jobId, photo.filename) },
+                                    IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
                                         Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -2135,7 +2295,7 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
-                                    IconButton(onClick = { vm.deletePhoto(jobId, photo.filename) },
+                                    IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
                                         Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -2264,13 +2424,13 @@ fun JobDetailScreen(
             title = { Text("Mark as Arrived?") },
             text  = { Text("This will notify ${job.customerName} that you have arrived and update the job status to In Progress.") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showArrivedConfirm = false
                     vm.arrivedJob(jobId)
-                }) { Text("Arrived", color = AppColors.Green) }
+                }, label = "Arrived", labelColor = AppColors.Green)
             },
             dismissButton = {
-                TextButton(onClick = { showArrivedConfirm = false }) { Text("Cancel") }
+                AppButton(onClick = { showArrivedConfirm = false }, label = "Cancel")
             }
         )
     }
@@ -2304,17 +2464,14 @@ fun JobDetailScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         if (partName.isNotBlank()) {
                             vm.savePart(jobId, partName, partCost.toDoubleOrNull() ?: 0.0, partProvider)
                             showAddPartDialog = false
                         }
-                    },
-                    enabled = partName.isNotBlank()
-                ) { Text("Add") }
+                    }, enabled = partName.isNotBlank(), label = "Add")
             },
-            dismissButton = { TextButton(onClick = { showAddPartDialog = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showAddPartDialog = false }, label = "Cancel") }
         )
     }
     // Dispatch confirmation dialog
@@ -2324,15 +2481,13 @@ fun JobDetailScreen(
             title = { Text("Dispatch to ${job.customerName}?") },
             text  = { Text("This will notify the customer you're on your way and update the job status to En Route.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         showDispatchConfirm = false
                         vm.dispatchJob(jobId, ctx)
-                    }
-                ) { Text("Dispatch") }
+                    }, label = "Dispatch")
             },
             dismissButton = {
-                TextButton(onClick = { showDispatchConfirm = false }) { Text("Cancel") }
+                AppButton(onClick = { showDispatchConfirm = false }, label = "Cancel")
             }
         )
     }
@@ -2364,6 +2519,76 @@ fun JobDetailScreen(
         }
     }
     // TASK 2B: Process payment prompt when job is marked completed
+    // QA#73: Add Charge dialog (AlertDialog per house rule; quantity via QtyStepperRow)
+    if (showAddCharge && jobInvoice != null) {
+        var chName by remember { mutableStateOf("") }
+        var chQty by remember { mutableStateOf(1) }
+        var chPrice by remember { mutableStateOf("") }
+        var chSaving by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!chSaving) showAddCharge = false },
+            title = { Text("Add Charge") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(chName, { chName = it }, label = { Text("Item") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    QtyStepperRow(qty = chQty, onDecrement = { if (chQty > 1) chQty-- }, onIncrement = { chQty++ }, minQty = 1)
+                    OutlinedTextField(chPrice, { chPrice = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Unit price") },
+                        prefix = { Text("$") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                }
+            },
+            confirmButton = { AppButton(enabled = chName.isNotBlank() && !chSaving, onClick = {
+                chSaving = true
+                vm.addChargeToJobInvoice(jobId, jobInvoice.id, chName.trim(), chQty.toDouble(), chPrice.toDoubleOrNull() ?: 0.0) { showAddCharge = false }
+            }, label = "Add") },
+            dismissButton = { AppButton(onClick = { showAddCharge = false }, label = "Cancel") }
+        )
+    }
+    // QA#73: Profit Allocation editor (same rules as web: both % required when on; warn over 100%)
+    if (showProfitEdit) {
+        val jb = state.selected
+        var on by remember { mutableStateOf(jb?.profit_override == true) }
+        var srcT by remember { mutableStateOf(jb?.override_source_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
+        var techT by remember { mutableStateOf(jb?.override_tech_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
+        val sum = (srcT.toDoubleOrNull() ?: 0.0) + (techT.toDoubleOrNull() ?: 0.0)
+        val bad = on && (srcT.toDoubleOrNull() == null || techT.toDoubleOrNull() == null)
+        AlertDialog(
+            onDismissRequest = { showProfitEdit = false },
+            title = { Text("Profit Allocation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Custom split for this job")
+                        AppSwitch(checked = on, onCheckedChange = { on = it })
+                    }
+                    if (on) {
+                        OutlinedTextField(srcT, { srcT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Source %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                        OutlinedTextField(techT, { techT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Tech %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                        Text(if (sum > 100) "Source + Tech = ${"%.2f".format(sum)}% (over 100%)" else "Company keeps ${"%.2f".format(100 - sum)}%",
+                            style = MaterialTheme.typography.bodySmall, color = if (sum > 100) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("Uses the source and tech default rates.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = { AppButton(enabled = !bad, onClick = {
+                vm.saveProfitAllocation(jobId, on, srcT.toDoubleOrNull(), techT.toDoubleOrNull()) { showProfitEdit = false }
+            }, label = "Save") },
+            dismissButton = { AppButton(onClick = { showProfitEdit = false }, label = "Cancel") }
+        )
+    }
+    // QA#72: confirm before deleting a Before/After photo (web asks too).
+    photoToDelete?.let { fn ->
+        AlertDialog(
+            onDismissRequest = { photoToDelete = null },
+            title = { Text("Delete photo?") },
+            text = { Text("This removes the photo from the job. This cannot be undone.") },
+            confirmButton = { AppButton(onClick = { vm.deletePhoto(jobId, fn); photoToDelete = null }, label = "Delete", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { photoToDelete = null }, label = "Cancel") }
+        )
+    }
     if (showPaymentPrompt && jobInvoice != null) {
         AlertDialog(
             onDismissRequest = { showPaymentPrompt = false },
@@ -2375,7 +2600,7 @@ fun JobDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPaymentPrompt = false }) { Text("Later") }
+                AppButton(onClick = { showPaymentPrompt = false }, label = "Later")
             }
         )
     }
@@ -2386,15 +2611,12 @@ fun JobDetailScreen(
             title = { Text("Archive this job?") },
             text  = { Text("The job will be moved to deleted jobs and can be retrieved from job search. Estimates and invoices will be kept.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         showDeleteConfirm = false
                         vm.deleteJob(jobId)
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Archive") }
+                    }, label = "Archive", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDeleteConfirm = false }, label = "Cancel") }
         )
     }
 
@@ -2408,11 +2630,13 @@ fun JobDetailScreen(
                 showSendToDialog = false
             },
             onSendToPartner = { partnerId ->
-                val fullPerms = mapOf(
-                    "collect_payments" to true, "add_notes" to true, "take_photos" to true,
-                    "edit_details" to true, "cancel_job" to true, "view_history" to true
+                // QA#41 (David 2026-12-05: match web): the server now applies this partner's
+                // setup-screen toggles; send the same conservative set web sends.
+                val perms = mapOf(
+                    "collect_payments" to true, "add_notes" to true, "take_photos" to true, "add_parts" to false,
+                    "edit_details" to false, "cancel_job" to false, "view_history" to true
                 )
-                vm.sendJobToPartner(jobId, partnerId, fullPerms)
+                vm.sendJobToPartner(jobId, partnerId, perms)
                 showSendToDialog = false
             },
             onDismiss = { showSendToDialog = false }
@@ -2483,7 +2707,8 @@ private fun CustomerHistoryTab(
     onJob:      (String) -> Unit,
     onEstimate: (String) -> Unit,
     onInvoice:  (String) -> Unit,
-    onPhoto:    (String) -> Unit
+    onPhoto:    (String) -> Unit,
+    zone:       String? = null   // QA#106: history dates in the job's time zone, same as web
 ) {
     if (loading && history == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2519,7 +2744,7 @@ private fun CustomerHistoryTab(
                                     Text(it, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                job.scheduledStart?.take(10)?.let {
+                                job.scheduledStart?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2556,7 +2781,7 @@ private fun CustomerHistoryTab(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(est.estimateNumber, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                est.createdAt?.take(10)?.let {
+                                est.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2595,7 +2820,7 @@ private fun CustomerHistoryTab(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(inv.invoiceNumber, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                inv.createdAt?.take(10)?.let {
+                                inv.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2636,7 +2861,7 @@ private fun CustomerHistoryTab(
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = AppColors.Blue, fontWeight = FontWeight.SemiBold)
                                 }
-                                note.createdAt?.take(10)?.let {
+                                note.createdAt?.let { formatJobInstant(it, zone, "MMM d, yyyy") }?.let {
                                     Text(it, style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2873,7 +3098,7 @@ private fun SendToDialog(
                 enabled = selected != null
             ) { Text("Send") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -3016,15 +3241,15 @@ class CompleteJobViewModel @Inject constructor(
         }
     }
 
-    fun complete(jobId: String, body: Map<String, Any?>, onDone: () -> Unit) {
+    fun complete(jobId: String, body: Map<String, Any?>, onDone: (String?) -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
             when (val r = repo.completeJob(jobId, body)) {
                 is Result.Success -> {
                     _s.update { it.copy(saving = false, saved = true) }
-                    // Silent inventory deduction — backend handles it automatically in jobs/status
-                    // but we also call explicit endpoint for any client-side parts
-                    onDone()
+                    // QA#105: pass the server's message on ("Job marked complete, awaiting full
+                    // payment" when it was held), same as web.
+                    onDone((r.data as? Map<*, *>)?.get("message")?.toString())
                 }
                 is Result.Error   -> _s.update { it.copy(saving = false, error = r.message) }
             }
@@ -3041,6 +3266,7 @@ fun CompleteJobScreen(
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(jobId) { vm.load(jobId) }
+    val ctxComplete = androidx.compose.ui.platform.LocalContext.current
 
     val job     = state.job
     val invoice = state.invoice
@@ -3057,7 +3283,8 @@ fun CompleteJobScreen(
     var completionNotes    by remember { mutableStateOf("") }
 
     // Live calculation
-    val partsAmt  = partsAmount.toDoubleOrNull()  ?: 0.0
+    // QA#66: "No Parts" means 0 parts, even if an amount was typed before switching (same as web).
+    val partsAmt  = if (partsPaidBy == "none") 0.0 else (partsAmount.toDoubleOrNull() ?: 0.0)
     val ccAmt     = if (hasCcFee) ccFeeAmount.toDoubleOrNull() ?: 0.0 else 0.0
     val net       = invoiceTotal - partsAmt - ccAmt
     val senderPct = job?.sender_keeps_pct   ?: 0.0
@@ -3238,7 +3465,10 @@ fun CompleteJobScreen(
                         }
                         if (completionNotes.isNotBlank()) put("notes", completionNotes)
                     }
-                    vm.complete(jobId, body) { onBack() }
+                    vm.complete(jobId, body) { msg ->
+                        android.widget.Toast.makeText(ctxComplete, msg ?: "Job completed", android.widget.Toast.LENGTH_LONG).show()
+                        onBack()
+                    }
                 },
                 label = if (isPartnerJob) "Complete Job & Submit Split" else "Mark as Complete",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -3281,12 +3511,13 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
-    val datePickerState = rememberDatePickerState()
+    val datePickerState = rememberMondayDatePickerState()
     val timePickerState = rememberTimePickerState(initialHour = 8, initialMinute = 0, is24Hour = false)
     val endTimePickerState = rememberTimePickerState(initialHour = 10, initialMinute = 0, is24Hour = false)
 
     // ── Assignment ─────────────────────────────────────────────────────────
     var assignCat             by remember { mutableStateOf("self") }
+    var fromPaste             by remember { mutableStateOf(false) }   // David's 84: created from Paste Ticket
     var assignedTo            by remember { mutableStateOf<String?>(null) }
     var assignedRosterTechId  by remember { mutableStateOf<String?>(null) }
     var showAssignDialog      by remember { mutableStateOf(false) }
@@ -3367,6 +3598,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
     // ── Auto-fill all fields when ticket is parsed ─────────────────────────
     LaunchedEffect(state.parsedTicket) {
+        if (state.parsedTicket != null) fromPaste = true
         state.parsedTicket?.let { t ->
             t.address?.let          { address   = it }
             t.city?.let             { city      = it }
@@ -3414,7 +3646,23 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     }
 
     // ── Actual save — calls VM directly, customerId must already be resolved ─
-    fun doSaveNow(forceCustomerId: String? = null, sendToTech: Boolean = false, forceNewCustomer: Boolean = false) {
+    // QA#67: Save & Send must notify the picked tech in every path, same as web: a roster tech OR
+    // a team member, in edit mode too, and also on the save that runs after the duplicate-phone
+    // check (the flag is remembered across that async hop).
+    var pendingSendToTech by remember { mutableStateOf(false) }
+    fun notifyAssignedTech(jobId: String) {
+        if (assignCat == "self" || !(notifySms || notifyEmail)) return
+        val method = when { notifySms && notifyEmail -> "both"; notifySms -> "sms"; else -> "email" }
+        val rosterId = assignedRosterTechId
+        val userId = assignedTo
+        when {
+            rosterId != null -> vm.notifyTech(jobId, rosterId, "roster_tech", method, state.rosterTechs.find { it.id == rosterId }?.name ?: "Tech")
+            userId != null   -> vm.notifyTech(jobId, userId, "app_user", method, state.techs.find { it.id == userId }?.fullName ?: "Tech")
+        }
+    }
+    fun doSaveNow(forceCustomerId: String? = null, sendToTechArg: Boolean = false, forceNewCustomer: Boolean = false) {
+        val sendToTech = sendToTechArg || pendingSendToTech
+        pendingSendToTech = false
         // forceNewCustomer (P2.21 "Create New") → resolve to null so a brand-new customer is
         // created from the parsed fields, never the matched duplicate (avoids state-timing).
         val resolvedCustomerId = if (forceNewCustomer) null else (forceCustomerId ?: customerId)
@@ -3445,10 +3693,11 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "lng"                     to lng,
                 "assigned_to"             to assignedTo,
                 "assigned_roster_tech_id" to assignedRosterTechId,
+                "auto_dispatch"           to (assignCat == "auto"),   // David's 84
                 "source_type"             to sourceType,
                 "job_source_id"           to jobSourceId,
                 "ad_channel_id"           to adChannelId
-            )) { onSaved() }
+            )) { if (sendToTech) notifyAssignedTech(editJobId); onSaved() }
             return
         }
         val nameParts = custName.trim().split(" ", limit = 2)
@@ -3478,6 +3727,8 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "lng"                      to lng,
                 "assigned_to"              to assignedTo,
                 "assigned_roster_tech_id"  to assignedRosterTechId,
+                "auto_dispatch"            to (assignCat == "auto"),   // David's 84: Save starts the offers
+                "from_paste"               to fromPaste,
                 "source_type"          to sourceType,
                 "job_source_id"        to jobSourceId,
                 "ad_channel_id"        to adChannelId,
@@ -3506,15 +3757,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             extraPhones = if (resolvedCustomerId == null && custName.isNotBlank()) extraCustPhones.drop(1) else extraCustPhones.toList(),
             extraEmails = extraCustEmails.toList()
         ) { newJobId ->
-            if (sendToTech && localRosterTechId != null && (notifySms || notifyEmail)) {
-                val method = when {
-                    notifySms && notifyEmail -> "both"
-                    notifySms -> "sms"
-                    else -> "email"
-                }
-                val techName = state.rosterTechs.find { it.id == localRosterTechId }?.name ?: "Tech"
-                vm.notifyTech(newJobId, localRosterTechId, "roster_tech", method, techName)
-            }
+            if (sendToTech) notifyAssignedTech(newJobId)
             onSaved()
         }
     }
@@ -3522,19 +3765,20 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     // ── Save entry point — checks for duplicate first if needed ───────────
     fun doSave(sendToTech: Boolean = false) {
         // Edit mode has a fixed customer — skip the create-only duplicate flow.
-        if (isEdit) { doSaveNow(); return }
+        if (isEdit) { doSaveNow(sendToTechArg = sendToTech); return }
         // If duplicate sheet is already showing, re-show it instead of saving
         if (state.duplicateCustomer != null) { showDuplicateSheet = true; return }
         // Already have a customer ID (from paste ticket or prior sheet selection) → save
-        if (customerId != null) { doSaveNow(sendToTech = sendToTech); return }
+        if (customerId != null) { doSaveNow(sendToTechArg = sendToTech); return }
         // Manual entry with phone → check for duplicate first
         if (custPhone.isNotBlank()) {
             autoSavePending = true
+            pendingSendToTech = sendToTech
             vm.checkDuplicateByPhone(custPhone)
             return
         }
         // No phone, no existing customer → just save (new customer with name only)
-        doSaveNow(sendToTech = sendToTech)
+        doSaveNow(sendToTechArg = sendToTech)
     }
 
     // ── When phone-check returns no duplicate, proceed with auto-save ─────
@@ -3562,20 +3806,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AppColors.Blue)
                         }
                     } else {
-                        TextButton(
-                            onClick = { clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { vm.parseTicket(it) } },
-                            colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Blue)
-                        ) {
-                            Icon(Icons.Default.ContentPaste, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Paste Ticket", fontWeight = FontWeight.SemiBold)
-                        }
+                        AppButton(onClick = { clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { vm.parseTicket(it) } }, label = "Paste Ticket", leadingIcon = Icons.Default.ContentPaste)
                     }
                 }
-                TextButton(
-                    onClick = { doSave() },
-                    enabled = !state.isParsing
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                AppButton(onClick = { doSave() }, enabled = !state.isParsing, label = "Save")
             }
         )
         ShineHairline()
@@ -3696,6 +3930,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             SectionLabel("ASSIGN TECHNICIAN")
             val assignmentLabel = when {
                 assignCat == "self" -> "Self — ${state.currentUser?.fullName ?: "Me"}"
+                assignCat == "auto" -> "Auto dispatch"
                 assignedRosterTechId != null -> state.rosterTechs.find { it.id == assignedRosterTechId }?.name ?: "Roster Tech"
                 assignedTo != null -> state.techs.find { it.id == assignedTo }?.fullName ?: "Team Member"
                 else -> "Unassigned — tap to assign"
@@ -3807,7 +4042,11 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
             // ── JOB NOTES ─────────────────────────────────────────────────
             SectionLabel("JOB NOTES")
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes for technician") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            // David's 80: speak a note; the words go on top of what is already there.
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes for technician") }, minLines = 3, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                com.ultimatepro.ui.common.MicButton(onText = { spoken -> notes = com.ultimatepro.ui.common.addOnTop(notes, spoken) })
+            }
 
             // ── SCHEDULE ──────────────────────────────────────────────────
             SectionLabel("SCHEDULE")
@@ -3957,7 +4196,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     datePickerState.selectedDateMillis?.let { millis ->
                         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
                         cal.timeInMillis = millis
@@ -3968,11 +4207,11 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                         )
                     }
                     showDatePicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDatePicker = false }, label = "Cancel") }
         ) {
-            DatePicker(state = datePickerState)
+            MondayDatePicker(state = datePickerState)
         }
     }
 
@@ -3986,12 +4225,12 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     TimePicker(state = timePickerState)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+                        AppButton(onClick = { showTimePicker = false }, label = "Cancel")
                         Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             schedTime = "%02d:%02d".format(timePickerState.hour, timePickerState.minute)
                             showTimePicker = false
-                        }) { Text("OK") }
+                        }, label = "OK")
                     }
                 }
             }
@@ -4008,12 +4247,12 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     TimePicker(state = endTimePickerState)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showEndTimePicker = false }) { Text("Cancel") }
+                        AppButton(onClick = { showEndTimePicker = false }, label = "Cancel")
                         Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             schedEndTime = "%02d:%02d".format(endTimePickerState.hour, endTimePickerState.minute)
                             showEndTimePicker = false
-                        }) { Text("OK") }
+                        }, label = "OK")
                     }
                 }
             }
@@ -4058,6 +4297,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 doSaveNow(forceNewCustomer = true)
             },
             onCancel = {
+                pendingSendToTech = false
                 showDuplicateSheet = false
                 vm.clearDuplicateCustomer()
                 notes = ""; address = ""; city = ""; stateCode = ""; zip = ""
@@ -4080,12 +4320,21 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("self" to "Self", "team" to "Team", "roster" to "Roster", "partner" to "Partner").forEach { (cat, label) ->
+                        listOf("self" to "Self", "team" to "Team", "roster" to "Roster", "partner" to "Partner", "auto" to "Auto").forEach { (cat, label) ->
                             FilterChip(selected = dialogCat == cat, onClick = { dialogCat = cat },
                                 label = { Text(label, fontSize = 11.sp) }, modifier = Modifier.weight(1f))
                         }
                     }
                     when (dialogCat) {
+                        "auto" -> {
+                            ListItem(
+                                headlineContent = { Text("Auto dispatch") },
+                                supportingContent = { Text("Save offers this job to the people on your Ailot Auto dispatch list, in its order. You can watch it on the job.") },
+                                leadingContent = { Icon(Icons.Default.FlashOn, null, tint = AppColors.Blue) },
+                                trailingContent = { if (assignCat == "auto") Icon(Icons.Default.Check, null, tint = AppColors.Green) },
+                                modifier = Modifier.clickable { assignCat = "auto"; assignedTo = null; assignedRosterTechId = null; showAssignDialog = false }
+                            )
+                        }
                         "self" -> {
                             ListItem(
                                 headlineContent = { Text(state.currentUser?.fullName ?: "Me") },
@@ -4143,7 +4392,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAssignDialog = false }) { Text("Done") }
+                AppButton(onClick = { showAssignDialog = false }, label = "Done")
             }
         )
     }
@@ -4309,9 +4558,7 @@ fun DuplicateCustomerSheet(
                     label = if (selectedJobId != null) "Link & Save" else "Skip — Save Without Link",
                     modifier = Modifier.fillMaxWidth()
                 )
-                TextButton(onClick = { step = null; selectedJobId = null }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Back")
-                }
+                AppButton(onClick = { step = null; selectedJobId = null }, modifier = Modifier.fillMaxWidth(), label = "Back")
             }
         }
     }
@@ -4455,6 +4702,147 @@ fun PlacesAddressField(
                     }
                 }
             }
+        }
+    }
+}
+
+// ─── Permissions build: roster tech offer status + job history (mirrors web components/JobOffer.jsx) ───
+
+private fun offerWhen(iso: String?): String = try {
+    if (iso.isNullOrBlank()) "" else java.time.OffsetDateTime.parse(iso)
+        .atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a"))
+} catch (e: Exception) { "" }
+
+@Composable
+private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, onResend: () -> Unit, onRevoke: () -> Unit) {
+    val name = offer.tech_name ?: "Technician"
+    val (text, color) = when (offer.status) {
+        "sent"      -> "Offer sent to $name, waiting" to MaterialTheme.colorScheme.onSurfaceVariant
+        "accepted"  -> "✓ Accepted by $name" + (if (offer.auto_accepted) " (auto-accept)" else "") to AppColors.Green
+        "rejected"  -> "Rejected by $name" to AppColors.Red
+        "expired"   -> "No answer from $name, offer expired" to AppColors.Red
+        "cancelled" -> "Offer to $name cancelled" to MaterialTheme.colorScheme.onSurfaceVariant
+        "failed"    -> "✕ Could not reach $name: check the tech's phone or email, then send again" to AppColors.Red
+        else        -> offer.status to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, color = color, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(offerWhen(offer.responded_at ?: offer.sent_at), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (offer.status == "accepted" && link?.active == true) {
+            Text("Job link active" + (link.last_used_at?.let { ", last opened ${offerWhen(it)}" } ?: ", not opened yet"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (canManage) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                if (offer.status !in listOf("rejected", "expired", "cancelled"))
+                    AppButton(onClick = onResend, label = if (offer.status == "sent") "Send offer again" else "Send job text again")
+                if (offer.status == "accepted" && link?.active == true) AppButton(onClick = onRevoke, label = "Turn off job link")
+            }
+        }
+    }
+}
+
+private val EVENT_KIND = mapOf(
+    "offer_sent" to "Offer sent", "offer_accepted" to "Accepted", "offer_rejected" to "Rejected", "offer_expired" to "Offer expired", "offer_failed" to "Offer not delivered",
+    "link_action" to "Through job link", "link_revoked" to "Job link turned off", "edit" to "Edited", "status" to "Status",
+    "payment" to "Payment", "parts" to "Parts", "dispatch_started" to "Auto dispatch started", "dispatch_nobody" to "Nobody accepted",
+)
+
+private fun eventDesc(e: Map<String, Any?>): String {
+    val kind = e["kind"]?.toString() ?: ""
+    val detail = e["detail"] as? Map<*, *>
+    return when {
+        kind == "edit" && e["field"] != null -> "${e["field"].toString().replace('_', ' ')}: ${e["old_value"] ?: "empty"} → ${e["new_value"] ?: "empty"}"
+        kind == "link_action" -> "${detail?.get("method") ?: ""} ${detail?.get("path") ?: ""}".trim()
+        kind == "offer_accepted" && detail?.get("auto") == true -> "Auto-accept"
+        detail?.get("channel") != null -> "by ${detail["channel"]}"
+        detail?.get("via") != null -> "by ${detail["via"]}"
+        else -> ""
+    }
+}
+
+// David's 81d: edits close together (2 min) by the same person show as one entry.
+private fun groupEvents(events: List<Map<String, Any?>>): List<Pair<Map<String, Any?>, List<Map<String, Any?>>>> {
+    val out = mutableListOf<Pair<Map<String, Any?>, MutableList<Map<String, Any?>>>>()
+    fun ms(e: Map<String, Any?>) = runCatching { java.time.OffsetDateTime.parse(e["created_at"].toString()).toInstant().toEpochMilli() }.getOrNull()
+    for (e in events) {
+        val last = out.lastOrNull()
+        val a = last?.let { ms(it.first) }; val b = ms(e)
+        if (last != null && e["kind"] == "edit" && last.first["kind"] == "edit" && last.first["actor"] == e["actor"] && a != null && b != null && kotlin.math.abs(a - b) < 120_000) {
+            last.second.add(e); continue
+        }
+        out.add(e to mutableListOf())
+    }
+    return out
+}
+
+@Composable
+private fun JobEventsCard(events: List<Map<String, Any?>>?) {
+    var only by remember { mutableStateOf("all") }
+    CRMCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Job history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            listOf("all" to "All", "edits" to "Edits").forEach { (v, l) ->
+                AppButton(onClick = { only = v }, label = (if (only == v) "✓ " else "") + l, labelColor = if (only == v) AppColors.Blue else Color(0xFF1D1C18), modifier = Modifier.padding(start = 4.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val shown = groupEvents((events ?: emptyList()).filter { only == "all" || it["kind"] == "edit" })
+        when {
+            events == null -> CircularProgressIndicator(Modifier.size(20.dp))
+            shown.isEmpty() -> Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> shown.forEach { (e, more) ->
+                val kind = e["kind"]?.toString() ?: ""
+                val detail = e["detail"] as? Map<*, *>
+                val desc = when {
+                    kind == "edit" && e["field"] != null -> "${e["field"].toString().replace('_', ' ')}: ${e["old_value"] ?: "empty"} → ${e["new_value"] ?: "empty"}"
+                    kind == "link_action" -> "${detail?.get("method") ?: ""} ${detail?.get("path") ?: ""}".trim()
+                    kind == "offer_accepted" && detail?.get("auto") == true -> "Auto-accept"
+                    detail?.get("channel") != null -> "by ${detail["channel"]}"
+                    detail?.get("via") != null -> "by ${detail["via"]}"
+                    else -> ""
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row {
+                        Text(EVENT_KIND[kind] ?: kind, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(offerWhen(e["created_at"]?.toString()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(listOfNotNull(e["actor"]?.toString(), desc.ifBlank { null }).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    more.forEach { m -> Text(eventDesc(m), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        }
+    }
+}
+
+private fun fmtPctNum(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
+
+// Item 84 (David's 84): auto dispatch progress on the job, same text as web components/JobOffer.jsx.
+@Composable
+private fun DispatchLine(d: JobDispatch, canManage: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+    val mins = d.seconds_left?.let { maxOf(1, (it + 59) / 60) }
+    val who = d.offering_to.joinToString(", ")
+    val text = when (d.status) {
+        "running" -> if (d.mode == "everyone") "Offering to everyone at once ($who)" + (mins?.let { ", $it min left" } ?: "")
+                     else "Offering to $who (${d.position} of ${d.total})" + (mins?.let { ", $it min left" } ?: "")
+        "accepted" -> "✓ Auto dispatch: accepted by ${d.accepted_by ?: "someone"}"
+        "nobody" -> "✕ Auto dispatch: nobody accepted. The job is unassigned."
+        else -> "Auto dispatch stopped"
+    }
+    val color = when (d.status) { "accepted" -> AppColors.Green; "nobody" -> AppColors.Red; else -> MaterialTheme.colorScheme.onSurface }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Text(text, color = color, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+        if (canManage) {
+            if (d.status == "running") AppButton(onClick = onStop, label = "Stop auto dispatch", modifier = Modifier.padding(top = 6.dp))
+            else if (d.status != "accepted") AppButton(onClick = onStart, label = "Run auto dispatch again", modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

@@ -122,6 +122,16 @@ class InventoryViewModel @Inject constructor(
         _trucksLoading.value = false
     }
 
+    // QA#89: active team members for the Add Truck "Assigned to" picker
+    private val _members = MutableStateFlow<List<com.ultimatepro.domain.model.User>>(emptyList())
+    val members: StateFlow<List<com.ultimatepro.domain.model.User>> = _members
+    fun loadMembers() = viewModelScope.launch {
+        when (val r = repo.getUsers()) {
+            is Result.Success -> _members.value = r.data.filter { it.is_active }
+            is Result.Error -> {}
+        }
+    }
+
     fun createTruck(name: String, assignedToId: String?, assignedToType: String?, assignedToName: String?, onDone: (Boolean) -> Unit) =
         viewModelScope.launch {
             when (repo.createTruck(name, assignedToId, assignedToType, assignedToName)) {
@@ -247,37 +257,43 @@ class InventoryViewModel @Inject constructor(
         _restockLoading.value = false
     }
 
-    fun createRestockRequest(truckId: String, notes: String?, items: List<Map<String, Any?>>, onDone: (Boolean) -> Unit) =
+    /** onDone(null) on success, else the server's error message. */
+    fun createRestockRequest(truckId: String, notes: String?, items: List<Map<String, Any?>>, onDone: (String?) -> Unit) =
         viewModelScope.launch {
-            when (repo.createRestockRequest(truckId, notes, items)) {
-                is Result.Success -> { loadRestockRequests(); onDone(true) }
-                is Result.Error   -> onDone(false)
+            when (val r = repo.createRestockRequest(truckId, notes, items)) {
+                is Result.Success -> { loadRestockRequests(); onDone(null) }
+                is Result.Error   -> onDone(r.message)
             }
         }
 
-    fun fulfillRestockRequest(id: String, items: List<Map<String, Any?>>, onDone: (Boolean) -> Unit) =
+    /** onDone(null) on success, else the server's error message (e.g. not enough in the
+     *  warehouse, or already fulfilled: David 2026-12-07, fulfill takes from the warehouse, once). */
+    fun fulfillRestockRequest(id: String, items: List<Map<String, Any?>>, onDone: (String?) -> Unit) =
         viewModelScope.launch {
-            when (repo.fulfillRestockRequest(id, items)) {
-                is Result.Success -> { loadRestockRequests(); onDone(true) }
-                is Result.Error   -> onDone(false)
+            when (val r = repo.fulfillRestockRequest(id, items)) {
+                is Result.Success -> { loadRestockRequests(); onDone(null) }
+                is Result.Error   -> { loadRestockRequests(); onDone(r.message) }
             }
         }
 
     // ── Tech Truck ────────────────────────────────────────────────────────────
     private val _techTruck = MutableStateFlow<Truck?>(null)
     val techTruck: StateFlow<Truck?> = _techTruck
+    private val _techTruckLoaded = MutableStateFlow(false)
+    val techTruckLoaded: StateFlow<Boolean> = _techTruckLoaded
 
     fun loadTechTruck(userId: String) = viewModelScope.launch {
         when (val r = repo.getTechTruck(userId)) {
             is Result.Success -> _techTruck.value = r.data
             is Result.Error   -> { /* no truck */ }
         }
+        _techTruckLoaded.value = true
     }
 
     /** Resolves the current logged-in user's ID then loads their truck. */
     fun loadTechTruckForCurrentUser() = viewModelScope.launch {
         val userId = repo.getCurrentUser()?.id
-        if (!userId.isNullOrBlank()) loadTechTruck(userId)
+        if (!userId.isNullOrBlank()) loadTechTruck(userId) else _techTruckLoaded.value = true
     }
 
     fun deductJobParts(jobId: String, truckId: String, items: List<Map<String, Any?>>) =

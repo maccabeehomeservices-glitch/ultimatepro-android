@@ -104,10 +104,20 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
         }
     }
 
+    private var scStatus = "new"
+    /** QA#77: GET /phone/second-chance returns one status at a time (default new). */
+    fun loadSecondChance(status: String) {
+        scStatus = status
+        viewModelScope.launch {
+            val r = repo.getSecondChanceLeads(status)
+            if (r is Result.Success) _state.update { it.copy(secondChance = r.data) }
+        }
+    }
+
     fun updateSecondChance(id: String, status: String, notes: String? = null) {
         viewModelScope.launch {
             repo.updateSecondChanceLead(id, buildMap { put("status", status); if (notes != null) put("notes", notes) })
-            load()
+            load(); loadSecondChance(scStatus)
         }
     }
 
@@ -147,8 +157,11 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
             _state.update { it.copy(threadLoading = true) }
             val conv = _state.value.conversations.find { it.id == conversationId }
             _state.update { it.copy(threadConversation = conv) }
-            when (val r = repo.getConversationMessages(conversationId)) {
-                is Result.Success -> _state.update { it.copy(threadMessages = r.data, threadLoading = false) }
+            // QA#80: the thread screen has its own ViewModel with no conversation list, so the
+            // header said "Messages". Take the name from the thread response, like web.
+            when (val r = repo.getConversationThread(conversationId)) {
+                is Result.Success -> _state.update { it.copy(threadMessages = r.data.messages, threadLoading = false,
+                    threadConversation = it.threadConversation ?: r.data.conversation) }
                 else -> _state.update { it.copy(threadLoading = false) }
             }
         }
@@ -209,6 +222,16 @@ fun PhoneScreen(
             2 -> vm.loadCsrStats()
         }
     }
+    // QA#83: opening a thread marks it read on the server; reload the list on resume so the
+    // unread badge clears after Back (web re-fetches on mount).
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && tab == 1) vm.loadConversations()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     Scaffold(topBar = {
         Column {
@@ -227,7 +250,7 @@ fun PhoneScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
 
             // Second Chance banner
-            val scNew = state.secondChance.stats.total
+            val scNew = state.secondChance.stats.total   // QA#77: all leads (new+called+booked+lost), same as web
             if (scNew > 0) {
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -306,7 +329,7 @@ private fun CallLogTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             call.disposition?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                         }
-                        call.created_at?.take(10)?.let {
+                        call.created_at?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -436,6 +459,7 @@ fun SecondChanceScreen(
             }
 
             val statuses = listOf("new", "called_back", "booked", "lost")
+            LaunchedEffect(tab) { vm.loadSecondChance(statuses[tab]) }
             val filtered = sc.leads.filter { it.status == statuses[tab] }
 
             if (filtered.isEmpty()) {
@@ -488,7 +512,7 @@ private fun SecondChanceCard(
                 }
                 StatusBadge(lead.reason.replace("_", " ").replaceFirstChar { it.uppercase() }, reasonColor, small = true)
             }
-            lead.call_date?.take(10)?.let {
+            lead.call_date?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") }?.let {
                 Spacer(Modifier.height(4.dp))
                 Text("Call on $it", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -831,7 +855,7 @@ private fun SmsBubble(msg: SmsMessage) {
                 )
             }
             Text(
-                text  = msg.createdAt.take(16).replace('T', ' '),
+                text  = com.ultimatepro.util.formatLocalInstant(msg.createdAt, "MMM d, h:mm a"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)

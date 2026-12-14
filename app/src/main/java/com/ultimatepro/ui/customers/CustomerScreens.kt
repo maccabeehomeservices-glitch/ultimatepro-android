@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.customers
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatPhone
 import com.ultimatepro.util.formatDateOnly
 
@@ -80,7 +81,13 @@ data class CustomerState(
     val customerJobs: List<Job> = emptyList(),
     val customerEstimates: List<Estimate> = emptyList(),
     val customerInvoices: List<Invoice> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    // QA#74: paging, same as web Load more (50 per page)
+    val page: Int = 1,
+    val total: Int = 0,
+    val loadingMore: Boolean = false,
+    val search: String? = null,
+    val type: String? = null,
 )
 
 @HiltViewModel
@@ -91,14 +98,33 @@ class CustomerViewModel @Inject constructor(private val repo: CrmRepository) : V
 
     fun load(search: String? = null, type: String? = null) {
         viewModelScope.launch {
-            _s.update { it.copy(loading = true) }
-            val r = repo.getCustomers(search, type)
+            _s.update { it.copy(loading = true, search = search, type = type) }
+            val r = repo.getCustomers(search, type, page = 1)
+            val d = (r as? Result.Success)?.data
             _s.update {
                 it.copy(
                     loading = false,
-                    customers = (r as? Result.Success)?.data?.customers ?: emptyList(),
+                    customers = d?.customers ?: emptyList(),
+                    page = 1,
+                    total = d?.total ?: 0,
                     error = (r as? Result.Error)?.message
                 )
+            }
+        }
+    }
+
+    /** QA#74: next page of 50 (production has about 700 customers). */
+    fun loadMore() {
+        val st = _s.value
+        if (st.loadingMore || st.customers.size >= st.total) return
+        viewModelScope.launch {
+            _s.update { it.copy(loadingMore = true) }
+            val r = repo.getCustomers(st.search, st.type, page = st.page + 1)
+            val d = (r as? Result.Success)?.data
+            _s.update {
+                if (d == null) it.copy(loadingMore = false)
+                else it.copy(loadingMore = false, page = st.page + 1, total = d.total,
+                    customers = (it.customers + d.customers).distinctBy { c -> c.id })
             }
         }
     }
@@ -119,7 +145,8 @@ class CustomerViewModel @Inject constructor(private val repo: CrmRepository) : V
 
     fun loadCustomerJobs(customerId: String) {
         viewModelScope.launch {
-            val r = repo.getJobs(custId = customerId, includeAllStatuses = true)
+            // QA#116: archived (deleted) jobs stay hidden, same as web /jobs?customer_id=
+            val r = repo.getJobs(custId = customerId)
             _s.update { it.copy(customerJobs = (r as? Result.Success)?.data?.jobs ?: emptyList()) }
         }
     }
@@ -298,6 +325,10 @@ fun CustomerListScreen(
                             }
                         }
                     }
+                    if (state.customers.size < state.total) item {
+                        AppButton(onClick = { vm.loadMore() }, label = "Load more (${state.customers.size} of ${state.total})",
+                            loading = state.loadingMore, fillMaxWidth = true)
+                    }
                     item { Spacer(Modifier.height(80.dp)) }
                 }
             }
@@ -442,14 +473,7 @@ fun CustomerDetailScreen(
                             onDelete = { vm.deleteContact(contact.id, customerId) }
                         )
                     }
-                    TextButton(
-                        onClick = { showAddEmail = true },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add email", style = MaterialTheme.typography.labelMedium)
-                    }
+                    AppButton(onClick = { showAddEmail = true }, label = "Add email", leadingIcon = Icons.Default.Add)
 
                     Spacer(Modifier.height(4.dp))
 
@@ -472,14 +496,7 @@ fun CustomerDetailScreen(
                             onDelete = { vm.deleteContact(contact.id, customerId) }
                         )
                     }
-                    TextButton(
-                        onClick = { showAddPhone = true },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add phone", style = MaterialTheme.typography.labelMedium)
-                    }
+                    AppButton(onClick = { showAddPhone = true }, label = "Add phone", leadingIcon = Icons.Default.Add)
 
                     c.source?.let { InfoRow(Icons.Default.Source, "Source", it) }
                 }
@@ -494,9 +511,9 @@ fun CustomerDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Address", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            if (c.lat != null) TextButton(onClick = {
+                            if (c.lat != null) AppButton(onClick = {
                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lng}?q=${Uri.encode(c.fullAddress)}")))
-                            }) { Text("Navigate") }
+                            }, label = "Navigate")
                         }
                         InfoRow(Icons.Default.LocationOn, "", c.fullAddress)
                     }
@@ -582,7 +599,7 @@ fun CustomerDetailScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(job.job_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(job.title, fontWeight = FontWeight.Medium, maxLines = 1)
-                                    job.scheduled_start?.take(10)?.let { d ->
+                                    job.scheduled_start?.let { com.ultimatepro.util.formatJobInstant(it, job.effective_timezone, "MMM d, yyyy") }?.let { d ->
                                         Text(d, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -606,11 +623,7 @@ fun CustomerDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Memberships", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { showAddMembership = true }) {
-                            Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add")
-                        }
+                        AppButton(onClick = { showAddMembership = true }, label = "Add", leadingIcon = Icons.Default.Add)
                     }
                     if (memberships.isEmpty()) {
                         Text(
@@ -652,7 +665,7 @@ fun CustomerDetailScreen(
             onDismissRequest = { showAddMembership = false },
             title = { Text("No Plans Available") },
             text = { Text("Create membership plans in Settings → Membership Plans first.") },
-            confirmButton = { TextButton(onClick = { showAddMembership = false }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { showAddMembership = false }, label = "OK") }
         )
     }
 
@@ -720,8 +733,7 @@ fun CustomerFormScreen(
             title = { Text("New Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         vm.saveWithContacts(
                             data = mapOf(
                                 "first_name" to first, "last_name" to last.ifBlank { null },
@@ -734,9 +746,7 @@ fun CustomerFormScreen(
                             extraEmails = extraEmails.map { it.value to it.label },
                             onDone = onSaved
                         )
-                    },
-                    enabled = canSave
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                    }, enabled = canSave, label = "Save")
             }
         )
         ShineHairline()
@@ -877,21 +887,19 @@ fun CustomerEditScreen(
             title = { Text("Edit Customer", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
             actions = {
-                TextButton(
-                    onClick = {
+                AppButton(onClick = {
                         if (first.isNotBlank()) vm.save(
                             customerId,
                             mapOf(
-                                "first_name" to first, "last_name" to last.ifBlank { null },
-                                "email" to email.ifBlank { null }, "phone" to phone.ifBlank { null },
-                                "address" to address.ifBlank { null }, "city" to city.ifBlank { null },
-                                "state" to stateCode.ifBlank { null }, "zip" to zip.ifBlank { null },
-                                "notes" to notes.ifBlank { null }, "type" to type
+                                // QA#86: blank = "" so the server clears it (Gson drops nulls)
+                                "first_name" to first, "last_name" to last.trim(),
+                                "email" to email.trim(), "phone" to phone.trim(),
+                                "address" to address.trim(), "city" to city.trim(),
+                                "state" to stateCode.trim(), "zip" to zip.trim(),
+                                "notes" to notes.trim(), "type" to type
                             )
                         ) { onSaved() }
-                    },
-                    enabled = first.isNotBlank()
-                ) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                    }, enabled = first.isNotBlank(), label = "Save")
             }
         )
         ShineHairline()
@@ -1245,11 +1253,9 @@ private fun AddContactDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (value.isNotBlank()) onAdd(value.trim(), label) }, enabled = value.isNotBlank()) {
-                Text("Add")
-            }
+            AppButton(onClick = { if (value.isNotBlank()) onAdd(value.trim(), label) }, enabled = value.isNotBlank(), label = "Add")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -1352,12 +1358,9 @@ private fun AddMembershipDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { if (selectedPlanId.isNotBlank()) onAdd(selectedPlanId, selectedPlan?.name ?: "", null, notes.ifBlank { null }) },
-                enabled = selectedPlanId.isNotBlank()
-            ) { Text("Add") }
+            AppButton(onClick = { if (selectedPlanId.isNotBlank()) onAdd(selectedPlanId, selectedPlan?.name ?: "", null, notes.ifBlank { null }) }, enabled = selectedPlanId.isNotBlank(), label = "Add")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 

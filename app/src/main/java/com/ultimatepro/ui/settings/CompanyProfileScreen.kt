@@ -877,12 +877,10 @@ fun CompanyProfileScreen(
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = { vm.removeAlias() }) {
-                            Text("Release", color = AppColors.Red)
-                        }
+                        AppButton(onClick = { vm.removeAlias() }, label = "Release", labelColor = AppColors.Red)
                     },
                     dismissButton = {
-                        TextButton(onClick = { vm.setAliasRemoveDialog(false) }) { Text("Keep") }
+                        AppButton(onClick = { vm.setAliasRemoveDialog(false) }, label = "Keep")
                     }
                 )
             }
@@ -1040,12 +1038,10 @@ fun CompanyProfileScreen(
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = { vm.removeSenderEmail() }) {
-                            Text("Remove", color = AppColors.Red)
-                        }
+                        AppButton(onClick = { vm.removeSenderEmail() }, label = "Remove", labelColor = AppColors.Red)
                     },
                     dismissButton = {
-                        TextButton(onClick = { vm.setSenderRemoveDialog(false) }) { Text("Keep") }
+                        AppButton(onClick = { vm.setSenderRemoveDialog(false) }, label = "Keep")
                     }
                 )
             }

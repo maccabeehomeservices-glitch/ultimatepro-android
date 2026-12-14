@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.pricebook
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.asDouble
 
 import android.os.Build
@@ -814,9 +815,7 @@ fun PricebookItemDetailScreen(
                     Column {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Unit Price", fontWeight = FontWeight.SemiBold)
-                            TextButton(onClick = { overriding = !overriding }) {
-                                Text(if (overriding) "Use default" else "Override price", style = MaterialTheme.typography.labelMedium)
-                            }
+                            AppButton(onClick = { overriding = !overriding }, label = if (overriding) "Use default" else "Override price")
                         }
                         OutlinedTextField(
                             value = priceText,
@@ -990,10 +989,9 @@ private fun ManageItemRow(
             title = { Text("Delete Item?") },
             text  = { Text("\"${item.name}\" will be deactivated.") },
             confirmButton = {
-                TextButton(onClick = { onDelete(); showConfirm = false },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)) { Text("Delete") }
+                AppButton(onClick = { onDelete(); showConfirm = false }, label = "Delete", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showConfirm = false }, label = "Cancel") }
         )
     }
 }
@@ -1151,8 +1149,7 @@ private fun ItemFormDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     if (name.isNotBlank()) {
                         onSave(item?.id, mapOf(
                             "name"        to name,
@@ -1166,11 +1163,9 @@ private fun ItemFormDialog(
                             "image_url"   to imageUrl
                         ), addToPricebook)
                     }
-                },
-                enabled = name.isNotBlank()
-            ) { Text("Save") }
+                }, enabled = name.isNotBlank(), label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -1438,12 +1433,9 @@ fun PricebookCategoryItemsScreen(
             title = { Text("Delete Category?") },
             text  = { Text("\"${category.name}\" and all its items will be removed.") },
             confirmButton = {
-                TextButton(
-                    onClick = { vm.deleteCategory(categoryId); showDeleteCat = false; onBack() },
-                    colors  = ButtonDefaults.textButtonColors(contentColor = AppColors.Red)
-                ) { Text("Delete") }
+                AppButton(onClick = { vm.deleteCategory(categoryId); showDeleteCat = false; onBack() }, label = "Delete", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(onClick = { showDeleteCat = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showDeleteCat = false }, label = "Cancel") }
         )
     }
 }

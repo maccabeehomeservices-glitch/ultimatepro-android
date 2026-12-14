@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.reports
 
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,7 +68,7 @@ fun TimesheetReportScreen(
 
     // DatePickerDialog — Start Date
     if (showStartPicker) {
-        val dpState = rememberDatePickerState(
+        val dpState = rememberMondayDatePickerState(
             initialSelectedDateMillis = runCatching {
                 sdf.parse(startDate)?.time
             }.getOrNull()
@@ -74,20 +76,20 @@ fun TimesheetReportScreen(
         DatePickerDialog(
             onDismissRequest = { showStartPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     dpState.selectedDateMillis?.let { millis ->
                         startDate = sdf.format(Date(millis))
                     }
                     showStartPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showStartPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = dpState) }
+            dismissButton = { AppButton(onClick = { showStartPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = dpState) }
     }
 
     // DatePickerDialog — End Date
     if (showEndPicker) {
-        val dpState = rememberDatePickerState(
+        val dpState = rememberMondayDatePickerState(
             initialSelectedDateMillis = runCatching {
                 sdf.parse(endDate)?.time
             }.getOrNull()
@@ -95,15 +97,15 @@ fun TimesheetReportScreen(
         DatePickerDialog(
             onDismissRequest = { showEndPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     dpState.selectedDateMillis?.let { millis ->
                         endDate = sdf.format(Date(millis))
                     }
                     showEndPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showEndPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = dpState) }
+            dismissButton = { AppButton(onClick = { showEndPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = dpState) }
     }
 
     Scaffold(
@@ -128,6 +130,9 @@ fun TimesheetReportScreen(
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, "Share report"))
                         }) { Icon(Icons.Default.Share, "Share") }
+                        IconButton(onClick = { vm.exportCsv(context, startDate, endDate, selectedTechId) }) {   // QA#94
+                            Icon(Icons.Default.Download, "Export CSV")
+                        }
                     }
                 }
             )
@@ -277,8 +282,8 @@ private fun TimesheetDetailRow(ts: Timesheet) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
-                val inTime  = ts.clockInAt.take(16).replace('T', ' ')
-                val outTime = ts.clockOutAt?.take(16)?.replace('T', ' ') ?: "—"
+                val inTime  = com.ultimatepro.util.formatLocalInstant(ts.clockInAt, "MMM d, h:mm a")
+                val outTime = ts.clockOutAt?.let { com.ultimatepro.util.formatLocalInstant(it, "MMM d, h:mm a") } ?: "—"
                 Text("In:  $inTime", style = MaterialTheme.typography.labelSmall)
                 Text("Out: $outTime", style = MaterialTheme.typography.labelSmall)
                 ts.totalMinutes?.let {

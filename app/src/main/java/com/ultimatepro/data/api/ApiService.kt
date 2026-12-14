@@ -23,6 +23,26 @@ interface ApiService {
     @PUT("auth/me")
     suspend fun updateMe(@Body body: Map<String, @JvmSuppressWildcards String?>): Response<User>
 
+    // David's 77: tax by job address
+    @GET("company/tax-area")
+    suspend fun getTaxArea(@Query("city") city: String, @Query("state") state: String?): Response<Map<String, Any?>>
+    @POST("company/tax-areas/quick")
+    suspend fun quickTaxArea(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+    @PUT("estimates/{id}/tax")
+    suspend fun setEstimateTax(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+    @PUT("invoices/{id}/tax")
+    suspend fun setInvoiceTax(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    // QA#118: notification preferences stored per user on the server
+    @GET("settings/notifications")
+    suspend fun getNotificationPrefs(): Response<Map<String, Any>>
+    @PUT("settings/notifications")
+    suspend fun updateNotificationPrefs(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
+    // QA#126: leave or rejoin the team (login unchanged)
+    @PUT("auth/me/team")
+    suspend fun setMyTeam(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<User>
+
     @PUT("auth/change-password")
     suspend fun changePassword(@Body body: Map<String, String>): Response<Map<String, String>>
 
@@ -94,6 +114,60 @@ interface ApiService {
     @GET("company/custom-fields")
     suspend fun getCustomFields(@Query("entity") entity: String? = null): Response<List<Map<String, Any>>>
 
+    // QA#57: tax rates per area + labor taxable
+    @GET("company/tax-settings")
+    suspend fun getTaxSettings(): Response<Map<String, Any>>
+
+    // Batch 1 (David's 84-94): payment methods, auto dispatch, offers, closing, pay status.
+    @GET("company/payment-methods")
+    suspend fun getPaymentMethods(): Response<Map<String, Any?>>
+
+    @PUT("company/payment-methods")
+    suspend fun putPaymentMethods(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    // Per-company card (ScanPay) account: card buttons only show when card_ready.
+    @GET("company/payment-account")
+    suspend fun getPaymentAccount(): Response<Map<String, Any?>>
+
+    @PUT("company/payment-account")
+    suspend fun putPaymentAccount(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @DELETE("company/payment-account")
+    suspend fun deletePaymentAccount(): Response<Map<String, Any?>>
+
+    @GET("company/auto-dispatch")
+    suspend fun getAutoDispatch(): Response<Map<String, Any?>>
+
+    @PUT("company/auto-dispatch")
+    suspend fun putAutoDispatch(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/dispatch/stop")
+    suspend fun stopDispatch(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/dispatch/start")
+    suspend fun startDispatch(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("jobs/offers/mine")
+    suspend fun getMyOffers(): Response<List<Map<String, Any?>>>
+
+    @POST("jobs/offers/{offerId}/respond")
+    suspend fun respondOffer(@Path("offerId") offerId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("jobs/{id}/closing")
+    suspend fun getClosing(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/closing/{action}")
+    suspend fun closingAction(@Path("id") id: String, @Path("action") action: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @POST("payroll/earnings/job/{jobId}/paid")
+    suspend fun setJobPaid(@Path("jobId") jobId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("payroll/unpaid")
+    suspend fun getUnpaid(): Response<List<Map<String, Any?>>>
+
+    @PUT("company/tax-settings")
+    suspend fun updateTaxSettings(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
     @GET("company/joby-rules")
     suspend fun getJobyRules(): Response<List<Map<String, Any>>>
 
@@ -113,6 +187,13 @@ interface ApiService {
     @DELETE("company/job-types/{id}")
     suspend fun deleteJobType(@retrofit2.http.Path("id") id: String): Response<Map<String, Any?>>
 
+    // QA#22: rule editor
+    @POST("company/joby-rules")
+    suspend fun createJobyRule(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
+    @DELETE("company/joby-rules/{id}")
+    suspend fun deleteJobyRule(@Path("id") id: String): Response<Map<String, Any>>
+
     @PUT("company/joby-rules/{id}")
     suspend fun updateJobyRule(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 
@@ -127,7 +208,7 @@ interface ApiService {
 
     // ── Users ─────────────────────────────────────────────────────────────
     @GET("users")
-    suspend fun getUsers(): Response<List<User>>
+    suspend fun getUsers(@Query("include_off_team") includeOffTeam: Boolean? = null): Response<List<User>>
 
     @GET("users/technicians")
     suspend fun getTechnicians(): Response<List<User>>
@@ -143,6 +224,25 @@ interface ApiService {
 
     @PUT("users/{id}/reactivate")
     suspend fun reactivateUser(@Path("id") id: String): Response<User>
+
+    // Permissions build: login invite, saved custom roles, roster tech offer + job link, job history.
+    @POST("users/{id}/invite")
+    suspend fun resendInvite(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("users/custom-roles")
+    suspend fun createCustomRole(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @DELETE("users/custom-roles/{id}")
+    suspend fun deleteCustomRole(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/link/resend")
+    suspend fun resendJobLink(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/link/revoke")
+    suspend fun revokeJobLink(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("jobs/{id}/events")
+    suspend fun getJobEvents(@Path("id") id: String): Response<List<Map<String, Any?>>>
 
     // ── Customers ─────────────────────────────────────────────────────────
     @GET("customers")
@@ -371,6 +471,13 @@ interface ApiService {
     @POST("estimates/{id}/convert-to-invoice")
     suspend fun convertEstimateToInvoice(@Path("id") id: String): Response<Map<String, Any>>
 
+    // David's 75: Keep & Add / Replace is decided by the server (no client-side merge).
+    @POST("estimates/{id}/convert-to-invoice")
+    suspend fun convertEstimateToInvoiceWith(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
+    @GET("estimates/{id}/convert-options")
+    suspend fun getConvertOptions(@Path("id") id: String): Response<Map<String, Any?>>
+
     @POST("estimates/{id}/add-photo")
     suspend fun addEstimatePhoto(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards String>): Response<Map<String, Any>>
 
@@ -439,6 +546,13 @@ interface ApiService {
     @POST("invoices/{id}/void")
     suspend fun voidInvoice(@Path("id") id: String): Response<Map<String, Any>>
 
+    // David's 81f: estimate / invoice notes save at any time (signed and paid too).
+    @PATCH("estimates/{id}/notes")
+    suspend fun patchEstimateNotes(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @PATCH("invoices/{id}/notes")
+    suspend fun patchInvoiceNotes(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     @PATCH("invoices/{id}/stop-followup")
     suspend fun stopInvoiceFollowup(@Path("id") id: String): Response<Map<String, Any>>
 
@@ -451,7 +565,9 @@ interface ApiService {
         @Query("invoice_id")  invoiceId: String?  = null,
         @Query("customer_id") customerId: String? = null,
         @Query("status")      status: String?     = null,
-        @Query("page")        page: Int           = 1
+        @Query("page")        page: Int           = 1,
+        @Query("from")        from: String?       = null,
+        @Query("to")          to: String?         = null
     ): Response<Map<String, Any>>
 
     @POST("payments")
@@ -611,6 +727,10 @@ interface ApiService {
     @PUT("notifications/{id}/read")
     suspend fun markRead(@Path("id") id: String): Response<Map<String, String>>
 
+    // QA#114: delete one notification (web had it, Android did not)
+    @DELETE("notifications/{id}")
+    suspend fun deleteNotification(@Path("id") id: String): Response<Map<String, Any>>
+
     // ── Bookings ─────────────────────────────────────────────────────────
     @GET("bookings")
     suspend fun getBookings(@Query("status") status: String = "pending"): Response<List<OnlineBooking>>
@@ -764,6 +884,10 @@ interface ApiService {
 
     @PUT("network/connections/{id}/pause")
     suspend fun pauseConnection(@Path("id") id: String): Response<Map<String, Any>>
+
+    // QA#41: per-partner job permissions (money / edits)
+    @PUT("network/connections/{id}/partner-permissions")
+    suspend fun setPartnerPermissions(@Path("id") id: String, @Body body: Map<String, Boolean>): Response<Map<String, Any>>
 
     @POST("network/agreements")
     suspend fun proposeAgreement(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
@@ -1056,6 +1180,15 @@ interface ApiService {
 
     @GET("timesheets/status")
     suspend fun getTimesheetStatus(): Response<TimesheetStatus>
+
+    // QA#94: timesheet CSV, same as web (format=csv)
+    @GET("timesheets/report")
+    suspend fun exportTimesheetCsv(
+        @Query("start_date") startDate: String,
+        @Query("end_date")   endDate: String,
+        @Query("user_id")    userId: String? = null,
+        @Query("format")     format: String = "csv"
+    ): Response<okhttp3.ResponseBody>
 
     @GET("timesheets/report")
     suspend fun getTimesheetReport(

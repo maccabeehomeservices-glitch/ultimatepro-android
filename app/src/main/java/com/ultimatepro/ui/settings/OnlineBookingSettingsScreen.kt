@@ -707,19 +707,16 @@ private fun ServiceAreaDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     onSave(ServiceArea(
                         zipCode     = zipCode,
                         radiusMiles = radiusMiles.toInt(),
                         label       = label.ifBlank { null }
                     ))
-                },
-                enabled = zipValid
-            ) { Text("Save") }
+                }, enabled = zipValid, label = "Save")
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            AppButton(onClick = onDismiss, label = "Cancel")
         }
     )
 }

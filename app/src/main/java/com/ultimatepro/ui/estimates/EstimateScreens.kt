@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.estimates
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatDateOnly
 
 import com.ultimatepro.util.asDouble
@@ -117,6 +118,16 @@ data class EstimateBuildState(
     val error: String? = null, val lineItems: List<EditableLineItem> = emptyList(),
     val notes: String = "", val terms: String = "",
     val defaultTaxRate: Double = 0.0, val taxLabel: String = "Sales Tax",
+    // QA#57: applied tax rate (null = no tax) + company tax settings
+    val appliedTax: Double? = null,
+    // David's 77: area snapshot (null labor = legacy estimate, follow the company switch)
+    val taxAreaName: String? = null,
+    val taxLabor: Boolean? = null,
+    val taxLookupCity: String? = null,     // non-null = the job's city is in no area ("" = no city)
+    val taxLookupState: String? = null,
+    val taxBusy: Boolean = false,
+    val estCity: String? = null, val estState: String? = null,
+    val taxSettings: com.ultimatepro.ui.settings.TaxSettings = com.ultimatepro.ui.settings.TaxSettings(),
     val depositRequired: Boolean = false,
     val depositType: String = "fixed",
     val depositAmount: Double = 0.0,
@@ -135,6 +146,75 @@ data class EstimateBuildState(
 @HiltViewModel
 class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
     private val _s = MutableStateFlow(EstimateBuildState()); val state = _s.asStateFlow()
+
+    // QA#57 (David 2026-12-05): "Add tax" applies the company rules to EVERY line however it
+    // was added: parts/materials taxed, labor only when Settings > Tax Rates says so, discounts
+    // never. Same as web EstimateBuilder.jsx withTax(). A collector keeps the state normalized.
+    private fun retaxLine(li: EditableLineItem, rate: Double?, labor: Boolean): EditableLineItem {
+        val r = rate ?: 0.0
+        val on = when (li.item_type) { "discount" -> false; "material", "part" -> true; else -> labor }
+        val tr = if (on) r else 0.0
+        return if (li.tax_rate == tr && li.taxable == (tr > 0)) li else li.copy(tax_rate = tr, taxable = tr > 0)
+    }
+    private fun retax(st: EstimateBuildState): EstimateBuildState {
+        val labor = st.taxLabor ?: st.taxSettings.laborTaxable
+        return st.copy(
+            lineItems = st.lineItems.map { retaxLine(it, st.appliedTax, labor) },
+            tiers = st.tiers.map { t -> t.copy(lineItems = t.lineItems.map { retaxLine(it, st.appliedTax, labor) }) },
+        )
+    }
+    private fun maxRate(items: List<EditableLineItem>): Double? = items.maxOfOrNull { it.tax_rate }?.takeIf { it > 0 }
+
+    init {
+        viewModelScope.launch {
+            when (val r = repo.getTaxSettings()) {
+                is Result.Success -> _s.update { it.copy(taxSettings = r.data) }
+                else -> {}
+            }
+        }
+        viewModelScope.launch {
+            _s.collect { st -> val n = retax(st); if (n != st) _s.value = n }
+        }
+    }
+
+    fun setAppliedTax(rate: Double?) { _s.update { it.copy(appliedTax = rate?.takeIf { r -> r > 0 }, taxAreaName = null, taxLabor = null) } }
+    fun setTaxArea(name: String?, rate: Double, labor: Boolean) { _s.update { it.copy(appliedTax = rate, taxAreaName = name, taxLabor = labor) } }
+    fun removeTax() { _s.update { it.copy(appliedTax = null, taxAreaName = null, taxLabor = null) } }
+    fun dismissTaxLookup() { _s.update { it.copy(taxLookupCity = null, taxLookupState = null) } }
+
+    /** David's 77: Add tax -> the job's city (else the customer's) picks the tax area. */
+    fun addTax() = viewModelScope.launch {
+        val st = _s.value
+        val city = st.job?.city?.takeIf { it.isNotBlank() } ?: st.estCity?.takeIf { it.isNotBlank() } ?: st.customer?.city?.takeIf { it.isNotBlank() }
+        val state = if (st.job?.city?.isNotBlank() == true) st.job.state else if (st.estCity?.isNotBlank() == true) st.estState else st.customer?.state
+        if (city == null) { _s.update { it.copy(taxLookupCity = "", taxLookupState = null) }; return@launch }
+        _s.update { it.copy(taxBusy = true) }
+        when (val r = repo.getTaxArea(city, state)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                if (a != null) _s.update { it.copy(taxBusy = false, appliedTax = (a["rate"] as? Number)?.toDouble() ?: 0.0,
+                    taxAreaName = a["name"]?.toString(), taxLabor = a["labor_taxable"] == true) }
+                else _s.update { it.copy(taxBusy = false, taxLookupCity = city, taxLookupState = state) }
+            }
+            is Result.Error -> _s.update { it.copy(taxBusy = false, error = r.message) }
+        }
+    }
+    /** "Set tax rate" for a city in no area: applies to this job and adds the area in Settings. */
+    fun setRateForCity(rate: Double) = viewModelScope.launch {
+        val st = _s.value
+        val city = st.taxLookupCity ?: return@launch
+        _s.update { it.copy(taxBusy = true) }
+        when (val r = repo.quickTaxArea(city, st.taxLookupState, rate)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                _s.update { it.copy(taxBusy = false, taxLookupCity = null, taxLookupState = null,
+                    appliedTax = (a?.get("rate") as? Number)?.toDouble() ?: rate, taxAreaName = a?.get("name")?.toString(), taxLabor = a?.get("labor_taxable") == true) }
+            }
+            is Result.Error -> _s.update { it.copy(taxBusy = false, error = r.message) }
+        }
+    }
 
     fun loadJob(jobId: String) {
         viewModelScope.launch {
@@ -176,15 +256,24 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                             tax_rate = li.tax_rate, image_url = li.image_url,
                             pricebook_id = li.pricebook_id, price_overridden = li.price_overridden)
                     }
+                    val loadedItems = est.line_items.orEmpty().map(toEditable)
                     _s.update { it.copy(
-                        lineItems = est.line_items.orEmpty().map(toEditable), // P24LOG below
+                        // David's 77: the stored decision wins; older estimates use the highest line rate
+                        appliedTax = if (est.tax_enabled == true) (est.doc_tax_rate ?: 0.0) else if (est.tax_enabled == false) null else maxRate(loadedItems),
+                        taxAreaName = if (est.tax_enabled == true) est.tax_area_name else null,
+                        taxLabor = if (est.tax_enabled == true) (est.tax_labor == true) else null,
+                        estCity = est.job_city ?: est.cust_city, estState = if (est.job_city != null) est.job_state else est.cust_state,
+                        lineItems = loadedItems, // P24LOG below
                         notes = est.notes ?: "", terms = est.terms ?: "",
                         depositRequired = est.deposit_required,
                         depositType = est.deposit_type,
                         depositAmount = est.deposit_amount,
                         presentationMode = est.presentationMode
                     )}
-                    est.job_id?.let { loadJob(it) }
+                    // QA#58: an estimate with no job (customer-only) must still know its customer,
+                    // or save() has no customer_id and silently does nothing.
+                    if (!est.job_id.isNullOrBlank()) loadJob(est.job_id)
+                    else if (est.customer_id.isNotBlank() && _s.value.customer == null) loadCustomer(est.customer_id)
                     // Load existing tiers for GBB estimates
                     if (est.presentationMode == "gbb") {
                         val crashlytics = FirebaseCrashlytics.getInstance()
@@ -199,7 +288,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                                     }
                                     crashlytics.log("GBB build-load OK: estimate=$estimateId tiers_count=${tr.data.size}")
                                     if (editableTiers.isNotEmpty()) {
-                                        _s.update { it.copy(tiers = editableTiers) }
+                                        _s.update { it.copy(tiers = editableTiers,
+                                            appliedTax = it.appliedTax ?: maxRate(editableTiers.flatMap { t -> t.lineItems })) }
                                     }
                                 }
                                 is Result.Error -> {
@@ -318,7 +408,11 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
 
     fun save(jobId: String, estimateId: String? = null, onDone: (String) -> Unit) {
         val st = _s.value
-        val customerId = st.customer?.id ?: st.job?.customer_id ?: return
+        val customerId = st.customer?.id ?: st.job?.customer_id
+        if (customerId.isNullOrBlank()) {   // QA#58: say why instead of doing nothing
+            _s.update { it.copy(error = "Customer not loaded yet. Please try again.") }
+            return
+        }
         viewModelScope.launch {
             _s.update { it.copy(saving = true, error = null) }
             // For GBB, use first tier's items (or empty) as the base estimate line_items
@@ -339,6 +433,9 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                 is Result.Success -> {
                     val newId = r.data.id
                     repo.updateDepositSettings(newId, st.depositRequired, st.depositAmount, st.depositType)
+                    // David's 77: store the Add tax decision on the estimate (same as web)
+                    repo.setEstimateTax(newId, if (st.appliedTax != null) mapOf("tax_enabled" to true, "tax_area_name" to st.taxAreaName,
+                        "tax_rate" to st.appliedTax, "tax_labor" to (st.taxLabor ?: st.taxSettings.laborTaxable)) else mapOf("tax_enabled" to false))
                     // Save tiers if GBB mode
                     if (st.presentationMode == "gbb") {
                         repo.saveEstimateTiers(newId, st.tiers.map { it.toApiMap() })
@@ -355,6 +452,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
 // ─── Estimate List/Detail ViewModel ──────────────────────────────────────
 @HiltViewModel
 class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    // David's 81f: PATCH /estimates/:id/notes (any time, signed too).
+    suspend fun saveNotes(id: String, notes: String): Boolean = repo.patchEstimateNotes(id, notes).also { if (it) loadEst(id) }
     private val _ests     = MutableStateFlow<List<Estimate>>(emptyList()); val estimates   = _ests.asStateFlow()
     private val _sel      = MutableStateFlow<Estimate?>(null);             val selected    = _sel.asStateFlow()
     private val _customer = MutableStateFlow<Customer?>(null);             val customer    = _customer.asStateFlow()
@@ -444,23 +543,20 @@ class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : V
         }
     }
     fun convert(id: String, onDone: (String) -> Unit) { viewModelScope.launch { when (val r = repo.convertEstimateToInvoice(id)) { is Result.Success -> { val inv = (r.data["invoice"] as? Map<*,*>)?.get("id") as? String ?: ""; _msg.value = "Converted!"; onDone(inv) }; is Result.Error -> _msg.value = r.message } } }
-    fun fetchJobInvoice(jobId: String, onResult: (existingItems: List<LineItem>) -> Unit) {
+    // David's 75: ask the server first. If the job already has an unpaid invoice the caller shows
+    // Cancel / Replace / Keep & Add; otherwise convert straight away. The old client-side merge
+    // (it made a second invoice and could bill twice) is gone.
+    fun convertChecked(id: String, onChoose: (Map<String, Any?>) -> Unit, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.getInvoices(jobId = jobId)) {
-                is Result.Success -> onResult(r.data.invoices.firstOrNull()?.line_items ?: emptyList())
-                is Result.Error   -> onResult(emptyList())
-            }
+            val opts = (repo.getConvertOptions(id) as? Result.Success)?.data
+            if (opts?.get("open_invoice") is Map<*, *>) onChoose(opts) else convert(id, onDone)
         }
     }
-    fun appendItemsToInvoice(invoiceId: String, extraItems: List<LineItem>, onDone: () -> Unit) {
+    fun convertMode(id: String, mode: String, invoiceId: String, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.getInvoice(invoiceId)) {
-                is Result.Success -> {
-                    val merged = r.data.line_items + extraItems
-                    repo.updateInvoice(invoiceId, mapOf("line_items" to merged))
-                    onDone()
-                }
-                is Result.Error -> onDone()
+            when (val r = repo.convertEstimateToInvoiceWith(id, mode, invoiceId)) {
+                is Result.Success -> { val inv = (r.data["invoice"] as? Map<*, *>)?.get("id") as? String ?: invoiceId; _msg.value = if (mode == "replace") "Invoice replaced" else "Added to the invoice"; onDone(inv) }
+                is Result.Error -> _msg.value = r.message
             }
         }
     }
@@ -472,9 +568,9 @@ class EstimateViewModel @Inject constructor(private val repo: CrmRepository) : V
             }
         }
     }
-    fun collectDeposit(estimateId: String, amount: Double, method: String, onDone: (remaining: Double) -> Unit) {
+    fun collectDeposit(estimateId: String, amount: Double, method: String, collectedBy: String? = null, onDone: (remaining: Double) -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.collectDeposit(estimateId, amount, method)) {
+            when (val r = repo.collectDeposit(estimateId, amount, method, collectedBy)) {
                 is Result.Success -> {
                     val remaining = r.data["remaining_balance"].asDouble() ?: 0.0
                     loadEst(estimateId)
@@ -695,14 +791,24 @@ fun EstimateListScreen(
 fun EstimateRow(est: Estimate, onClick: () -> Unit) {
     val sc = when (est.status) { "approved" -> AppColors.Green; "sent" -> AppColors.Blue; "declined" -> AppColors.Red; else -> AppColors.Slate }
     Card(onClick = onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(est.estimate_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(est.customerName, fontWeight = FontWeight.SemiBold)
-                est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
-                if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+        // Good/Better/Best totals are long: they get their own line under the name, so the number
+        // and customer never get squeezed out (one total stays on the right as before).
+        val totalText = estimateTotalText(est)
+        val optionLine = totalText.contains(" · ")
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(est.estimate_number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(est.customerName, fontWeight = FontWeight.SemiBold)
+                    est.valid_until?.let { Text("Valid: ${formatDateOnly(it)}", style = MaterialTheme.typography.bodySmall) }
+                    if (est.isSigned) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Draw, null, tint = AppColors.Green, modifier = Modifier.size(12.dp)); Spacer(Modifier.width(4.dp)); Text("Signed", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (!optionLine) { Text(totalText, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)) }
+                    StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true)
+                }
             }
-            Column(horizontalAlignment = Alignment.End) { Text(formatMoney(est.total), fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); StatusBadge(est.status.replaceFirstChar { it.uppercase() }, sc, small = true) }
+            if (optionLine) Text(totalText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }
@@ -727,6 +833,9 @@ fun EstimateDetailScreen(
     var showApprovedBanner by remember { mutableStateOf(false) }
     var prevStatus by remember { mutableStateOf<String?>(null) }
     var showDepositDialog by remember { mutableStateOf(false) }
+    var convertChoice by remember { mutableStateOf<Map<String, Any?>?>(null) }   // David's 75
+    convertChoice?.let { o -> ConvertChoiceDialog(o, onCancel = { convertChoice = null },
+        onPick = { mode, invId -> convertChoice = null; converting = true; vm.convertMode(id, mode, invId) { onConvertToInvoice(it) } }) }
     LaunchedEffect(id) { vm.loadEst(id) }
     // Reload when returning from sign/edit screens so signature/changes appear immediately
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -815,7 +924,7 @@ fun EstimateDetailScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             SectionLabel("DEPOSIT")
                             if (!e.isSigned && e.status in listOf("draft", "sent")) {
-                                TextButton(onClick = { showDepositDialog = true }) { Text("Edit") }
+                                AppButton(onClick = { showDepositDialog = true }, label = "Edit")
                             }
                         }
                         when {
@@ -826,7 +935,7 @@ fun EstimateDetailScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text("Deposit Paid: ${formatMoney(depositDollarAmt)} ✓", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
-                                            e.deposit_collected_at?.let { Text("Collected on ${it.take(10)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                                            e.deposit_collected_at?.let { Text("Collected on ${com.ultimatepro.util.formatLocalInstant(it)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                                         }
                                     }
                                 }
@@ -864,7 +973,7 @@ fun EstimateDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Signed on ${e.customer_signature_date?.take(10) ?: ""}",
+                                Text("Signed on ${com.ultimatepro.util.formatLocalInstant(e.customer_signature_date)}",
                                     style = MaterialTheme.typography.bodySmall, color = AppColors.Green,
                                     fontWeight = FontWeight.Medium)
                             }
@@ -962,6 +1071,10 @@ fun EstimateDetailScreen(
                     if (disc.isNotEmpty()) item { CRMCard { SectionLabel("DISCOUNTS"); disc.forEach { li -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange, fontWeight = FontWeight.SemiBold) } } } }
                     item { TotalsCard(e.subtotal, e.tax_total, e.discount_total, e.total) }
                 }
+                // David's 80/81f: estimate notes editable at any time (signed too), autosave + top toast, mic on top.
+                item { CRMCard { SectionLabel("NOTES")
+                    com.ultimatepro.ui.common.AutoSaveField("", e.notes.orEmpty(), { v -> vm.saveNotes(e.id, v) }, Modifier.fillMaxWidth(),
+                        toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…") } }
                 // For GBB with a selected tier, show the selected totals
                 if (e.isGbb && e.selectedTierId != null) {
                     item { TotalsCard(e.subtotal, e.tax_total, e.discount_total, e.total) }
@@ -980,7 +1093,7 @@ fun EstimateDetailScreen(
                         if (e.isSigned) {
                             // Signed state: Convert to Invoice is the primary action
                             AppButton(
-                                onClick = { converting = true; vm.convert(e.id) { onConvertToInvoice(it) } },
+                                onClick = { converting = true; vm.convertChecked(e.id, { o -> converting = false; convertChoice = o }) { onConvertToInvoice(it) } },
                                 label = "Convert to Invoice",
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !converting,
@@ -998,10 +1111,8 @@ fun EstimateDetailScreen(
                             AppButton(onClick = { onSend(e.id) }, label = "Send for Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
                         } else if (!e.isGbb) {
                             AppButton(onClick = { onSign(e.id) }, label = "Get Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AppButton(onClick = { onSend(e.id) }, label = "For Signature", modifier = Modifier.weight(1f), leadingIcon = Icons.Default.Draw)
-                                AppButton(onClick = { converting = true; vm.convert(e.id) { onConvertToInvoice(it) } }, label = "→ Invoice", modifier = Modifier.weight(1f), enabled = !converting)
-                            }
+                            // QA#63 (David 2026-12-05): no Convert to Invoice until signed (same as web).
+                            AppButton(onClick = { onSend(e.id) }, label = "Send for Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
                         } else {
                             // GBB unsigned — additional send for signature option
                             AppButton(onClick = { onSend(e.id) }, label = "Send for Remote Signature", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.Draw)
@@ -1032,9 +1143,9 @@ fun EstimateDetailScreen(
             title = { Text("Edit Estimate") },
             text  = { Text("Editing will require a new signature. Continue?") },
             confirmButton = {
-                TextButton(onClick = { showEditConfirm = false; est?.let { onEdit(it.id) } }) { Text("Continue") }
+                AppButton(onClick = { showEditConfirm = false; est?.let { onEdit(it.id) } }, label = "Continue")
             },
-            dismissButton = { TextButton(onClick = { showEditConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showEditConfirm = false }, label = "Cancel") }
         )
     }
 
@@ -1045,9 +1156,7 @@ fun EstimateDetailScreen(
             title = { Text("Delete Estimate") },
             text  = { Text("Are you sure? This cannot be undone.") },
             confirmButton = {
-                TextButton(
-                    enabled = !deleting,
-                    onClick = {
+                AppButton(enabled = !deleting, onClick = {
                         deleting = true
                         est?.let { e ->
                             vm.deleteEstimate(e.id) {
@@ -1056,10 +1165,9 @@ fun EstimateDetailScreen(
                                 onBack()
                             }
                         }
-                    }
-                ) { Text(if (deleting) "Deleting..." else "Delete", color = AppColors.Red) }
+                    }, label = if (deleting) "Deleting..." else "Delete", labelColor = AppColors.Red)
             },
-            dismissButton = { TextButton(enabled = !deleting, onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(enabled = !deleting, onClick = { showDeleteConfirm = false }, label = "Cancel") }
         )
     }
 }
@@ -1132,6 +1240,7 @@ fun EstimateBuildScreen(
     // it worked). Stale picks are now cleared at NAVIGATION time (onAddFromPricebook in
     // Navigation.kt) instead, so a returned pick is always consumed by LaunchedEffect(picked).
     var showDiscount by remember { mutableStateOf(false) }
+    var showTaxPicker by remember { mutableStateOf(false) }   // QA#57
     var depositAmtText by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -1157,11 +1266,27 @@ fun EstimateBuildScreen(
     }
     LaunchedEffect(st.error) { st.error?.let { snack.showSnackbar(it); vm.clearError() } }
 
+    // David's 81f: warn before leaving with unsaved changes (Back or the top arrow).
+    val contentKey = listOf(st.lineItems, st.tiers, st.notes, st.terms, st.depositAmount)
+    var baseline by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(st.loading) { if (!st.loading && baseline == null) baseline = contentKey }
+    var justSaved by remember { mutableStateOf(false) }
+    val dirty = baseline != null && contentKey != baseline && !justSaved
+    var askLeave by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = dirty) { askLeave = true }
+    if (askLeave) AlertDialog(
+        onDismissRequest = { askLeave = false },
+        title = { Text("Leave without saving?") },
+        text = { Text("You have changes that are not saved.") },
+        confirmButton = { AppButton(onClick = { askLeave = false; onBack() }, label = "Leave", labelColor = AppColors.Red) },
+        dismissButton = { AppButton(onClick = { askLeave = false }, label = "Stay") },
+    )
+
     Scaffold(snackbarHost = { SnackbarHost(snack) },
         topBar = {
             Column {
             TopAppBar(title = { Text(if (estimateId == null) "Create Estimate" else "Edit Estimate", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
+                navigationIcon = { IconButton(onClick = { if (dirty) askLeave = true else onBack() }) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = { if (st.saving) CircularProgressIndicator(Modifier.size(20.dp).padding(end = 8.dp), strokeWidth = 2.dp) })
             ShineHairline()
             }
@@ -1170,7 +1295,7 @@ fun EstimateBuildScreen(
             val hasItems = if (isGbb) st.tiers.any { it.lineItems.isNotEmpty() } else st.lineItems.isNotEmpty()
             Surface(tonalElevation = 8.dp) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { vm.save(jobId, estimateId) { scope.launch { snack.showSnackbar("Estimate saved") }; scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.weight(1f), enabled = !st.saving)
+                    AppButton(onClick = { vm.save(jobId, estimateId) { justSaved = true; com.ultimatepro.ui.common.SaveToasts.show(true, "Estimate"); scope.launch { delay(700); onBack() } } }, label = "Save", modifier = Modifier.weight(1f), enabled = !st.saving)
                     AppButton(onClick = { vm.save(jobId, estimateId) { onSign(it) } }, label = "Get Signature", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
                     AppButton(onClick = { vm.save(jobId, estimateId) { onSend(it) } }, label = "Send for Sig", modifier = Modifier.weight(1f), enabled = hasItems && !st.saving, leadingIcon = Icons.Default.Draw)
                 }
@@ -1279,13 +1404,13 @@ fun EstimateBuildScreen(
                         title = { Text("Remove this option?") },
                         text = { Text("\"${tier.label.ifBlank { "Tier ${tIdx + 1}" }}\" and all its line items will be removed. You can undo by tapping Cancel before saving.") },
                         confirmButton = {
-                            TextButton(onClick = {
+                            AppButton(onClick = {
                                 vm.removeTier(tIdx)
                                 showRemoveTierConfirm = false
-                            }) { Text("Remove", color = AppColors.Red, fontWeight = FontWeight.SemiBold) }
+                            }, label = "Remove", labelColor = AppColors.Red)
                         },
                         dismissButton = {
-                            TextButton(onClick = { showRemoveTierConfirm = false }) { Text("Cancel") }
+                            AppButton(onClick = { showRemoveTierConfirm = false }, label = "Cancel")
                         }
                     )
                 }
@@ -1303,7 +1428,7 @@ fun EstimateBuildScreen(
                 CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         SectionLabel("DISCOUNTS")
-                        TextButton(onClick = { showDiscount = true }) { Text("Add Discount") }
+                        AppButton(onClick = { showDiscount = true }, label = "Add Discount")
                     }
                     tierDiscounts.forEach { li ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -1332,7 +1457,7 @@ fun EstimateBuildScreen(
                 LineItemSection("MATERIALS", vm.materials, onAdd = { onAddFromPricebook("material") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) })
                 // Discounts
                 CRMCard {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); TextButton(onClick = { showDiscount = true }) { Text("Add Discount") } }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); AppButton(onClick = { showDiscount = true }, label = "Add Discount") }
                     vm.discounts.forEach { li -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Column(Modifier.weight(1f)) { Text(li.name, fontWeight = FontWeight.Medium); Text("-${formatMoney(li.quantity * li.unit_price)}", color = AppColors.Orange) }; IconButton(onClick = { vm.removeLineItem(li.id) }, Modifier.size(32.dp)) { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) } } }
                 }
             } // end if/else isGbb
@@ -1340,13 +1465,76 @@ fun EstimateBuildScreen(
             // Notes & Terms
             CRMCard { SectionLabel("NOTES"); OutlinedTextField(st.notes, { vm.setNotes(it) }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
             CRMCard { SectionLabel("TERMS"); OutlinedTextField(st.terms, { vm.setTerms(it) }, label = { Text("Terms & Conditions") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
+            // QA#57: Add tax (company rules), same as web
+            CRMCard {
+                SectionLabel("TAX")
+                val labor = st.taxLabor ?: st.taxSettings.laborTaxable
+                val rateName = st.taxAreaName ?: st.taxSettings.rates.firstOrNull { it.rate == st.appliedTax }?.name
+                Text(if (st.appliedTax == null) "No tax on this estimate"
+                     else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
+                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (st.appliedTax != null) AppButton(onClick = { vm.removeTax() }, label = "Remove", modifier = Modifier.weight(1f))
+                    if (st.appliedTax == null) AppButton(onClick = { vm.addTax() }, label = "Add tax", loading = st.taxBusy, modifier = Modifier.weight(1f))
+                    else AppButton(onClick = { showTaxPicker = true }, label = "Change", modifier = Modifier.weight(1f))
+                }
+            }
+            if (showTaxPicker) AlertDialog(
+                onDismissRequest = { showTaxPicker = false },
+                title = { Text("Change tax area") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (st.taxSettings.rates.isEmpty()) Text("No tax areas set up yet. Add them in Settings, Tax Areas.")
+                        st.taxSettings.rates.forEach { r ->
+                            AppButton(onClick = { vm.setTaxArea(r.name, r.rate, r.laborTaxable); showTaxPicker = false },
+                                label = "${r.name}${if (r.id == st.taxSettings.defaultRateId) " (default)" else ""}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%",
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are always taxed. Each area sets whether labor is taxed (Settings, Tax Areas).",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                confirmButton = { AppButton(onClick = { showTaxPicker = false }, label = "Close") },
+            )
+            // David's 77: the job's city is in no tax area
+            st.taxLookupCity?.let { city ->
+                var rateText by remember(city) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { vm.dismissTaxLookup() },
+                    title = { Text("Set tax rate") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (city.isBlank()) "This job has no city, so no tax area matches."
+                                 else "${city}${st.taxLookupState?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""} is outside your tax areas.")
+                            if (city.isNotBlank()) {
+                                OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                                Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { vm.setRateForCity(it) } },
+                        label = "Set tax rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = st.taxBusy)
+                        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // no city: pick an existing area, or a rate for this estimate only
+                            st.taxSettings.rates.forEach { r -> AppButton(onClick = { vm.setTaxArea(r.name, r.rate, r.laborTaxable); vm.dismissTaxLookup() },
+                                label = "${r.name}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%", modifier = Modifier.fillMaxWidth()) }
+                            OutlinedTextField(rateText, { rateText = it }, label = { Text("Or a rate for this estimate only (%)") }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                            AppButton(onClick = { rateText.toDoubleOrNull()?.let { vm.setTaxArea(null, it, st.taxSettings.laborTaxable); vm.dismissTaxLookup() } },
+                                label = "Use this rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, modifier = Modifier.fillMaxWidth())
+                        } },
+                    dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") },
+                )
+            }
             // Totals (standard mode only)
             if (!isGbb) {
                 CRMCard {
                     SectionLabel("SUMMARY")
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(formatMoney(vm.subtotal)) }
                     if (vm.discountTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Potential Savings", color = AppColors.Orange); Text("-${formatMoney(vm.discountTotal)}", color = AppColors.Orange) }
-                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(st.taxLabel); Text(formatMoney(vm.taxTotal)) }
+                    if (vm.taxTotal > 0) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(if (st.taxAreaName != null && st.appliedTax != null) "Tax, ${st.taxAreaName} ${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}%" else "Tax" + (st.appliedTax?.let { " (${com.ultimatepro.ui.settings.fmtRate(it)}%)" } ?: "")); Text(formatMoney(vm.taxTotal)) }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Grand Total", fontWeight = FontWeight.Bold); Text(formatMoney(vm.grandTotal), fontWeight = FontWeight.Bold, color = AppColors.Blue, style = MaterialTheme.typography.titleMedium) }
                 }
@@ -1448,7 +1636,7 @@ private fun LineItemSection(label: String, items: List<EditableLineItem>, onAdd:
     CRMCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SectionLabel(label)
-            TextButton(onClick = onAdd) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Add from Price Book") }
+            AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
         }
         if (items.isEmpty()) Text("No items added", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         items.forEach { li -> EditableLineItemRow(li, onRemove, onUpdate); HorizontalDivider() }
@@ -1539,9 +1727,8 @@ private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edit
             }
         }
     }, confirmButton = {
-        TextButton(
-            onClick = {
-                val v = dollarAmount ?: return@TextButton
+        AppButton(onClick = {
+                val v = dollarAmount ?: return@AppButton
                 val label = if (isPercent) {
                     // QA#4: trimEnd('0') on "10" gave "1" (10% showed as 1% to the customer).
                     // Strip only zeros after a decimal point: 10 → 10, 12.50 → 12.5.
@@ -1551,10 +1738,8 @@ private fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edit
                     name.ifBlank { "Discount" }
                 }
                 onAdd(EditableLineItem(name = label, quantity = 1.0, unit_price = v, item_type = "discount"))
-            },
-            enabled = dollarAmount != null && dollarAmount > 0
-        ) { Text("Add") }
-    }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+            }, enabled = dollarAmount != null && dollarAmount > 0, label = "Add")
+    }, dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") })
 }
 
 // ─── SCREEN: Present Tiers (GBB in-person) ───────────────────────────────
@@ -1679,7 +1864,7 @@ fun EstimateSignScreen(
     var pendingNeedsDeposit by remember { mutableStateOf(false) }
     var showAddToInvoiceDialog by remember { mutableStateOf(false) }
     var showKeepReplaceDialog by remember { mutableStateOf(false) }
-    var pendingOldItems by remember { mutableStateOf<List<LineItem>>(emptyList()) }
+    var pendingChoice by remember { mutableStateOf<Map<String, Any?>?>(null) }
 
     LaunchedEffect(estimateId) { vm.loadEst(estimateId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
@@ -1737,50 +1922,49 @@ fun EstimateSignScreen(
             title = { Text("Add to Invoice?") },
             text = { Text("Signature captured! Would you like to convert this estimate to an invoice now?") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     showAddToInvoiceDialog = false
                     val jobId = pendingSignedJobId
                     if (jobId != null) {
-                        vm.fetchJobInvoice(jobId) { existingItems ->
-                            if (existingItems.isNotEmpty()) {
-                                pendingOldItems = existingItems
-                                showKeepReplaceDialog = true
-                            } else {
-                                vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                            }
-                        }
+                        vm.convertChecked(estimateId, { o -> pendingChoice = o; showKeepReplaceDialog = true }) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     } else {
                         vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
                     }
-                }) { Text("Yes") }
+                }, label = "Yes")
             },
             dismissButton = {
-                TextButton(onClick = { showAddToInvoiceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) }) { Text("No") }
+                AppButton(onClick = { showAddToInvoiceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) }, label = "No")
             }
         )
     }
 
-    if (showKeepReplaceDialog) {
-        AlertDialog(
-            onDismissRequest = { showKeepReplaceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) },
-            title = { Text("Invoice already has items") },
-            text = { Text("Keep existing items and add estimate items, or replace all items with estimate items?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showKeepReplaceDialog = false
-                    vm.convert(estimateId) { newInvId ->
-                        vm.appendItemsToInvoice(newInvId, pendingOldItems) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                    }
-                }) { Text("Keep & Add") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showKeepReplaceDialog = false
-                    vm.convert(estimateId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) }
-                }) { Text("Replace") }
-            }
-        )
+    if (showKeepReplaceDialog) pendingChoice?.let { o ->
+        ConvertChoiceDialog(o, onCancel = { showKeepReplaceDialog = false; onSigned(pendingSignedJobId, pendingNeedsDeposit) },
+            onPick = { mode, invId -> showKeepReplaceDialog = false; vm.convertMode(estimateId, mode, invId) { onSigned(pendingSignedJobId, pendingNeedsDeposit) } })
     }
+}
+
+/** David's 75: the job already has an unpaid invoice. Same text and choices as web. */
+@Composable
+private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPick: (mode: String, invoiceId: String) -> Unit) {
+    val inv = o["open_invoice"] as? Map<*, *> ?: return
+    val invId = inv["id"].toString()
+    val canReplace = o["can_replace"] == true
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("This job already has an unpaid invoice") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val n = (inv["items"] as? Number)?.toInt() ?: 0
+            Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
+            Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
+            if (!canReplace) Text("Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
+        } },
+        confirmButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppButton(onClick = { onPick("keep_add", invId) }, label = "Keep & Add", labelColor = AppColors.Blue)
+            AppButton(onClick = { onPick("replace", invId) }, label = "Replace", enabled = canReplace)
+            AppButton(onClick = onCancel, label = "Cancel")
+        } },
+    )
 }
 
 // ─── SCREEN: Deposit Collection ───────────────────────────────────────────
@@ -1800,6 +1984,10 @@ fun DepositCollectionScreen(
     val snack = remember { SnackbarHostState() }
 
     var method by remember { mutableStateOf("cash") }
+    var collectedBy by remember { mutableStateOf("") }   // David's 90
+    val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val pmList by pmVm.methods.collectAsState()
+    val depCardReady by pmVm.cardReady.collectAsState()
     var amountText by remember { mutableStateOf("") }
     var collecting by remember { mutableStateOf(false) }
     var success by remember { mutableStateOf(false) }
@@ -1886,7 +2074,10 @@ fun DepositCollectionScreen(
                     // Payment method
                     CRMCard {
                         SectionLabel("PAYMENT METHOD")
-                        listOf("cash" to "Cash", "check" to "Check", "credit_card" to "Credit Card (ScanPay)", "other" to "Zelle/Venmo/Other").forEach { (value, label) ->
+                        // David's 91: the in-app card (ScanPay) + the methods the owner switched on.
+                        if (!depCardReady) Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ((if (depCardReady && pmVm.inAppCardOn()) listOf("scanpay" to "Card in the app (ScanPay)") else emptyList()) +
+                            pmList.filter { it.enabled && it.key != "payment_link" }.map { it.key to it.label }).forEach { (value, label) ->
                             Row(Modifier.fillMaxWidth().clickable { method = value }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = method == value, onClick = { method = value })
                                 Spacer(Modifier.width(8.dp))
@@ -1894,6 +2085,7 @@ fun DepositCollectionScreen(
                             }
                         }
                     }
+                    if (method != "scanpay") CRMCard { com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }) }
                     // Amount
                     CRMCard {
                         SectionLabel("DEPOSIT AMOUNT")
@@ -1910,7 +2102,7 @@ fun DepositCollectionScreen(
                     }
                     // Buttons
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (method == "credit_card") {
+                        if (method == "scanpay") {
                             // P2.38: real ScanPay — QR on-screen (customer present) + send a payment link.
                             // The webhook marks the deposit collected; we poll deposit-status in the dialogs.
                             AppButton(
@@ -1934,7 +2126,7 @@ fun DepositCollectionScreen(
                                     val amt = amountText.toDoubleOrNull() ?: return@AppButton
                                     if (amt <= 0) return@AppButton
                                     collecting = true
-                                    vm.collectDeposit(estimateId, amt, method) { remaining ->
+                                    vm.collectDeposit(estimateId, amt, method, collectedBy.ifBlank { null }) { remaining ->
                                         collecting = false
                                         collectedAmount = amt
                                         remainingBalance = remaining
@@ -1948,9 +2140,7 @@ fun DepositCollectionScreen(
                                 leadingIcon = Icons.Default.Payment
                             )
                         }
-                        TextButton(onClick = { onDone(e.job_id) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Skip for Now", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        AppButton(onClick = { onDone(e.job_id) }, modifier = Modifier.fillMaxWidth(), label = "Skip for Now", labelColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(24.dp))
                 }
@@ -2014,7 +2204,7 @@ private fun DepositScanPayDialog(
                     Text("Waiting for payment…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 AppButton(onClick = { clipboard.setText(AnnotatedString(paymentUrl)) }, label = "Copy Link", modifier = Modifier.fillMaxWidth(), leadingIcon = Icons.Default.ContentCopy)
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Cancel")
             }
         }
     }
@@ -2066,15 +2256,12 @@ private fun DepositSettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val amount = if (!depositRequired) 0.0 else amountText.toDoubleOrNull() ?: 0.0
                     onSave(depositRequired, amount, depositType)
-                },
-                enabled = !depositRequired || amountText.toDoubleOrNull() != null
-            ) { Text("Save") }
+                }, enabled = !depositRequired || amountText.toDoubleOrNull() != null, label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -2307,4 +2494,14 @@ fun EstimateSendScreen(
             )
         }
     }
+}
+
+
+/** David's 63: an unpicked Good/Better/Best estimate shows each option's own total, never one combined total. */
+fun estimateTotalText(e: Estimate): String {
+    val tiers = e.tier_totals.orEmpty()
+    // The server fills tier_totals only for option (GBB) estimates; staging also has presentation_mode "tiers".
+    return if (e.selectedTierId == null && tiers.isNotEmpty() && (e.isGbb || e.presentationMode in listOf("tiers", "good_better_best") || tiers.size > 1))
+        tiers.joinToString(" · ") { "${it.label} ${formatMoney(it.total)}" }
+    else formatMoney(e.total)
 }

@@ -397,7 +397,7 @@ private fun DuplicateChoiceStep(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onBack) { Text("Back") }
+            AppButton(onClick = onBack, label = "Back")
         }
     )
 }

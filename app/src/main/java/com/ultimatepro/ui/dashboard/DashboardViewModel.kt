@@ -36,7 +36,10 @@ class DashboardViewModel @Inject constructor(private val repo: CrmRepository) : 
         viewModelScope.launch {
             _state.update { it.copy(loading = true) }
             val user         = repo.getCurrentUser()
-            val reportResult = repo.getDashboardReport()
+            // Permissions build: the money/KPI report needs Reports access; people without it
+            // (e.g. a team technician) get the dashboard without that report instead of an error.
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+            val reportResult = if (com.ultimatepro.domain.model.canPermission(perms, "reports", "view")) repo.getDashboardReport() else null
 
             _state.update {
                 it.copy(

@@ -6,6 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.animation.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -43,6 +46,7 @@ import com.ultimatepro.ui.settings.JobSourcesScreen
 import com.ultimatepro.ui.settings.RosterTechsScreen
 import com.ultimatepro.ui.settings.CustomFieldsScreen
 import com.ultimatepro.ui.settings.AilotScreen
+import com.ultimatepro.ui.settings.TaxSettingsScreen
 import com.ultimatepro.ui.settings.CompanyProfileScreen
 import com.ultimatepro.ui.settings.TeamMembersScreen
 import com.ultimatepro.ui.settings.QuickBooksScreen
@@ -68,6 +72,7 @@ object Route {
     const val JOB_NEW            = "jobs/new"
     const val JOB_EDIT           = "jobs/{id}/edit"
     const val CUSTOMERS          = "customers"
+    const val LEADS              = "leads"   // QA#84
     const val CUSTOMER_DETAIL    = "customers/{id}"
     const val CUSTOMER_NEW       = "customers/new"
     const val CUSTOMER_EDIT      = "customers/{id}/edit"
@@ -134,6 +139,8 @@ object Route {
     const val TEAM_MEMBERS       = "settings/team-members"
     const val CUSTOM_FIELDS      = "settings/custom-fields"
     const val AILOT              = "settings/ailot"
+    const val TAX_SETTINGS       = "settings/tax"
+    const val PAYMENT_METHODS    = "settings/payment-methods"   // David's 91
     const val INTEGRATIONS       = "settings/integrations"
     const val COMPANY_PROFILE    = "settings/company-profile"
     const val TIMESHEET_REPORT   = "reports/timesheets"
@@ -224,6 +231,8 @@ fun App(
             wasLoggedIn.value = loggedIn
         }
 
+        // David's 81b: one app-wide layer for the small top save toasts.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         NavHost(
             navController    = navController,
             startDestination = if (loggedIn) Route.DASHBOARD else Route.LOGIN,
@@ -296,6 +305,7 @@ fun App(
                         onEstimates  = { navController.navigate(Route.ESTIMATES) },
                         onInvoices   = { navController.navigate(Route.INVOICES) },
                         onPayments   = { navController.navigate(Route.PAYMENTS) },
+                        onLeads      = { navController.navigate(Route.LEADS) },
                         onReports    = { navController.navigate(Route.REPORTS) },
                         onPayroll    = { navController.navigate(Route.PAYROLL) },
                         onLiveMap    = { navController.navigate(Route.LIVE_MAP) },
@@ -305,6 +315,8 @@ fun App(
                         onOnlineBooking    = { navController.navigate(Route.ONLINE_BOOKING) },
                         onJobSources       = { navController.navigate(Route.JOB_SOURCES) },
                         onJobTypes         = { navController.navigate(Route.JOB_TYPES) },
+                        onTaxSettings      = { navController.navigate(Route.TAX_SETTINGS) },
+                        onPaymentMethods   = { navController.navigate(Route.PAYMENT_METHODS) },
                         onMembershipPlans  = { navController.navigate(Route.MEMBERSHIP_PLANS) },
                         onInventory        = { navController.navigate(Route.INVENTORY) },
                         onTechnicians      = { navController.navigate(Route.ROSTER_TECHS) },
@@ -358,15 +370,21 @@ fun App(
             composable(Route.MEMBERSHIP_PLANS) {
                 com.ultimatepro.ui.memberships.MembershipPlansScreen(onBack = { navController.popBackStack() })
             }
-            composable(Route.ROSTER_TECHS) {
-                RosterTechsScreen(onBack = { navController.popBackStack() })
+            composable(
+                Route.ROSTER_TECHS + "?new={new}",
+                arguments = listOf(androidx.navigation.navArgument("new") { type = androidx.navigation.NavType.BoolType; defaultValue = false })
+            ) { entry ->
+                RosterTechsScreen(onBack = { navController.popBackStack() }, startAdd = entry.arguments?.getBoolean("new") == true)
             }
             composable(Route.TEAM_MEMBERS) {
-                TeamMembersScreen(onBack = { navController.popBackStack() })
+                TeamMembersScreen(onBack = { navController.popBackStack() },
+                    onAddRosterTech = { navController.navigate(Route.ROSTER_TECHS + "?new=true") })
             }
             composable(Route.CUSTOM_FIELDS) {
                 CustomFieldsScreen(onBack = { navController.popBackStack() })
             }
+            composable(Route.TAX_SETTINGS) { TaxSettingsScreen(onBack = { navController.popBackStack() }) }
+            composable(Route.PAYMENT_METHODS) { com.ultimatepro.ui.payments.PaymentMethodsScreen(onBack = { navController.popBackStack() }) }
             composable(Route.AILOT) {
                 AilotScreen(onBack = { navController.popBackStack() })
             }
@@ -452,6 +470,10 @@ fun App(
                     onSmsThread = { convId -> navController.navigate("phone/sms/$convId") },
                     onEstimate  = { id -> navController.navigate("estimates/$id") },
                     onInvoice   = { id -> navController.navigate("invoices/$id") })
+            }
+            composable(Route.LEADS) {
+                com.ultimatepro.ui.leads.LeadsScreen(onBack = { navController.popBackStack() },
+                    onCustomer = { id -> navController.navigate("customers/$id") })
             }
             composable(Route.CUSTOMER_NEW) {
                 CustomerFormScreen(onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })
@@ -678,7 +700,7 @@ fun App(
                     onSent    = { navController.popBackStack() }
                 )
             }
-            composable(Route.PAYMENTS) { PaymentsScreen(onBack = { navController.popBackStack() }) }
+            composable(Route.PAYMENTS) { PaymentsScreen(onBack = { navController.popBackStack() }, onInvoice = { id -> navController.navigate("invoices/$id") }) }
             composable(Route.SECOND_CHANCE) {
                 SecondChanceScreen(onBack = { navController.popBackStack() },
                     onCustomer = { navController.navigate("customers/$it") })
@@ -733,7 +755,7 @@ fun App(
                         truckStock = truckStock,
                         onDismiss  = { showRestock = false },
                         onSubmit   = { truckId, notes, items ->
-                            invVm.createRestockRequest(truckId, notes, items) { showRestock = false }
+                            invVm.createRestockRequest(truckId, notes, items) { err -> if (err == null) showRestock = false }
                         }
                     )
                 }
@@ -840,6 +862,8 @@ fun App(
                 ProfitSimulatorScreen(onBack = { navController.popBackStack() })
             }
         }
+        com.ultimatepro.ui.common.SaveToastOverlay(Modifier.align(androidx.compose.ui.Alignment.TopCenter).statusBarsPadding())
+        }
     }
 }
 
@@ -861,6 +885,8 @@ private fun ScaffoldWithNav(navController: NavHostController, current: String,
             }
         }
     }) { padding ->
-        androidx.compose.foundation.layout.Box(Modifier.padding(padding)) { content() }
+        // QA#27: consume the insets this outer Scaffold already padded, so each screen's own TopAppBar
+        // does not add the status-bar height a second time (the blank band above every tab title).
+        androidx.compose.foundation.layout.Box(Modifier.padding(padding).consumeWindowInsets(padding)) { content() }
     }
 }

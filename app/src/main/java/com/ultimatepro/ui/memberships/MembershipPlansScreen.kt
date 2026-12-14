@@ -1,5 +1,8 @@
 package com.ultimatepro.ui.memberships
 
+import com.ultimatepro.ui.common.AppButton
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,7 +104,7 @@ fun MembershipPlansScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Default.Autorenew, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                                 Text("No membership plans", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton(onClick = { showAdd = true }) { Text("Add your first plan") }
+                                AppButton(onClick = { showAdd = true }, label = "Add your first plan")
                             }
                         }
                     }
@@ -156,7 +159,7 @@ fun MembershipPlansScreen(
             onDismissRequest = { assignSuccess = false },
             title = { Text("Membership Assigned") },
             text = { Text(assignSuccessMessage.ifBlank { "The membership plan has been assigned to the customer." }) },
-            confirmButton = { TextButton(onClick = { assignSuccess = false }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { assignSuccess = false }, label = "OK") }
         )
     }
     assignError?.let { msg ->
@@ -164,7 +167,7 @@ fun MembershipPlansScreen(
             onDismissRequest = { assignError = null },
             title = { Text("Error") },
             text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { assignError = null }) { Text("OK") } }
+            confirmButton = { AppButton(onClick = { assignError = null }, label = "OK") }
         )
     }
 }
@@ -218,9 +221,9 @@ private fun PlanCard(
             title = { Text("Delete Plan") },
             text = { Text("Delete \"${plan.name}\"? Existing customer memberships using this plan will not be removed.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                AppButton(onClick = { confirmDelete = false; onDelete() }, label = "Delete", labelColor = MaterialTheme.colorScheme.error)
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { confirmDelete = false }, label = "Cancel") }
         )
     }
 }
@@ -244,9 +247,9 @@ private fun AssignMembershipDialog(
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
     var showRenewalPicker by remember { mutableStateOf(false) }
-    val startPickerState = rememberDatePickerState()
-    val endPickerState = rememberDatePickerState()
-    val renewalPickerState = rememberDatePickerState()
+    val startPickerState = rememberMondayDatePickerState()
+    val endPickerState = rememberMondayDatePickerState()
+    val renewalPickerState = rememberMondayDatePickerState()
 
     LaunchedEffect(search) { onSearch(search) }
 
@@ -366,7 +369,7 @@ private fun AssignMembershipDialog(
         },
         confirmButton = {
             if (selected != null) {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     onAssign(
                         selected!!.id,
                         startDate.ifBlank { null },
@@ -374,13 +377,11 @@ private fun AssignMembershipDialog(
                         renewalDate.ifBlank { null },
                         notes.trim().ifBlank { null }
                     )
-                }) { Text("Assign") }
+                }, label = "Assign")
             }
         },
         dismissButton = {
-            TextButton(onClick = { if (selected != null) selected = null else onDismiss() }) {
-                Text(if (selected != null) "Back" else "Cancel")
-            }
+            AppButton(onClick = { if (selected != null) selected = null else onDismiss() }, label = if (selected != null) "Back" else "Cancel")
         }
     )
 
@@ -388,37 +389,37 @@ private fun AssignMembershipDialog(
         DatePickerDialog(
             onDismissRequest = { showStartPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     startPickerState.selectedDateMillis?.let { startDate = millisToIso(it) }
                     showStartPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showStartPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = startPickerState) }
+            dismissButton = { AppButton(onClick = { showStartPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = startPickerState) }
     }
     if (showEndPicker) {
         DatePickerDialog(
             onDismissRequest = { showEndPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     endPickerState.selectedDateMillis?.let { endDate = millisToIso(it) }
                     showEndPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showEndPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = endPickerState) }
+            dismissButton = { AppButton(onClick = { showEndPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = endPickerState) }
     }
     if (showRenewalPicker) {
         DatePickerDialog(
             onDismissRequest = { showRenewalPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     renewalPickerState.selectedDateMillis?.let { renewalDate = millisToIso(it) }
                     showRenewalPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showRenewalPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = renewalPickerState) }
+            dismissButton = { AppButton(onClick = { showRenewalPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = renewalPickerState) }
     }
 }
 
@@ -492,14 +493,12 @@ fun AddEditPlanDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val price = priceText.toDoubleOrNull() ?: 0.0
-                    if (name.isBlank()) return@TextButton
+                    if (name.isBlank()) return@AppButton
                     onSave(name.trim(), description.trim().ifBlank { null }, frequency, price)
-                }
-            ) { Text("Save") }
+                }, label = "Save")
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }

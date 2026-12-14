@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.dashboard
 
+import com.ultimatepro.ui.common.AppButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -152,12 +153,14 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    BadgedBox(
-                        badge = {
-                            if (notifUnread > 0) Badge { Text(if (notifUnread > 99) "99+" else notifUnread.toString()) }
-                        }
-                    ) {
-                        IconButton(onClick = onNotifications) {
+                    // QA#27: the badge sits on the bell icon itself (BadgedBox inside the 48dp
+                    // touch target), not on the corner of the touch target.
+                    IconButton(onClick = onNotifications) {
+                        BadgedBox(
+                            badge = {
+                                if (notifUnread > 0) Badge { Text(if (notifUnread > 99) "99+" else notifUnread.toString()) }
+                            }
+                        ) {
                             Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_bell), "Notifications")
                         }
                     }
@@ -194,7 +197,7 @@ fun DashboardScreen(
             state.error != null -> ErrorView(state.error!!, onRetry = { vm.load() })
             else -> {
                 val r = state.report
-                val secondChance = r?.second_chance?.new_count ?: 0
+                val secondChance = r?.second_chance?.total ?: 0   // QA#78: server sends total (same as web)
 
                 val mapCtx = androidx.compose.ui.platform.LocalContext.current
                 val darkMap = MaterialTheme.colorScheme.background == Color(0xFF141419)
@@ -203,18 +206,20 @@ fun DashboardScreen(
                         // ── Header shine hairline ─────────────────────────
                         ShineHairline()
                         Spacer(Modifier.height(10.dp))
+                        // David's 84: job offers made to you by auto dispatch (hidden when none).
+                        com.ultimatepro.ui.dashboard.MyOffersCard()
 
                         // ── Stat cards — slim, 3-across (2 rows of 3) ─────
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiTile("Revenue", formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f))
+                                KpiTile("Revenue", if (r?.money_hidden == true) "Hidden" else formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f))
                                 KpiTile("Jobs Today", "${r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f))
                                 KpiTile("Completed", "${r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f))
                                 KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f))
-                                KpiTile("2nd Chance", "${r?.second_chance?.new_count ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f))
+                                KpiTile("2nd Chance", "${r?.second_chance?.total ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f))
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -288,12 +293,10 @@ fun DashboardScreen(
                                 title            = { Text("Clock In") },
                                 text             = { Text("Clock In? This will start tracking your work hours.") },
                                 confirmButton    = {
-                                    TextButton(onClick = { tsVm.clockIn(); showClockInDialog = false }) {
-                                        Text("Clock In", color = AppColors.Green)
-                                    }
+                                    AppButton(onClick = { tsVm.clockIn(); showClockInDialog = false }, label = "Clock In", labelColor = AppColors.Green)
                                 },
                                 dismissButton    = {
-                                    TextButton(onClick = { showClockInDialog = false }) { Text("Cancel") }
+                                    AppButton(onClick = { showClockInDialog = false }, label = "Cancel")
                                 }
                             )
                         }
@@ -305,12 +308,10 @@ fun DashboardScreen(
                                     Text("Clock out now? You've been working for $elapsedText.")
                                 },
                                 confirmButton    = {
-                                    TextButton(onClick = { tsVm.clockOut(); showClockOutDialog = false }) {
-                                        Text("Clock Out", color = AppColors.Red)
-                                    }
+                                    AppButton(onClick = { tsVm.clockOut(); showClockOutDialog = false }, label = "Clock Out", labelColor = AppColors.Red)
                                 },
                                 dismissButton    = {
-                                    TextButton(onClick = { showClockOutDialog = false }) { Text("Cancel") }
+                                    AppButton(onClick = { showClockOutDialog = false }, label = "Cancel")
                                 }
                             )
                         }
@@ -348,22 +349,12 @@ fun DashboardScreen(
                             }
 
                             // "View Full Map" — top-right overlay
-                            TextButton(
-                                onClick  = onLiveMap,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                        RoundedCornerShape(8.dp)
-                                    )
-                            ) {
-                                Icon(Icons.Default.OpenInNew, null,
-                                    modifier = Modifier.size(14.dp), tint = AppColors.Blue)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Full Map", style = MaterialTheme.typography.labelSmall,
-                                    color = AppColors.Blue)
-                            }
+                            AppButton(   // David's 73: framed
+                                onClick = onLiveMap,
+                                label = "Full Map",
+                                leadingIcon = Icons.Default.OpenInNew,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                            )
 
                             // Job count badge — top-left overlay
                             if (mapJobs.isNotEmpty()) {

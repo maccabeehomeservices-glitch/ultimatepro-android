@@ -39,7 +39,10 @@ data class TechProfileState(
     val emergencyName:String="", val emergencyPhone:String="",
     val workerType:String="employee", val materialPolicy:String="company_supplied",
     val commissionPct:String="0", val hourlyRate:String="0", val subPct:String="0",
-    val preferredPay:String="check", val reimbNote:String="", val internalNotes:String=""
+    val preferredPay:String="check", val reimbNote:String="", val internalNotes:String="",
+    // David's 93: team member pay setup (roster techs and partners stay percentage only).
+    val payType:String="commission", val baseSalary:String="", val payPeriod:String="monthly",
+    val deductParts:Boolean=true, val deductFees:Boolean=true
 )
 
 @HiltViewModel
@@ -48,7 +51,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
 
     fun load(userId:String){viewModelScope.launch{_s.update{it.copy(loading=true)}
         when(val r=repo.getUser(userId)){
-            is Result.Success->{val u=r.data; _s.update{it.copy(firstName=u.first_name,lastName=u.last_name,email=u.email,phone=u.phone?:"",phone2=u.phone2?:"",address=u.address?:"",city=u.city?:"",stateCode=u.state?:"",zip=u.zip?:"",emergencyName=u.emergency_name?:"",emergencyPhone=u.emergency_phone?:"",workerType=u.worker_type?:"employee",materialPolicy=u.material_policy?:"company_supplied",commissionPct=u.commission_pct.toString(),hourlyRate=u.hourly_rate.toString(),subPct=u.sub_pct.toString(),preferredPay=u.preferred_pay_method?:"check")}}
+            is Result.Success->{val u=r.data; _s.update{it.copy(firstName=u.first_name,lastName=u.last_name,email=u.email,phone=u.phone?:"",phone2=u.phone2?:"",address=u.address?:"",city=u.city?:"",stateCode=u.state?:"",zip=u.zip?:"",emergencyName=u.emergency_name?:"",emergencyPhone=u.emergency_phone?:"",workerType=u.worker_type?:"employee",materialPolicy=u.material_policy?:"company_supplied",commissionPct=u.commission_pct.toString(),hourlyRate=u.hourly_rate.toString(),subPct=u.sub_pct.toString(),preferredPay=u.preferred_pay_method?:"check",internalNotes=u.internal_notes?:"")}}
             is Result.Error->_s.update{it.copy(loading=false,error=r.message)}
         }
         // QA#44: GET /users/:id doesn't return the pay fields; read them from the pay route.
@@ -60,7 +63,11 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             commissionPct=m["commission_pct"].asDouble()?.let{v->fmtPct(v)}?:it.commissionPct,
             hourlyRate=m["hourly_rate"].asDouble()?.let{v->fmtPct(v)}?:it.hourlyRate,
             subPct=m["sub_pct"].asDouble()?.let{v->fmtPct(v)}?:it.subPct,
-            reimbNote=m["reimbursement_note"]?.toString()?:it.reimbNote)}}
+            reimbNote=m["reimbursement_note"]?.toString()?:it.reimbNote,
+            payType=m["pay_type"]?.toString() ?: when(m["pay_model"]?.toString()){"combination"->"hourly_commission";"hourly"->"hourly";else->if((m["hourly_rate"].asDouble()?:0.0)>0 && (m["commission_pct"].asDouble()?:0.0)==0.0)"hourly" else "commission"},
+            baseSalary=m["base_salary"].asDouble()?.let{v->fmtPct(v)}?:"",
+            payPeriod=m["pay_period"]?.toString()?:"monthly",
+            deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false)}}
         _s.update{it.copy(loading=false)}
     }}
 
@@ -69,11 +76,11 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
 
     fun save(userId:String,onDone:()->Unit){viewModelScope.launch{_s.update{it.copy(saving=true)}
         val s=_s.value
-        val data = mapOf("first_name" to s.firstName,"last_name" to s.lastName,"email" to s.email,"phone" to s.phone.ifBlank{null},"phone2" to s.phone2.ifBlank{null},"address" to s.address.ifBlank{null},"city" to s.city.ifBlank{null},"state" to s.stateCode.ifBlank{null},"zip" to s.zip.ifBlank{null},"emergency_name" to s.emergencyName.ifBlank{null},"emergency_phone" to s.emergencyPhone.ifBlank{null},"worker_type" to s.workerType,"material_policy" to s.materialPolicy,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"preferred_pay_method" to s.preferredPay,"reimbursement_note" to s.reimbNote.ifBlank{null},"internal_notes" to s.internalNotes.ifBlank{null})
+        val data = mapOf("first_name" to s.firstName,"last_name" to s.lastName,"email" to s.email,"phone" to s.phone.ifBlank{null},"phone2" to s.phone2.ifBlank{null},"address" to s.address.ifBlank{null},"city" to s.city.ifBlank{null},"state" to s.stateCode.ifBlank{null},"zip" to s.zip.ifBlank{null},"emergency_name" to s.emergencyName.ifBlank{null},"emergency_phone" to s.emergencyPhone.ifBlank{null},"worker_type" to s.workerType,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"preferred_pay_method" to s.preferredPay,"reimbursement_note" to s.reimbNote.ifBlank{null},"internal_notes" to s.internalNotes.ifBlank{null})
         // QA#44: PUT /users/:id silently dropped worker_type, material_policy, sub_pct and the
         // other pay fields while saying "Profile saved". Profile -> /users/:id, pay -> the
         // registered /payroll/tech-settings/:id; report success only when both saved.
-        val pay = mapOf("worker_type" to s.workerType,"material_policy" to s.materialPolicy,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
         val profileOk = repo.saveUserProfile(userId,data) is Result.Success
         val payOk = profileOk && repo.updateTechPaySettings(userId,pay) is Result.Success
         if(profileOk && payOk){_s.update{it.copy(saving=false,message="Profile saved")};onDone()}
@@ -102,16 +109,13 @@ fun TechPaySettingsScreen(userId:String, onBack:()->Unit, vm:TechSettingsViewMod
         title={Column{Text(if(state.firstName.isNotBlank())"${state.firstName} ${state.lastName}".trim() else "Tech Profile",fontWeight=FontWeight.Bold);Text("Profile & Pay Settings",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},
         navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null)}},
         actions={
-            TextButton(onClick={vm.save(userId,onBack)},enabled=!state.saving){
-                if(state.saving)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-                else Text("Save",fontWeight=FontWeight.Bold)
-            }
+            com.ultimatepro.ui.common.AppButton(onClick={vm.save(userId,onBack)},label="Save",enabled=!state.saving,loading=state.saving)   // David's 73
         }
     );ShineHairline()}}){padding->
         if(state.loading){LoadingView();return@Scaffold}
         Column(Modifier.fillMaxSize().padding(padding)){
-            TabRow(selectedTabIndex=tab){listOf("Contact","Pay Rate","Materials").forEachIndexed{i,l->Tab(selected=tab==i,onClick={tab=i},text={Text(l)})}}
-            when(tab){0->ContactTab(state,vm);1->PayRateTab(state,vm);2->MaterialsTab(state,vm)}
+            TabRow(selectedTabIndex=tab){listOf("Contact","Pay").forEachIndexed{i,l->Tab(selected=tab==i,onClick={tab=i},text={Text(l)})}}
+            when(tab){0->ContactTab(state,vm);else->PayRateTab(state,vm)}
         }
     }
 }
@@ -162,14 +166,33 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
             }
         }
         if(s.workerType=="employee"){
-            SectionLabel("PAY RATE  (set one, leave other as 0)")
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                OutlinedTextField(s.hourlyRate,{vm.update{copy(hourlyRate=it)}},label={Text("Hourly (\$)")},singleLine=true,modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-                OutlinedTextField(s.commissionPct,{vm.update{copy(commissionPct=it)}},label={Text("Commission (%)")},singleLine=true,modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            SectionLabel("PAY TYPE")
+            listOf("commission" to "Commission only","hourly" to "Hourly","hourly_commission" to "Hourly plus commission","salary" to "Salary","salary_commission" to "Salary plus commission").forEach{(v,l)->
+                AppButton(onClick={vm.update{copy(payType=v)}},label=(if(s.payType==v)"✓ " else "")+l,fillMaxWidth=true,
+                    labelColor=if(s.payType==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
             }
-            val rH=s.hourlyRate.toDoubleOrNull()?:0.0;val rC=s.commissionPct.toDoubleOrNull()?:0.0
-            val desc=when{rH>0&&rC==0.0->"✓ Hourly: earns \$${"%.2f".format(rH)}/hr";rC>0&&rH==0.0->"✓ Commission: earns ${rC.toBigDecimal().stripTrailingZeros().toPlainString()}% of net profit";rH>0&&rC>0->"⚠️ Both set — commission takes priority";else->"No rate set — tech earns \$0"}
-            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(.07f))){Text(desc,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(12.dp))}
+            val hasCommission = s.payType in listOf("commission","hourly_commission","salary_commission")
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                if(s.payType in listOf("hourly","hourly_commission"))
+                    OutlinedTextField(s.hourlyRate,{vm.update{copy(hourlyRate=it)}},label={Text("Hourly ($)")},singleLine=true,modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                if(hasCommission)
+                    OutlinedTextField(s.commissionPct,{vm.update{copy(commissionPct=it)}},label={Text("Commission (%)")},singleLine=true,modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            }
+            if(s.payType in listOf("salary","salary_commission")){
+                OutlinedTextField(s.baseSalary,{vm.update{copy(baseSalary=it)}},label={Text("Salary ($ per period)")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                Text("Pay period",style=MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("weekly" to "Weekly","biweekly" to "Every 2 weeks","monthly" to "Monthly").forEach{(v,l)->
+                        AppButton(onClick={vm.update{copy(payPeriod=v)}},label=(if(s.payPeriod==v)"✓ " else "")+l,modifier=Modifier.weight(1f),
+                            labelColor=if(s.payPeriod==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
+                    }
+                }
+            }
+            if(hasCommission){
+                Text("Before the commission is worked out, take off",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Parts",Modifier.weight(1f));AppSwitch(checked=s.deductParts,onCheckedChange={v->vm.update{copy(deductParts=v)}})}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Card fees",Modifier.weight(1f));AppSwitch(checked=s.deductFees,onCheckedChange={v->vm.update{copy(deductFees=v)}})}
+            }
         } else {
             SectionLabel("SUBCONTRACTOR RATE")
             OutlinedTextField(s.subPct,{vm.update{copy(subPct=it)}},label={Text("% of Gross Job Total")},leadingIcon={Icon(Icons.Default.Percent,null)},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
@@ -186,40 +209,6 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
     }
 }
 
-@Composable
-private fun MaterialsTab(s:TechProfileState,vm:TechSettingsViewModel){
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        if(s.workerType=="subcontractor"){
-            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Slate.copy(.1f))){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Info,null,tint=AppColors.Slate);Spacer(Modifier.width(10.dp));Text("Subcontractors receive a flat % of gross. Material policy does not apply.",style=MaterialTheme.typography.bodySmall)}}
-            return@Column
-        }
-        SectionLabel("PARTS & MATERIALS POLICY")
-        Text("How are parts handled when this tech is on a job?",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        MaterialPolicyOption("company_supplied",s.materialPolicy,"Company supplies all parts","You order the parts. Material cost is deducted before commission.",Icons.Default.Warehouse,"\$1,000 job − \$150 parts = \$850 → tech 40% = \$340"){vm.update{copy(materialPolicy="company_supplied")}}
-        MaterialPolicyOption("tech_reimbursed",s.materialPolicy,"Tech buys parts — you reimburse","Tech pays out of pocket, gets commission on full job + separate reimbursement.",Icons.Default.Receipt,"\$1,000 job / tech paid \$150 → commission on \$1,000 + \$150 back"){vm.update{copy(materialPolicy="tech_reimbursed")}}
-        MaterialPolicyOption("tech_keeps_markup",s.materialPolicy,"Tech supplies parts — keeps markup","Tech buys at cost, charges markup. Keeps markup. Commission on labor only.",Icons.Default.TrendingUp,"\$1,000 / part cost \$80 charged \$150 → keeps \$70 + commission on \$850"){vm.update{copy(materialPolicy="tech_keeps_markup")}}
-        Spacer(Modifier.height(80.dp))
-    }
-}
-
-@Composable
-private fun MaterialPolicyOption(value:String,selected:String,title:String,subtitle:String,icon:ImageVector,example:String,onClick:()->Unit){
-    val isSelected=value==selected
-    Card(onClick=onClick,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),
-        colors=CardDefaults.cardColors(containerColor=if(isSelected)AppColors.Blue.copy(.1f) else MaterialTheme.colorScheme.surface),
-        border=if(isSelected)androidx.compose.foundation.BorderStroke(2.dp,AppColors.Blue) else null){
-        Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-            RadioButton(selected=isSelected,onClick=onClick)
-            Spacer(Modifier.width(8.dp))
-            Icon(icon,null,tint=if(isSelected)AppColors.Blue else MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(24.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)){
-                Text(title,fontWeight=if(isSelected)FontWeight.SemiBold else FontWeight.Normal)
-                Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(example,style=MaterialTheme.typography.labelSmall,color=if(isSelected)AppColors.Blue else MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=2.dp))
-            }
-        }
-    }
-}
+// David's 93: the material policy choice is gone; parts and card fees come off per the switches above.
 
 // P2.5: SendReportDialog removed with the phantom payroll/send-report path.

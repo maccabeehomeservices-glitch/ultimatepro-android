@@ -1,5 +1,7 @@
 package com.ultimatepro.ui.network
 
+import com.ultimatepro.ui.common.MondayDatePicker
+import com.ultimatepro.ui.common.rememberMondayDatePickerState
 import com.ultimatepro.util.asDouble
 import com.ultimatepro.util.asInt
 
@@ -33,6 +35,7 @@ import com.ultimatepro.domain.model.CompanySearchResult
 import com.ultimatepro.domain.model.ContractorAgreement
 import com.ultimatepro.domain.model.ContractorConnection
 import com.ultimatepro.ui.common.AppButton
+import com.ultimatepro.ui.common.AppSwitch
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.CRMCard
 import com.ultimatepro.ui.common.ErrorView
@@ -152,6 +155,16 @@ class NetworkViewModel @Inject constructor(
         }
     }
 
+    // QA#41: save one partner permission toggle, then reload the connection.
+    fun setPartnerPermission(id: String, key: String, value: Boolean) {
+        viewModelScope.launch {
+            when (val r = repo.setPartnerPermissions(id, mapOf(key to value))) {
+                is Result.Success -> { loadConnection(id); _msg.value = "Partner permissions saved" }
+                is Result.Error   -> _error.value = r.message
+            }
+        }
+    }
+
     fun pauseConnection(id: String) {
         viewModelScope.launch {
             when (val r = repo.pauseConnection(id)) {
@@ -248,7 +261,10 @@ class NetworkViewModel @Inject constructor(
             status               = (this["status"] as? String) ?: "pending",
             invitedBy            = this["invited_by"] as? String,
             latestAgreement      = la,
-            createdAt            = this["created_at"] as? String
+            createdAt            = this["created_at"] as? String,
+            partnerPermissions   = (this["my_partner_permissions"] as? Map<*, *>)
+                ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> (v as? Boolean)?.let { key to it } } }?.toMap()
+                ?: mapOf("collect_payments" to true, "edit_details" to false, "cancel_job" to false)
         )
     }
 
@@ -585,6 +601,23 @@ fun NetworkDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // ── QA#41: partner job permissions (same toggles on web) ──
+                if (c.status in listOf("active", "paused")) item {
+                    CRMCard {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel("PARTNER PERMISSIONS")
+                            Text("On jobs you send this partner. Notes, photos and job history are always allowed.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf("collect_payments" to "Collect payments", "edit_details" to "Edit job details", "cancel_job" to "Cancel the job").forEach { (key, label) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(label)
+                                    AppSwitch(checked = c.partnerPermissions[key] == true,
+                                        onCheckedChange = { v -> vm.setPartnerPermission(connectionId, key, v) })
+                                }
+                            }
+                        }
+                    }
+                }
                 // ── Connection status card ─────────────────────────────
                 item {
                     CRMCard {
@@ -595,7 +628,7 @@ fun NetworkDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically) {
                                 StatusChip(c.status)
                                 c.createdAt?.let {
-                                    Text("Since ${it.take(10)}",
+                                    Text("Since ${com.ultimatepro.util.formatLocalInstant(it)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -642,11 +675,7 @@ fun NetworkDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically) {
                                 SectionLabel("AGREEMENT")
                                 if (c.status == "active") {
-                                    TextButton(onClick = { showPropose = true }) {
-                                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Propose")
-                                    }
+                                    AppButton(onClick = { showPropose = true }, label = "Propose", leadingIcon = Icons.Default.Add)
                                 }
                             }
 
@@ -1011,8 +1040,8 @@ fun PartnerReportScreen(
     var showSend by remember { mutableStateOf(false) }
     var showFromPicker by remember { mutableStateOf(false) }
     var showToPicker   by remember { mutableStateOf(false) }
-    val fromPickerState = rememberDatePickerState()
-    val toPickerState   = rememberDatePickerState()
+    val fromPickerState = rememberMondayDatePickerState()
+    val toPickerState   = rememberMondayDatePickerState()
 
     LaunchedEffect(Unit) { vm.loadReport(connectionId) }
 
@@ -1218,7 +1247,7 @@ fun PartnerReportScreen(
                                     }
                                 }
                                 (job["completed_at"] as? String)?.let { at ->
-                                    Text("Completed: ${at.take(10)}",
+                                    Text("Completed: ${com.ultimatepro.util.formatLocalInstant(at)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -1261,25 +1290,25 @@ fun PartnerReportScreen(
         DatePickerDialog(
             onDismissRequest = { showFromPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     fromPickerState.selectedDateMillis?.let { dateFrom = netMillisToIso(it) }
                     showFromPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showFromPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = fromPickerState) }
+            dismissButton = { AppButton(onClick = { showFromPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = fromPickerState) }
     }
     if (showToPicker) {
         DatePickerDialog(
             onDismissRequest = { showToPicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(onClick = {
                     toPickerState.selectedDateMillis?.let { dateTo = netMillisToIso(it) }
                     showToPicker = false
-                }) { Text("OK") }
+                }, label = "OK")
             },
-            dismissButton = { TextButton(onClick = { showToPicker = false }) { Text("Cancel") } }
-        ) { DatePicker(state = toPickerState) }
+            dismissButton = { AppButton(onClick = { showToPicker = false }, label = "Cancel") }
+        ) { MondayDatePicker(state = toPickerState) }
     }
 }
 

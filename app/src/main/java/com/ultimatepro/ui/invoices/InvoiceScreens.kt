@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.invoices
 
+import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.util.formatDateOnly
 
 import coil.compose.AsyncImage
@@ -59,6 +60,8 @@ import javax.inject.Inject
 // ─── Invoice ViewModel ────────────────────────────────────────────────────
 @HiltViewModel
 class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    // David's 81f: PATCH /invoices/:id/notes (any time, signed and paid too).
+    suspend fun saveNotes(id: String, notes: String): Boolean = repo.patchInvoiceNotes(id, notes).also { if (it) loadInv(id) }
     private val _invs = MutableStateFlow<List<Invoice>>(emptyList()); val invoices = _invs.asStateFlow()
     private val _sel  = MutableStateFlow<Invoice?>(null);             val selected  = _sel.asStateFlow()
     private val _l    = MutableStateFlow(true);                       val loading   = _l.asStateFlow()
@@ -75,6 +78,50 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     init { load() }
 
     fun load() { viewModelScope.launch { _l.value = true; when (val r = repo.getInvoices()) { is Result.Success -> _invs.value = r.data.invoices; else -> {} }; _l.value = false } }
+    // David's 77: Add tax on the invoice. The job's city (else the customer's) picks the area;
+    // a city in no area gets "Set tax rate". The server re-taxes every line by the area rule.
+    private val _taxLookup = MutableStateFlow<Pair<String, String?>?>(null); val taxLookup = _taxLookup.asStateFlow()
+    private val _taxBusy = MutableStateFlow(false); val taxBusy = _taxBusy.asStateFlow()
+    private suspend fun applyTax(id: String, area: Map<String, Any?>?) {
+        val body: Map<String, Any?> = if (area == null) mapOf("tax_enabled" to false) else mapOf("tax_enabled" to true,
+            "tax_area_name" to area["name"], "tax_rate" to (area["rate"] as? Number)?.toDouble(), "tax_labor" to (area["labor_taxable"] == true))
+        when (val r = repo.setInvoiceTax(id, body)) {
+            is Result.Success -> { loadInv(id); _msg.value = if (area == null) "Tax removed" else "Tax added: ${area["name"]}" }
+            is Result.Error -> _msg.value = r.message
+        }
+    }
+    fun addTax(inv: Invoice) = viewModelScope.launch {
+        val city = inv.job_city?.takeIf { it.isNotBlank() } ?: inv.cust_city?.takeIf { it.isNotBlank() }
+        val state = if (inv.job_city?.isNotBlank() == true) inv.job_state else inv.cust_state
+        if (city == null) { _taxLookup.value = "" to null; return@launch }
+        _taxBusy.value = true
+        when (val r = repo.getTaxArea(city, state)) {
+            is Result.Success -> {
+                @Suppress("UNCHECKED_CAST")
+                val a = r.data["area"] as? Map<String, Any?>
+                if (a != null) applyTax(inv.id, a) else _taxLookup.value = city to state
+            }
+            is Result.Error -> _msg.value = r.message
+        }
+        _taxBusy.value = false
+    }
+    fun setRateForCity(invId: String, rate: Double) = viewModelScope.launch {
+        val (city, state) = _taxLookup.value ?: return@launch
+        _taxBusy.value = true
+        when (val r = repo.quickTaxArea(city, state, rate)) {
+            is Result.Success -> { _taxLookup.value = null; @Suppress("UNCHECKED_CAST") applyTax(invId, r.data["area"] as? Map<String, Any?>) }
+            is Result.Error -> _msg.value = r.message
+        }
+        _taxBusy.value = false
+    }
+    fun removeTax(invId: String) = viewModelScope.launch { _taxBusy.value = true; applyTax(invId, null); _taxBusy.value = false }
+    fun dismissTaxLookup() { _taxLookup.value = null }
+    private val _taxAreas = MutableStateFlow<List<com.ultimatepro.ui.settings.TaxRateOpt>>(emptyList()); val taxAreas = _taxAreas.asStateFlow()
+    fun loadTaxAreas() = viewModelScope.launch { (repo.getTaxSettings() as? Result.Success)?.let { _taxAreas.value = it.data.rates } }
+    fun applyArea(invId: String, name: String?, rate: Double, labor: Boolean) = viewModelScope.launch {
+        _taxBusy.value = true; applyTax(invId, mapOf("name" to name, "rate" to rate, "labor_taxable" to labor)); _taxBusy.value = false
+    }
+
     fun loadInv(id: String) { viewModelScope.launch { when (val r = repo.getInvoice(id)) { is Result.Success -> _sel.value = r.data; else -> {} } } }
     fun send(id: String, sms: Boolean = true, email: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList()) {
         viewModelScope.launch {
@@ -111,9 +158,9 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     // P2.27 #3: a payment beyond the balance returns 409 'overpayment' — surface onNeedsConfirm
     // (the screen shows a confirm dialog) instead of a plain error; confirmOverpayment resends it.
     fun recordPayment(id: String, method: String, amount: Double?, notes: String? = null,
-                      confirmOverpayment: Boolean = false, onNeedsConfirm: () -> Unit = {}, onDone: () -> Unit) {
+                      confirmOverpayment: Boolean = false, collectedBy: String? = null, onNeedsConfirm: () -> Unit = {}, onDone: () -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.recordInvoicePayment(id, method, amount, notes, confirmOverpayment)) {
+            when (val r = repo.recordInvoicePayment(id, method, amount, notes, confirmOverpayment, collectedBy)) {
                 is Result.Success -> { loadInv(id); _msg.value = "Payment recorded!"; onDone() }
                 is Result.Error   -> if (r.code == 409 && r.message == "overpayment") onNeedsConfirm() else _msg.value = r.message
             }
@@ -173,6 +220,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "item_type" to e.item.item_type, "taxable" to e.item.taxable,
                     "tax_rate" to 0.0, "image_url" to e.item.image_url,
                     "pricebook_id" to e.item.id, "price_overridden" to e.priceOverridden,
+                    "sku" to e.item.sku, "discount_pct" to 0.0,   // QA#108: keep sku/discount like web
                     "total" to (e.qty.toDouble() * e.effectivePrice))
             }
             val existingItems = current.line_items.map { li ->
@@ -181,6 +229,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "item_type" to li.item_type, "taxable" to li.taxable,
                     "tax_rate" to li.tax_rate, "image_url" to li.image_url,
                     "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
+                    "sku" to li.sku, "discount_pct" to li.discount_pct,   // QA#108: were dropped on every add
                     "total" to li.total)
             }
             when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existingItems + newItems))) {
@@ -348,6 +397,35 @@ fun InvoiceDetailScreen(
     vm: InvoiceViewModel = hiltViewModel()
 ) {
     val inv    by vm.selected.collectAsState()
+    // David's 77: the job's city is in no tax area -> Set tax rate
+    val taxLookup by vm.taxLookup.collectAsState()
+    taxLookup?.let { (city, state) ->
+        var rateText by remember(city) { mutableStateOf("") }
+        val busy by vm.taxBusy.collectAsState()
+        AlertDialog(onDismissRequest = { vm.dismissTaxLookup() }, title = { Text("Set tax rate") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (city.isBlank()) "This invoice has no city, so no tax area matches." else "$city${state?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""} is outside your tax areas.")
+                if (city.isNotBlank()) {
+                    OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } },
+            confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.setRateForCity(it, r) } } }, label = "Set tax rate",
+                enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, loading = busy)
+                else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // no city: pick an existing area, or a rate for this invoice only
+                    val areas by vm.taxAreas.collectAsState()
+                    LaunchedEffect(Unit) { vm.loadTaxAreas() }
+                    areas.forEach { a -> AppButton(onClick = { inv?.id?.let { vm.applyArea(it, a.name, a.rate, a.laborTaxable) }; vm.dismissTaxLookup() },
+                        label = "${a.name}  ${com.ultimatepro.ui.settings.fmtRate(a.rate)}%", modifier = Modifier.fillMaxWidth()) }
+                    OutlinedTextField(rateText, { rateText = it }, label = { Text("Or a rate for this invoice only (%)") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.applyArea(it, null, r, false) } }; vm.dismissTaxLookup() },
+                        label = "Use this rate", enabled = rateText.toDoubleOrNull()?.let { it in 0.0..100.0 } == true, modifier = Modifier.fillMaxWidth())
+                } },
+            dismissButton = { AppButton(onClick = { vm.dismissTaxLookup() }, label = "Cancel") })
+    }
     val msg    by vm.message.collectAsState()
     val picked by (pickerVm?.picked?.collectAsState() ?: remember { mutableStateOf(emptyMap<String, PickedEntry>()) })
     val authVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
@@ -363,6 +441,9 @@ fun InvoiceDetailScreen(
     LaunchedEffect(Unit) { pickerVm?.clearPicked() }
     LaunchedEffect(id) { vm.loadInv(id) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
+    // Card payments only with this company's own ScanPay account.
+    val detailPm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val cardReady by detailPm.cardReady.collectAsState()
     LaunchedEffect(picked) {
         if (picked.isNotEmpty()) {
             vm.addLineItems(id, picked.values)
@@ -418,7 +499,7 @@ fun InvoiceDetailScreen(
                     InfoRow(Icons.Default.Person, "Customer", i.customerName)
                     InfoRow(Icons.Default.Info, "Status", i.status.replaceFirstChar { it.uppercase() })
                     i.due_date?.let { InfoRow(Icons.Default.CalendarToday, "Due", formatDateOnly(it)) }
-                    if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.take(10) ?: "Yes")
+                    if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.let { com.ultimatepro.util.formatLocalInstant(it) } ?: "Yes")
                     i.payment_link?.let { InfoRow(Icons.Default.Link, "Payment Link", it) }
                 } }
                 // Services / Materials / Discounts / Others
@@ -468,16 +549,30 @@ fun InvoiceDetailScreen(
                     }
                 }
                 // Totals
+                // David's 77: Add tax on the invoice (inherited from the estimate, or set here)
+                item { CRMCard {
+                    SectionLabel("TAX")
+                    val taxOn = i.tax_enabled == true
+                    Text(if (taxOn) "${i.tax_area_name?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}% on materials${if (i.tax_labor == true) " and labor" else ""}"
+                         else if (i.tax_enabled == null && i.tax_total > 0) "Taxed by line" else "No tax on this invoice",
+                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (i.status !in listOf("paid", "void", "cancelled")) {
+                        Spacer(Modifier.height(8.dp))
+                        val busy by vm.taxBusy.collectAsState()
+                        if (taxOn) AppButton(onClick = { vm.removeTax(i.id) }, label = "Remove tax", loading = busy, modifier = Modifier.fillMaxWidth())
+                        else AppButton(onClick = { vm.addTax(i) }, label = "Add tax", loading = busy, modifier = Modifier.fillMaxWidth())
+                    }
+                } }
                 item { CRMCard {
                     SectionLabel("SUMMARY")
-                    listOf("Subtotal" to formatMoney(i.subtotal), "Tax" to formatMoney(i.tax_total)).forEach { (l,v) -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(l); Text(v) } }
+                    listOf("Subtotal" to formatMoney(i.subtotal), (if (i.tax_enabled == true && i.tax_area_name != null) "Tax, ${i.tax_area_name} ${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}%" else "Tax") to formatMoney(i.tax_total)).forEach { (l,v) -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(l); Text(v) } }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Total", fontWeight = FontWeight.Bold); Text(formatMoney(i.total), fontWeight = FontWeight.Bold, color = AppColors.Blue) }
                     if (i.deposit_paid > 0) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
                                 Text("Deposit paid", color = AppColors.Green)
-                                i.deposit_paid_at?.let { Text("Paid on ${it.take(10)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
+                                i.deposit_paid_at?.let { Text("Paid on ${com.ultimatepro.util.formatLocalInstant(it)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                             }
                             Text("-${formatMoney(i.deposit_paid)}", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
                         }
@@ -488,10 +583,24 @@ fun InvoiceDetailScreen(
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance Due", fontWeight = FontWeight.Bold); Text(formatMoney(i.balance_due), fontWeight = FontWeight.Bold, color = if (i.balance_due > 0) AppColors.Red else AppColors.Green) }
                 } }
+                // QA#62: payment history, same as web (GET /invoices/:id returns payments[]).
+                if (i.payments.isNotEmpty()) item { CRMCard {
+                    SectionLabel("PAYMENT HISTORY")
+                    i.payments.forEach { p ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text(p.method.replace("_", " ").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Medium)
+                                Text(com.ultimatepro.util.formatJobInstant(p.processed_at ?: p.created_at, null, "MMM d, yyyy"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(formatMoney(p.amount), color = AppColors.Green, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } }
                 // Notes
-                i.notes?.takeIf { it.isNotBlank() }?.let { notes ->
-                    item { CRMCard { SectionLabel("NOTES"); Text(notes, style = MaterialTheme.typography.bodyMedium) } }
-                }
+                // David's 80/81f: invoice notes editable at any time (signed and paid too), autosave + top toast, mic on top.
+                item { CRMCard { SectionLabel("NOTES")
+                    com.ultimatepro.ui.common.AutoSaveField("", i.notes.orEmpty(), { v -> vm.saveNotes(i.id, v) }, Modifier.fillMaxWidth(),
+                        toastLabel = "Notes", multiline = true, mic = true, placeholder = "Add notes…") } }
                 // Terms (P2.17 PART 2 — company default or per-document override)
                 i.terms?.takeIf { it.isNotBlank() }?.let { terms ->
                     item { CRMCard { SectionLabel("TERMS"); Text(terms, style = MaterialTheme.typography.bodyMedium) } }
@@ -528,7 +637,11 @@ fun InvoiceDetailScreen(
                     // P2.37: ScanPay payment link — available for ANY invoice with a
                     // balance due, regardless of signature state (David collects after
                     // approval too). Creates the ScanPay invoice + texts the pay link.
-                    if (i.status != "paid" && i.balance_due > 0 &&
+                    if (i.status != "paid" && i.balance_due > 0 && !cardReady &&
+                        com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self")) {
+                        Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (i.status != "paid" && i.balance_due > 0 && cardReady &&
                         com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self")) {
                         val spLoading by vm.scanPayLoading.collectAsState()
                         AppButton(
@@ -568,9 +681,9 @@ fun InvoiceDetailScreen(
                                     )
                                 }
                                 if (i.followup_stopped) {
-                                    TextButton(onClick = { showResumeDialog = true }) { Text("Resume") }
+                                    AppButton(onClick = { showResumeDialog = true }, label = "Resume")
                                 } else {
-                                    TextButton(onClick = { showStopDialog = true }) { Text("Stop") }
+                                    AppButton(onClick = { showStopDialog = true }, label = "Stop")
                                 }
                             }
                         }
@@ -579,8 +692,8 @@ fun InvoiceDetailScreen(
                                 onDismissRequest = { showStopDialog = false },
                                 title = { Text("Stop Follow-up Reminders") },
                                 text = { Text("No more automatic reminders will be sent for this invoice. You can resume them later.") },
-                                confirmButton = { TextButton(onClick = { vm.stopFollowup(i.id); showStopDialog = false }) { Text("Stop") } },
-                                dismissButton = { TextButton(onClick = { showStopDialog = false }) { Text("Cancel") } }
+                                confirmButton = { AppButton(onClick = { vm.stopFollowup(i.id); showStopDialog = false }, label = "Stop") },
+                                dismissButton = { AppButton(onClick = { showStopDialog = false }, label = "Cancel") }
                             )
                         }
                         if (showResumeDialog) {
@@ -588,8 +701,8 @@ fun InvoiceDetailScreen(
                                 onDismissRequest = { showResumeDialog = false },
                                 title = { Text("Resume Follow-up Reminders") },
                                 text = { Text("Automatic reminders will resume for this invoice and the count will be reset.") },
-                                confirmButton = { TextButton(onClick = { vm.resetFollowup(i.id); showResumeDialog = false }) { Text("Resume") } },
-                                dismissButton = { TextButton(onClick = { showResumeDialog = false }) { Text("Cancel") } }
+                                confirmButton = { AppButton(onClick = { vm.resetFollowup(i.id); showResumeDialog = false }, label = "Resume") },
+                                dismissButton = { AppButton(onClick = { showResumeDialog = false }, label = "Cancel") }
                             )
                         }
                     }
@@ -704,7 +817,7 @@ private fun SendLinkPickerDialog(
                 }
             ) { Text(if (loading) "Sending…" else "Send Link") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
@@ -820,7 +933,6 @@ fun PaymentScreen(
 ) {
     val inv    by vm.selected.collectAsState()
     val msg    by vm.message.collectAsState()
-    val qrUrl  by vm.qrUrl.collectAsState()
     val snack  = remember { SnackbarHostState() }
     var method      by remember { mutableStateOf("cash") }
     var notes       by remember { mutableStateOf("") }
@@ -829,22 +941,35 @@ fun PaymentScreen(
     var showLinkPicker by remember { mutableStateOf(false) } // P2.41 #4
     var showQr      by remember { mutableStateOf(false) }
     var amountText  by remember { mutableStateOf("") }
+    var collectedBy by remember { mutableStateOf("") }   // David's 90: Tech / Company, empty = server default
+    val pmVm: com.ultimatepro.ui.payments.PaymentMethodsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val pmList by pmVm.methods.collectAsState()
+    val payCardReady by pmVm.cardReady.collectAsState()
 
     LaunchedEffect(invoiceId) { vm.loadInv(invoiceId) }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.clearMsg() } }
-    LaunchedEffect(method) { if (method == "scanpay_qr") vm.loadQr(invoiceId) }
+    // QA#109: no legacy GET /invoices/:id/scanpay-qr here; it saved an unusable /pay/invoice URL
+    // and its result was never shown. The QR comes from POST /payments/scanpay-qr (Generate QR).
     // Pre-fill amount once invoice loads
     LaunchedEffect(inv) { if (amountText.isBlank() && inv != null) amountText = "%.2f".format(inv!!.balance_due) }
 
     data class PayMethod(val id: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color)
-    val methods = listOf(
+    // David's 91: only the methods the owner switched on (Settings, Payment Methods); the in-app
+    // card (ScanPay QR / link) shows unless "Card in the app" is off. Custom methods get a generic icon.
+    val known = mapOf(
+        "cash" to (Icons.Default.AttachMoney to Color(0xFF2e7d32)), "credit_card" to (Icons.Default.CreditCard to Color(0xFF1976D2)),
+        "check" to (Icons.Default.Description to Color(0xFF5D4037)), "ach" to (Icons.Default.AccountBalance to Color(0xFF00695C)),
+        "zelle" to (Icons.Default.PhoneAndroid to Color(0xFF6A1B9A)), "venmo" to (Icons.Default.PhoneAndroid to Color(0xFF1E88E5)),
+        "cashapp" to (Icons.Default.PhoneAndroid to Color(0xFF00C853)), "other" to (Icons.Default.MoreHoriz to Color(0xFF616161)),
+    )
+    val methods = (if (payCardReady && pmVm.inAppCardOn()) listOf(
         PayMethod("scanpay_qr",   "ScanPay QR",    Icons.Default.QrCode,       Color(0xFF16a34a)),
         PayMethod("scanpay_link", "ScanPay Link",  Icons.Default.Link,          Color(0xFF1565C0)),
-        PayMethod("cash",         "Cash",           Icons.Default.AttachMoney,  Color(0xFF2e7d32)),
-        PayMethod("credit_card",  "Credit Card",   Icons.Default.CreditCard,    Color(0xFF1976D2)),
-        PayMethod("check",        "Check",          Icons.Default.Description,  Color(0xFF5D4037)),
-        PayMethod("venmo",        "Venmo/CashApp",  Icons.Default.PhoneAndroid, Color(0xFF6A1B9A))
-    )
+    ) else emptyList()) + pmList.filter { it.enabled && it.key != "payment_link" }.map { m ->
+        val (ic, col) = known[m.key] ?: (Icons.Default.Payments to Color(0xFF616161))
+        PayMethod(m.key, m.label, ic, col)
+    }
+    LaunchedEffect(methods.map { it.id }) { if (methods.isNotEmpty() && methods.none { it.id == method }) method = (methods.firstOrNull { !it.id.startsWith("scanpay") } ?: methods.first()).id }
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
         Column {
@@ -881,6 +1006,8 @@ fun PaymentScreen(
             }
 
             Text("Select Payment Method", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (!payCardReady) Text(com.ultimatepro.ui.payments.NO_CARD_TEXT, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
 
             // Method grid (2 cols)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -904,6 +1031,7 @@ fun PaymentScreen(
 
             // Notes (only for non-scanpay methods)
             if (method !in listOf("scanpay_qr", "scanpay_link")) {
+                com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(10.dp))
             }
 
@@ -915,7 +1043,7 @@ fun PaymentScreen(
             when (method) {
                 "scanpay_qr" -> AppButton(
                     onClick = { vm.createScanPayQr(invoiceId, chargeAmount) },
-                    label = "Generate QR — ${formatMoney(chargeAmount)}",
+                    label = "Generate QR (${formatMoney(chargeAmount)})",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(52.dp),
                     enabled = !spLoading && chargeAmount > 0,
                     loading = spLoading,
@@ -930,7 +1058,7 @@ fun PaymentScreen(
                     leadingIcon = Icons.Default.Link
                 )
                 else -> AppButton(
-                    onClick = { paying = true; vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null },
+                    onClick = { paying = true; vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null }, collectedBy = collectedBy.ifBlank { null },
                         onNeedsConfirm = { paying = false; showOverpay = true },
                         onDone = { paying = false; onPaid(invoiceId) }) },
                     label = "Record Payment — ${formatMoney(chargeAmount)}",
@@ -949,13 +1077,13 @@ fun PaymentScreen(
                     title = { Text("Payment exceeds balance", fontWeight = FontWeight.Bold) },
                     text = { Text("This payment of ${formatMoney(chargeAmount)} exceeds the remaining balance of ${formatMoney(bal)} by ${formatMoney(chargeAmount - bal)}. Record it anyway?") },
                     confirmButton = {
-                        TextButton(onClick = {
+                        AppButton(onClick = {
                             showOverpay = false; paying = true
                             vm.recordPayment(invoiceId, method, chargeAmount, notes.ifBlank { null },
-                                confirmOverpayment = true, onDone = { paying = false; onPaid(invoiceId) })
-                        }) { Text("Record anyway", fontWeight = FontWeight.SemiBold) }
+                                confirmOverpayment = true, collectedBy = collectedBy.ifBlank { null }, onDone = { paying = false; onPaid(invoiceId) })
+                        }, label = "Record anyway")
                     },
-                    dismissButton = { TextButton(onClick = { showOverpay = false }) { Text("Cancel") } }
+                    dismissButton = { AppButton(onClick = { showOverpay = false }, label = "Cancel") }
                 )
             }
 
@@ -1077,9 +1205,7 @@ private fun ScanPayQrDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Cancel")
-                }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Cancel")
             }
         }
     }
@@ -1153,9 +1279,7 @@ private fun ScanPayLinkDialog(
                     Text("Waiting for customer to pay…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Close")
-                }
+                AppButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), label = "Close")
             }
         }
     }

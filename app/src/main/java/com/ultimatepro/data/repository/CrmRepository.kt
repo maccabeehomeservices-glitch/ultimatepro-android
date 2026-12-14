@@ -127,7 +127,7 @@ class CrmRepository @Inject constructor(
     // Resolved per-section permission levels from /me (live refresh, e.g. Option B).
     suspend fun getMyPermissions(): Map<String, String> =
         when (val r = call { api.getMe() }) {
-            is Result.Success -> { @Suppress("UNCHECKED_CAST") ((r.data["permissions_resolved"] as? Map<String, String>) ?: emptyMap()) }
+            is Result.Success -> com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>, r.data["toggles_resolved"] as? Map<*, *>)
             is Result.Error   -> emptyMap()
         }
 
@@ -149,7 +149,7 @@ class CrmRepository @Inject constructor(
             r.token, r.refresh_token,
             gson.toJson(r.user), gson.toJson(r.company),
             r.user.role, r.user.company_id, r.user.id,
-            gson.toJson(r.permissions_resolved ?: emptyMap<String, String>())
+            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved, r.toggles_resolved))
         )
     }
 
@@ -226,16 +226,44 @@ class CrmRepository @Inject constructor(
     suspend fun updateCustomField(id: String, data: Map<String, Any?>) = call { api.updateCustomField(id, data) }
     suspend fun deleteCustomField(id: String) = call { api.deleteCustomField(id) }
     suspend fun getJobyRules()                          = call { api.getJobyRules() }
+    // QA#57
+    suspend fun getTaxSettings(): Result<com.ultimatepro.ui.settings.TaxSettings> = when (val r = call { api.getTaxSettings() }) {
+        is Result.Success -> Result.Success(com.ultimatepro.ui.settings.TaxSettings.fromMap(r.data))
+        is Result.Error -> r
+    }
+    suspend fun updateTaxSettings(t: com.ultimatepro.ui.settings.TaxSettings): Result<com.ultimatepro.ui.settings.TaxSettings> = when (val r = call { api.updateTaxSettings(t.toMap()) }) {
+        is Result.Success -> Result.Success(com.ultimatepro.ui.settings.TaxSettings.fromMap(r.data))
+        is Result.Error -> r
+    }
     suspend fun updateJobyRule(id: String, data: Map<String, Any?>) = call { api.updateJobyRule(id, data) }
+    suspend fun createJobyRule(data: Map<String, Any?>) = call { api.createJobyRule(data) }   // QA#22
+    suspend fun deleteJobyRule(id: String) = call { api.deleteJobyRule(id) }   // QA#22
 
     // ── Users ─────────────────────────────────────────────────────────────
 
-    suspend fun getUsers()                                           = call { api.getUsers() }
+    suspend fun getUsers(includeOffTeam: Boolean = false)            = call { api.getUsers(if (includeOffTeam) true else null) }
+    suspend fun updateMyDetails(first: String, last: String, phone: String) =
+        call { api.updateMe(mapOf("first_name" to first, "last_name" to last.ifBlank { null }, "phone" to phone)) }
+    suspend fun getMe()                                              = call { api.getMe() }
+    suspend fun getTaxArea(city: String, state: String?)             = call { api.getTaxArea(city, state) }
+    suspend fun quickTaxArea(city: String, state: String?, rate: Double) = call { api.quickTaxArea(mapOf("city" to city, "state" to state, "rate" to rate)) }
+    suspend fun setEstimateTax(id: String, body: Map<String, Any?>)  = call { api.setEstimateTax(id, body) }
+    suspend fun setInvoiceTax(id: String, body: Map<String, Any?>)   = call { api.setInvoiceTax(id, body) }
+    suspend fun getNotificationPrefs()                               = call { api.getNotificationPrefs() }
+    suspend fun deleteNotification(id: String)                       = call { api.deleteNotification(id) }
+    suspend fun setNotificationPref(key: String, on: Boolean)        = call { api.updateNotificationPrefs(mapOf(key to on)) }
+    suspend fun setOnTeam(onTeam: Boolean)                           = call { api.setMyTeam(mapOf("on_team" to onTeam)) }
     suspend fun getTechnicians()                                     = call { api.getTechnicians() }
     suspend fun createUser(data: Map<String, Any?>)                 = call { api.createUser(data) }
     suspend fun updateUser(id: String, data: Map<String, Any?>)     = call { api.updateUser(id, data) }
     suspend fun deleteUser(id: String)                              = call { api.deleteUser(id) }
     suspend fun reactivateUser(id: String)                          = call { api.reactivateUser(id) }
+    suspend fun resendInvite(id: String)                            = call { api.resendInvite(id) }
+    suspend fun createCustomRole(data: Map<String, Any?>)           = call { api.createCustomRole(data) }
+    suspend fun deleteCustomRole(id: String)                        = call { api.deleteCustomRole(id) }
+    suspend fun resendJobLink(jobId: String)                        = call { api.resendJobLink(jobId) }
+    suspend fun revokeJobLink(jobId: String)                        = call { api.revokeJobLink(jobId) }
+    suspend fun getJobEvents(jobId: String)                         = call { api.getJobEvents(jobId) }
 
     // ── Customers ─────────────────────────────────────────────────────────
 
@@ -455,6 +483,8 @@ class CrmRepository @Inject constructor(
     suspend fun approveEstimate(id: String, signatureUrl: String?, signerName: String?) =
         call { api.approveEstimate(id, mapOf("signature_url" to signatureUrl, "signer_name" to signerName)) }
     suspend fun convertEstimateToInvoice(id: String)                = call { api.convertEstimateToInvoice(id) }
+    suspend fun convertEstimateToInvoiceWith(id: String, mode: String, invoiceId: String) = call { api.convertEstimateToInvoiceWith(id, mapOf("mode" to mode, "invoice_id" to invoiceId)) }
+    suspend fun getConvertOptions(id: String)                       = call { api.getConvertOptions(id) }
     suspend fun addEstimatePhoto(id: String, url: String, photoType: String = "before") =
         call { api.addEstimatePhoto(id, mapOf("url" to url, "photo_type" to photoType)) }
     suspend fun getEstimateTiers(id: String)                        = call { api.getEstimateTiers(id) }
@@ -465,8 +495,40 @@ class CrmRepository @Inject constructor(
     suspend fun deleteEstimate(id: String)                          = call { api.deleteEstimate(id) }
     suspend fun updateDepositSettings(id: String, depositRequired: Boolean, depositAmount: Double, depositType: String) =
         call { api.updateDepositSettings(id, mapOf("deposit_required" to depositRequired, "deposit_amount" to depositAmount, "deposit_type" to depositType)) }
-    suspend fun collectDeposit(id: String, amountCollected: Double, paymentMethod: String) =
-        call { api.collectDeposit(id, mapOf("amount_collected" to amountCollected, "payment_method" to paymentMethod)) }
+    suspend fun collectDeposit(id: String, amountCollected: Double, paymentMethod: String, collectedBy: String? = null) =
+        call { api.collectDeposit(id, buildMap { put("amount_collected", amountCollected); put("payment_method", paymentMethod)
+            if (!collectedBy.isNullOrBlank()) put("collected_by", collectedBy) }) }
+
+    // Batch 1 (David's 84-94)
+    private var paymentMethodsCache: List<Map<String, Any?>>? = null
+    private var cardReadyCache: Boolean? = null
+    /** This company has its own card (ScanPay) account; card buttons stay hidden without it. */
+    suspend fun getCardReady(force: Boolean = false): Boolean { if (force || cardReadyCache == null) getPaymentMethods(true); return cardReadyCache == true }
+    suspend fun getPaymentMethods(force: Boolean = false): List<Map<String, Any?>> {
+        if (!force) paymentMethodsCache?.let { return it }
+        val r = call { api.getPaymentMethods() }
+        @Suppress("UNCHECKED_CAST")
+        val list = (r as? Result.Success)?.data?.get("methods") as? List<Map<String, Any?>>
+        (r as? Result.Success)?.data?.let { cardReadyCache = it["card_ready"] == true }
+        if (list != null) paymentMethodsCache = list
+        return list ?: paymentMethodsCache ?: emptyList()
+    }
+    suspend fun putPaymentMethods(methods: List<Map<String, Any?>>) = call { api.putPaymentMethods(mapOf("methods" to methods)) }.also { paymentMethodsCache = null }
+    suspend fun getPaymentAccount()                      = call { api.getPaymentAccount() }
+    suspend fun putPaymentAccount(body: Map<String, Any?>) = call { api.putPaymentAccount(body) }.also { cardReadyCache = null; paymentMethodsCache = null }
+    suspend fun deletePaymentAccount()                   = call { api.deletePaymentAccount() }.also { cardReadyCache = null; paymentMethodsCache = null }
+    suspend fun getAutoDispatch()                        = call { api.getAutoDispatch() }
+    suspend fun putAutoDispatch(body: Map<String, Any?>) = call { api.putAutoDispatch(body) }
+    suspend fun stopDispatch(jobId: String)              = call { api.stopDispatch(jobId) }
+    suspend fun startDispatch(jobId: String)             = call { api.startDispatch(jobId) }
+    suspend fun getMyOffers()                            = call { api.getMyOffers() }
+    suspend fun respondOffer(offerId: String, action: String) = call { api.respondOffer(offerId, mapOf("action" to action)) }
+    suspend fun getClosing(jobId: String)                = call { api.getClosing(jobId) }
+    suspend fun closingAction(jobId: String, action: String, body: Map<String, Any?> = emptyMap()) = call { api.closingAction(jobId, action, body) }
+    suspend fun setJobPaid(jobId: String, paid: Boolean) = call { api.setJobPaid(jobId, mapOf("paid" to paid)) }
+    suspend fun getUnpaid()                              = call { api.getUnpaid() }
+    suspend fun patchEstimateNotes(id: String, notes: String) = call { api.patchEstimateNotes(id, mapOf("notes" to notes)) } is Result.Success
+    suspend fun patchInvoiceNotes(id: String, notes: String)  = call { api.patchInvoiceNotes(id, mapOf("notes" to notes)) } is Result.Success
     // P2.38: estimate deposit via ScanPay.
     suspend fun createDepositScanPayQr(id: String)                  = call { api.createDepositScanPayQr(id) }
     suspend fun createDepositScanPayLink(id: String, method: String = "sms") =
@@ -484,9 +546,10 @@ class CrmRepository @Inject constructor(
         call { api.sendInvoice(id, mapOf("send_sms" to sendSms, "send_email" to sendEmail, "emails" to emails, "phones" to phones)) }
     suspend fun signInvoice(id: String, signature: String) =
         call { api.signInvoice(id, mapOf("signature" to signature)) }
-    suspend fun recordInvoicePayment(id: String, method: String, amount: Double?, notes: String? = null, confirmOverpayment: Boolean = false) =
+    suspend fun recordInvoicePayment(id: String, method: String, amount: Double?, notes: String? = null, confirmOverpayment: Boolean = false, collectedBy: String? = null) =
         call { api.recordInvoicePayment(id, buildMap {
             put("method", method); if (amount != null) put("amount", amount); if (notes != null) put("notes", notes)
+            if (!collectedBy.isNullOrBlank()) put("collected_by", collectedBy)   // David's 90
             if (confirmOverpayment) put("confirm_overpayment", true)   // P2.27 #3
         }) }
     suspend fun sendInvoiceReceipt(id: String, sendSms: Boolean = true, sendEmail: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList(), sendReviewRequest: Boolean = false) =
@@ -498,8 +561,8 @@ class CrmRepository @Inject constructor(
 
     // ── Payments ─────────────────────────────────────────────────────────
 
-    suspend fun getPayments(invoiceId: String? = null, customerId: String? = null, status: String? = null, page: Int = 1) =
-        call { api.getPayments(invoiceId, customerId, status, page) }
+    suspend fun getPayments(invoiceId: String? = null, customerId: String? = null, status: String? = null, page: Int = 1, from: String? = null, to: String? = null) =
+        call { api.getPayments(invoiceId, customerId, status, page, from, to) }
     suspend fun recordPayment(data: Map<String, Any?>)              = call { api.recordPayment(data) }
     // P2.5: scanpayCharge removed — phantom (no backend payments/scanpay/charge route, no caller).
     suspend fun createScanPayQr(invoiceId: String, amount: Double)  =
@@ -638,6 +701,7 @@ class CrmRepository @Inject constructor(
     suspend fun inviteConnection(body: Map<String, Any?>)          = call { api.inviteConnection(body) }
     suspend fun respondConnection(id: String, action: String)      = call { api.respondConnection(id, mapOf("action" to action)) }
     suspend fun pauseConnection(id: String)                        = call { api.pauseConnection(id) }
+    suspend fun setPartnerPermissions(id: String, body: Map<String, Boolean>) = call { api.setPartnerPermissions(id, body) }   // QA#41
     suspend fun proposeAgreement(body: Map<String, Any?>)          = call { api.proposeAgreement(body) }
     suspend fun getAgreements(connectionId: String)                = call { api.getAgreements(connectionId) }
     suspend fun respondAgreement(id: String, body: Map<String, Any?>) = call { api.respondAgreement(id, body) }
@@ -773,7 +837,8 @@ class CrmRepository @Inject constructor(
     @Suppress("UNCHECKED_CAST")
     private fun mapToReviewPlatform(m: Map<String, Any>) = ReviewPlatform(
         id        = m["id"] as? String ?: "",
-        name      = m["name"] as? String ?: "",
+        // QA#87: GET returns the column platform_name (POST/PUT take name); was always blank
+        name      = (m["name"] ?: m["platform_name"]) as? String ?: "",
         url       = m["url"] as? String ?: "",
         isDefault = m["is_default"] as? Boolean ?: false,
         isActive  = m["is_active"] as? Boolean ?: true,
@@ -1240,6 +1305,9 @@ class CrmRepository @Inject constructor(
             is Result.Success -> Result.Success(r.data.messages)
             is Result.Error   -> Result.Error(r.message)
         }
+    /** QA#80: the thread endpoint also returns the conversation (name, phone). */
+    suspend fun getConversationThread(conversationId: String): Result<ThreadResponse> =
+        call { api.getConversationMessages(conversationId) }
     suspend fun sendSmsReply(conversationId: String, message: String): Result<SmsMessage> =
         call { api.sendSmsReply(conversationId, mapOf("message" to message)) }
     suspend fun getCustomerMessages(customerId: String): Result<List<SmsMessage>> = call { api.getCustomerMessages(customerId) }
@@ -1266,6 +1334,7 @@ class CrmRepository @Inject constructor(
         call { api.executeImport(request) }
 
     // ── Report CSV Export ─────────────────────────────────────────────────────
+    suspend fun exportTimesheetCsv(start: String, end: String, userId: String? = null) = call { api.exportTimesheetCsv(start, end, userId) }
     suspend fun exportRevenueCsv(from: String? = null, to: String? = null) = call { api.exportRevenueCsv(from, to) }
     suspend fun exportJobsCsv(from: String? = null, to: String? = null)    = call { api.exportJobsCsv(from, to) }
     suspend fun exportEarningsCsv(from: String? = null, to: String? = null) = call { api.exportEarningsCsv(from, to) }

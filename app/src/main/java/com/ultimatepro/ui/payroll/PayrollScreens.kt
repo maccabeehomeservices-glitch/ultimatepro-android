@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.payroll
 
+import com.ultimatepro.ui.common.AppButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -74,7 +75,8 @@ data class TechPaySummary(
     val pending_deductions: Double = 0.0,
     val balance_owed: Double = 0.0,
     val is_roster: Boolean = false,   // P2.27: actor type for the new /reports/{actor} drill routing
-    val is_source: Boolean = false
+    val is_source: Boolean = false,
+    val salary_amount: Double = 0.0,  // David's 93: salary included in this period
 ) {
     val fullName get() = "$first_name $last_name".trim()
     val initials get() = "${first_name.take(1)}${last_name.take(1)}".uppercase()
@@ -162,7 +164,10 @@ data class PayrollState(
     val customFrom: String = "",
     val customTo: String = "",
     val error: String? = null,
-    val message: String? = null
+    val message: String? = null,
+    // David's 92: all-time unpaid balance per person (any date) + who may mark jobs paid.
+    val unpaid: Map<String, Double> = emptyMap(),
+    val canPayOut: Boolean = false,
 )
 
 @HiltViewModel
@@ -178,6 +183,28 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             val techsResult = repo.getTechnicians()
             _state.update { it.copy(techs = (techsResult as? Result.Success)?.data ?: emptyList()) }
             loadSummary("month")   // P2.20: match web Payroll month-to-date default
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+            _state.update { it.copy(canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
+                com.ultimatepro.domain.model.canDo(perms, "approve_payout")) }
+            loadUnpaid()
+        }
+    }
+
+    // David's 92: GET /payroll/unpaid -> [{id, is_roster, name, unpaid_jobs, unpaid_balance}]
+    fun loadUnpaid() {
+        viewModelScope.launch {
+            val r = repo.getUnpaid()
+            if (r is Result.Success) _state.update { it.copy(unpaid = r.data.associate { u -> u["id"].toString() to numD(u["unpaid_balance"]) }) }
+        }
+    }
+
+    // David's 92: per-job Paid / Unpaid (POST /payroll/earnings/job/:jobId/paid).
+    fun setJobPaid(jobId: String, paid: Boolean, after: () -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.setJobPaid(jobId, paid)) {
+                is Result.Success -> { loadUnpaid(); after() }
+                is Result.Error -> _state.update { it.copy(error = r.message) }
+            }
         }
     }
 
@@ -236,6 +263,15 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     // /reports/{actor} endpoints that web + the report PDFs use — same reference columns
     // (payment-method split, parts, fees, tip, balance) and the same numbers, replacing the
     // old payroll/tech-report path that diverged from web (P2.27 KEY FINDING).
+    /** QA#88: DELETE /payroll/bonuses/:id or /payroll/deductions/:id (unpaid / unapplied only). */
+    fun deletePayrollEntry(kind: String, entryId: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val r = if (kind == "bonuses") repo.deleteBonus(entryId) else repo.deleteDeduction(entryId)
+            if (r is Result.Error) _state.update { it.copy(error = r.message) }
+            onDone()
+        }
+    }
+
     fun loadActorReport(actorType: String, id: String, period: String, from: String = "", to: String = "") {
         viewModelScope.launch {
             _state.update { it.copy(actorReportLoading = true, selectedActorReport = emptyMap()) }
@@ -338,7 +374,8 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         pending_deductions = numD(m["pending_deductions"]),
         balance_owed   = numD(m["balance_owed"]),
         is_roster      = m["is_roster"] as? Boolean ?: false,
-        is_source      = m["is_source"] as? Boolean ?: false
+        is_source      = m["is_source"] as? Boolean ?: false,
+        salary_amount  = numD(m["salary_amount"])
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -404,10 +441,7 @@ fun PayrollScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
                     // Period selector
-                    TextButton(onClick = { showPeriod = true }) {
-                        Text(periodLabel(period), color = AppColors.Blue)
-                        Icon(Icons.Default.ArrowDropDown, null, tint = AppColors.Blue)
-                    }
+                    AppButton(onClick = { showPeriod = true }, label = periodLabel(period), leadingIcon = Icons.Default.ArrowDropDown)   // David's 73
                     if (com.ultimatepro.domain.model.canUi(role, perms, "accounting_earnings", "full"))
                         IconButton(onClick = { showMarkPaid = true }) { Icon(Icons.Default.Paid, "Mark range paid", tint = AppColors.Green) }
                     IconButton(onClick = { vm.loadSummary(period) }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
@@ -455,11 +489,9 @@ fun PayrollScreen(
             title = { Text("Mark range paid?", fontWeight = FontWeight.Bold) },
             text = { Text("Mark all earnings in ${periodLabel(period)} as paid? This records that the team was paid for this range and lowers balance owed. Earnings can still recompute if a payment or refund lands later.") },
             confirmButton = {
-                TextButton(onClick = { showMarkPaid = false; vm.markRangePaid() }) {
-                    Text("Mark Paid", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
-                }
+                AppButton(onClick = { showMarkPaid = false; vm.markRangePaid() }, label = "Mark Paid", labelColor = AppColors.Green)
             },
-            dismissButton = { TextButton(onClick = { showMarkPaid = false }) { Text("Cancel") } }
+            dismissButton = { AppButton(onClick = { showMarkPaid = false }, label = "Cancel") }
         )
     }
 
@@ -576,6 +608,10 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
                         color = if (tech.balance_owed > 0) AppColors.Green else AppColors.Slate)
                     Text("balance owed", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    vm.state.collectAsState().value.unpaid[tech.id]?.let { u ->
+                        Text("All time unpaid ${formatMoney(u)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (tech.salary_amount > 0) Text("incl. salary ${formatMoney(tech.salary_amount)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -843,6 +879,20 @@ fun ActorReportScreen(
     var period   by remember { mutableStateOf("month") }   // match Overview month-to-date default
 
     LaunchedEffect(actorType, id) { vm.loadActorReport(actorType, id, period) }
+    // QA#88: delete confirm for a bonus / deduction
+    var toDelete by remember { mutableStateOf<Pair<String, Map<String, Any?>>?>(null) }
+    toDelete?.let { (kind, row) ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text(if (kind == "bonuses") "Delete bonus?" else "Delete deduction?") },
+            text = { Text("${row["reason"] ?: "This entry"} (${formatMoney(numD(row["amount"]))}) will be removed. This cannot be undone.") },
+            confirmButton = { AppButton(onClick = {
+                toDelete = null
+                vm.deletePayrollEntry(kind, row["id"].toString()) { vm.loadActorReport(actorType, id, period) }
+            }, label = "Delete", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { toDelete = null }, label = "Cancel") },
+        )
+    }
 
     // Timesheet hours only apply to USER technicians (roster/source have none).
     LaunchedEffect(actorType, id, period) {
@@ -1048,7 +1098,8 @@ fun ActorReportScreen(
             if (jobs.isEmpty()) {
                 item { EmptyView("No completed jobs in this period", Icons.Default.Work) }
             } else {
-                items(jobs) { j -> if (isSource) ActorJobRow(j, true) else TechBalanceRow(j) }
+                items(jobs) { j -> if (isSource) ActorJobRow(j, true) else TechBalanceRow(j,
+                    onTogglePaid = if (state.canPayOut) { paid -> vm.setJobPaid(j["job_id"].toString(), paid) { vm.loadActorReport(actorType, id, period) } } else null) }
             }
             // ── Bottom TOTAL + REPORT BALANCE (settlement) — Tech Balance Sheet only ──
             if (!isSource) item {
@@ -1088,12 +1139,16 @@ fun ActorReportScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(b["reason"]?.toString() ?: "", fontWeight = FontWeight.Medium)
-                                b["created_at"]?.toString()?.take(10)?.let {
+                                b["created_at"]?.toString()?.let { com.ultimatepro.util.formatLocalInstant(it, "yyyy-MM-dd") }?.let {
                                     Text(fmtReportDate(it), style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Text("+${formatMoney(numD(b["amount"]))}", fontWeight = FontWeight.Bold, color = AppColors.Green)
+                            // QA#88: delete an unpaid bonus (server refuses paid ones), same as web
+                            if (b["paid"] != true && b["id"] != null) IconButton(onClick = { toDelete = "bonuses" to b }) {
+                                Icon(Icons.Default.Delete, "Delete bonus", tint = AppColors.Red)
+                            }
                         }
                     }
                 }
@@ -1114,6 +1169,9 @@ fun ActorReportScreen(
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text("-${formatMoney(numD(d["amount"]))}", fontWeight = FontWeight.Bold, color = AppColors.Red)
+                            if (d["applied"] != true && d["id"] != null) IconButton(onClick = { toDelete = "deductions" to d }) {
+                                Icon(Icons.Default.Delete, "Delete deduction", tint = AppColors.Red)
+                            }
                         }
                     }
                 }
@@ -1149,10 +1207,11 @@ private fun LabeledLines(label: String, lines: List<String>) {
 // Balance headline, then Payment ("Method (Collector) $amt", one line per payment) / Parts &
 // Fees / Tech Profit (Cut + Rate or Hours) — content parity with the report PDF + web.
 @Composable
-private fun TechBalanceRow(j: Map<String, Any?>) {
+private fun TechBalanceRow(j: Map<String, Any?>, onTogglePaid: ((Boolean) -> Unit)? = null) {
     val bal = numD(j["balance"])
     val hours = numD(j["hours"]); val rate = numD(j["hourly_rate"]); val pct = numD(j["commission_pct"])
-    val techParts = numD(j["tech_parts"]); val coParts = numD(j["company_parts"]); val fees = numD(j["fees"])
+    // David's 85: the parts and card fees the split really took off.
+    val techParts = numD(j["parts_tech"] ?: j["tech_parts"]); val coParts = numD(j["parts_company"] ?: j["company_parts"]); val fees = numD(j["fees"])
     @Suppress("UNCHECKED_CAST")
     val payments = (j["payments"] as? List<Map<String, Any?>>) ?: emptyList()
 
@@ -1202,9 +1261,20 @@ private fun TechBalanceRow(j: Map<String, Any?>) {
             val tp = buildList {
                 add("Cut: ${formatMoney(numD(j["tech_profit"]))}")
                 if (hours > 0 && rate > 0) add("Hours: ${if (hours % 1.0 == 0.0) hours.toInt().toString() else String.format("%.1f", hours)} @ ${formatMoney(rate)}/hr")
-                if (pct > 0) add("Rate: ${pct.toInt()}%")
+                // David's 88: the rate the job used; an override is marked (the profile rate is unchanged).
+                if (pct > 0) add("Rate: ${pct.toInt()}%" + if (j["overridden"] == true) " (overridden)" else "")
+                if (numD(j["parts_tech"]) > 0) add("Parts back: ${formatMoney(numD(j["parts_tech"]))}")
+                if (!(hours > 0 && rate > 0) && !(pct > 0)) add("Rate: —")
             }
             LabeledLines("Tech Profit", tp)
+            // David's 92: paid / unpaid per job
+            val paid = j["paid"] == true
+            val paidLabel = if (paid) { if (numD(j["net_payout"]) != numD(j["paid_amount"] ?: j["net_payout"])) "Paid, more owed" else "✓ Paid" } else "Unpaid"
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Paid", Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onTogglePaid != null) AppButton(onClick = { onTogglePaid(!paid) }, label = paidLabel, labelColor = if (paid) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant)
+                else Text(if (paid) "Paid" else "Unpaid", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -1353,16 +1423,12 @@ private fun AddAmountDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            AppButton(onClick = {
                     val amt = amount.toDoubleOrNull()
                     if (amt != null && amt > 0 && reason.isNotBlank()) onConfirm(amt, reason)
-                },
-                enabled = amount.toDoubleOrNull()?.let { it > 0 } == true && reason.isNotBlank(),
-                colors = ButtonDefaults.textButtonColors(contentColor = confirmColor)
-            ) { Text(confirmLabel, fontWeight = FontWeight.Bold) }
+                }, enabled = amount.toDoubleOrNull()?.let { it > 0 } == true && reason.isNotBlank(), label = confirmLabel, labelColor = confirmColor)
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
     )
 }
 
