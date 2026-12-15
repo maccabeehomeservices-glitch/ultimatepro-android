@@ -109,7 +109,14 @@ fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: S
     var listening by remember { mutableStateOf(false) }
     var partial by remember { mutableStateOf("") }
     var level by remember { mutableStateOf(0f) }
+    // David's mic fix (2026-12-15): one tap = one recording. The phone's recognizer ends at every
+    // pause, so while our bar is up we start it again at once and keep what was heard; everything
+    // goes into the field as ONE piece when he taps stop (so a note "on top" reads in order).
+    var wanted by remember { mutableStateOf(false) }
+    var heard by remember { mutableStateOf("") }
+    var quietTries by remember { mutableStateOf(0) }
     val sendText by rememberUpdatedState(onText)
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val recognizer = remember { android.speech.SpeechRecognizer.createSpeechRecognizer(ctx) }
     val intent = remember {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -122,53 +129,75 @@ fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: S
             }
         }
     }
+    fun listenAgain() {
+        partial = ""; level = 0f
+        runCatching { recognizer.cancel(); recognizer.startListening(intent); listening = true }
+            .onFailure { listening = false; wanted = false }
+    }
+    fun finish() {
+        listening = false; wanted = false; partial = ""; quietTries = 0
+        val all = heard.trim(); heard = ""
+        if (all.isNotBlank()) sendText(all)
+    }
     DisposableEffect(recognizer) {
         recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { quietTries = 0 }
             override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
-                listening = false; partial = ""
-                if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                val quiet = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                // A pause: keep going (about a minute of silence ends it so the mic is never left on).
+                if (wanted && quiet && quietTries < 8) { quietTries++; partial = ""; main.postDelayed({ if (wanted) listenAgain() }, 150); return }
+                if (quiet && heard.isBlank())
                     android.widget.Toast.makeText(ctx, "Didn't catch that. Tap the mic and try again.", android.widget.Toast.LENGTH_SHORT).show()
                 else if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
                     android.widget.Toast.makeText(ctx, "Allow the microphone to speak.", android.widget.Toast.LENGTH_SHORT).show()
+                finish()
             }
             override fun onResults(results: android.os.Bundle?) {
-                listening = false; partial = ""
-                val words = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!words.isNullOrBlank()) sendText(words.trim())
+                val words = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                if (!words.isNullOrBlank()) heard = if (heard.isBlank()) words else "${heard.trim()} $words"
+                partial = ""
+                if (wanted) main.postDelayed({ if (wanted) listenAgain() }, 150) else finish()
             }
             override fun onPartialResults(partialResults: android.os.Bundle?) {
                 partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { if (it.isNotBlank()) partial = it }
             }
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
-        onDispose { runCatching { recognizer.destroy() } }
+        onDispose {
+            // Leaving the screen while listening keeps what was already heard.
+            wanted = false; main.removeCallbacksAndMessages(null)
+            val all = heard.trim(); heard = ""
+            if (all.isNotBlank()) sendText(all)
+            runCatching { recognizer.destroy() }
+        }
     }
-    fun begin() {
-        partial = ""; level = 0f
-        runCatching { recognizer.cancel(); recognizer.startListening(intent); listening = true }
-            .onFailure { listening = false }
-    }
+    fun begin() { heard = ""; quietTries = 0; wanted = true; listenAgain() }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) begin() else android.widget.Toast.makeText(ctx, "Allow the microphone to speak.", android.widget.Toast.LENGTH_SHORT).show()
     }
     fun tap() {
-        if (listening) { runCatching { recognizer.stopListening() }; return }
+        if (wanted || listening) {
+            // Stop: the recognizer hands over its last words (onResults), then finish() puts it all in.
+            wanted = false; main.removeCallbacksAndMessages(null)
+            if (listening) runCatching { recognizer.stopListening() } else finish()
+            return
+        }
         val granted = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (granted) begin() else askMic.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     LaunchedEffect(Unit) { if (autoStart) tap() }
+    val showBar = wanted || listening
     Box(modifier) {
-        AppButton(onClick = { tap() }, label = "", leadingIcon = if (listening) Icons.Default.Stop else Icons.Default.Mic)
-        if (listening) {
+        AppButton(onClick = { tap() }, label = "", leadingIcon = if (showBar) Icons.Default.Stop else Icons.Default.Mic)
+        if (showBar) {
             androidx.compose.ui.window.Popup(popupPositionProvider = remember { MicBarPosition() },
                 properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
-                ListeningBar(partial = partial, level = level, onStop = { tap() })
+                ListeningBar(partial = listOf(heard, partial).filter { it.isNotBlank() }.joinToString(" ").takeLast(160), level = level, onStop = { tap() })
             }
         }
     }
