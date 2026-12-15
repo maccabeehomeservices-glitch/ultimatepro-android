@@ -887,6 +887,12 @@ fun PricebookManageScreen(
     var showItemForm by remember { mutableStateOf(false) }
     var editItem     by remember { mutableStateOf<PricebookItem?>(null) }
     var search       by remember { mutableStateOf("") }
+    // David 2026-12-15: every tech can add items; edit/delete only with "Can edit price book" (= full).
+    val authVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val perms by authVm.permissions.collectAsState()
+    val role by authVm.role.collectAsState()
+    val canEditBook = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "full")
+    val canAddItem = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "edit_self")
 
     LaunchedEffect(Unit) { vm.load() }
 
@@ -906,7 +912,7 @@ fun PricebookManageScreen(
             }
         },
         floatingActionButton = {
-            AppButton(
+            if (canAddItem) AppButton(
                 onClick = { editItem = null; showItemForm = true },
                 label = "New Item",
                 leadingIcon = Icons.Default.Add
@@ -933,6 +939,7 @@ fun PricebookManageScreen(
                     items(filtered, key = { it.id }) { item ->
                         ManageItemRow(
                             item = item,
+                            canEdit = canEditBook,
                             onEdit = { editItem = item; showItemForm = true },
                             onDelete = { vm.deleteItem(item.id) { vm.load() } }
                         )
@@ -958,6 +965,7 @@ fun PricebookManageScreen(
 @Composable
 private fun ManageItemRow(
     item: PricebookItem,
+    canEdit: Boolean = false,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -979,8 +987,10 @@ private fun ManageItemRow(
                         if (item.item_type == "material") AppColors.Green else AppColors.Blue, small = true)
                 }
             }
-            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null, tint = AppColors.Blue) }
-            IconButton(onClick = { showConfirm = true }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+            if (canEdit) {
+                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null, tint = AppColors.Blue) }
+                IconButton(onClick = { showConfirm = true }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+            }
         }
     }
     if (showConfirm) {
@@ -1323,6 +1333,12 @@ fun PricebookCategoryItemsScreen(
     var showEditCat   by remember { mutableStateOf(false) }
     var showDeleteCat by remember { mutableStateOf(false) }
     var search        by remember { mutableStateOf("") }
+    // David 2026-12-15: every tech can add items; edit/delete only with "Can edit price book" (= full).
+    val authVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val perms by authVm.permissions.collectAsState()
+    val role by authVm.role.collectAsState()
+    val canEditBook = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "full")
+    val canAddItem = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "edit_self")
 
     LaunchedEffect(categoryId) { vm.loadForCategory(categoryId) }
     LaunchedEffect(error) { error?.let { if (!showItemForm && !showEditCat) { snack.showSnackbar(it); vm.clearError() } } }
@@ -1335,11 +1351,13 @@ fun PricebookCategoryItemsScreen(
                     title = { Text(category?.name ?: "Items", fontWeight = FontWeight.Bold) },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                     actions = {
-                        IconButton(onClick = { showEditCat = true }) {
-                            Icon(Icons.Default.Edit, null)
-                        }
-                        IconButton(onClick = { showDeleteCat = true }) {
-                            Icon(Icons.Default.Delete, null, tint = AppColors.Red)
+                        if (canEditBook) {
+                            IconButton(onClick = { showEditCat = true }) {
+                                Icon(Icons.Default.Edit, null)
+                            }
+                            IconButton(onClick = { showDeleteCat = true }) {
+                                Icon(Icons.Default.Delete, null, tint = AppColors.Red)
+                            }
                         }
                     }
                 )
@@ -1347,7 +1365,7 @@ fun PricebookCategoryItemsScreen(
             }
         },
         floatingActionButton = {
-            AppButton(
+            if (canAddItem) AppButton(
                 onClick = { editItem = null; showItemForm = true },
                 label   = "Add Item",
                 leadingIcon = Icons.Default.Add
@@ -1386,6 +1404,7 @@ fun PricebookCategoryItemsScreen(
                     items(sorted, key = { it.id }) { item ->
                         ManageItemRow(
                             item     = item,
+                            canEdit  = canEditBook,
                             onEdit   = { editItem = item; showItemForm = true },
                             onDelete = { vm.deleteItem(item.id) { vm.loadCategoryItems(categoryId) } }
                         )
