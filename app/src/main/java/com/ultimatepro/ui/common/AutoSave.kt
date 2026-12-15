@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.foundation.background
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -89,7 +91,7 @@ fun SaveToastOverlay(modifier: Modifier = Modifier) {
 @Composable
 fun speechAvailable(): Boolean {
     val ctx = LocalContext.current
-    return remember { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(ctx.packageManager) != null }
+    return remember { android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) }
 }
 
 /**
@@ -100,24 +102,115 @@ fun speechAvailable(): Boolean {
 @Composable
 fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: String = "Speak your note",
               longPause: Boolean = false, autoStart: Boolean = false) {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val words = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!words.isNullOrBlank()) onText(words.trim())
-    }
+    // David's 106: no Google dialog. The phone's speech service listens in the background
+    // (SpeechRecognizer) and our own small bar shows it is listening; tap the mic or the bar to stop.
+    val ctx = LocalContext.current
+    if (!speechAvailable()) return
+    var listening by remember { mutableStateOf(false) }
+    var partial by remember { mutableStateOf("") }
+    var level by remember { mutableStateOf(0f) }
+    val sendText by rememberUpdatedState(onText)
+    val recognizer = remember { android.speech.SpeechRecognizer.createSpeechRecognizer(ctx) }
     val intent = remember {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
             if (longPause) {
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000)
             }
         }
     }
-    // No speech recognizer on this device: no button (same as web).
-    if (!speechAvailable()) return
-    LaunchedEffect(Unit) { if (autoStart) runCatching { launcher.launch(intent) } }
-    AppButton(onClick = { runCatching { launcher.launch(intent) } }, label = "", leadingIcon = Icons.Default.Mic, modifier = modifier)
+    DisposableEffect(recognizer) {
+        recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(params: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                listening = false; partial = ""
+                if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    android.widget.Toast.makeText(ctx, "Didn't catch that. Tap the mic and try again.", android.widget.Toast.LENGTH_SHORT).show()
+                else if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+                    android.widget.Toast.makeText(ctx, "Allow the microphone to speak.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            override fun onResults(results: android.os.Bundle?) {
+                listening = false; partial = ""
+                val words = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!words.isNullOrBlank()) sendText(words.trim())
+            }
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { if (it.isNotBlank()) partial = it }
+            }
+            override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+        })
+        onDispose { runCatching { recognizer.destroy() } }
+    }
+    fun begin() {
+        partial = ""; level = 0f
+        runCatching { recognizer.cancel(); recognizer.startListening(intent); listening = true }
+            .onFailure { listening = false }
+    }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) begin() else android.widget.Toast.makeText(ctx, "Allow the microphone to speak.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun tap() {
+        if (listening) { runCatching { recognizer.stopListening() }; return }
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) begin() else askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    LaunchedEffect(Unit) { if (autoStart) tap() }
+    Box(modifier) {
+        AppButton(onClick = { tap() }, label = "", leadingIcon = if (listening) Icons.Default.Stop else Icons.Default.Mic)
+        if (listening) {
+            androidx.compose.ui.window.Popup(popupPositionProvider = remember { MicBarPosition() },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
+                ListeningBar(partial = partial, level = level, onStop = { tap() })
+            }
+        }
+    }
+}
+
+/** Our small "listening" bar: a red dot that grows with the voice, the words so far, tap to stop. */
+@Composable
+private fun ListeningBar(partial: String, level: Float, onStop: () -> Unit) {
+    Surface(
+        onClick = onStop,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+        shadowElevation = 6.dp,
+        modifier = Modifier.widthIn(max = 280.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size((10f + 12f * level).dp).background(AppColors.Red.copy(alpha = 0.25f), androidx.compose.foundation.shape.CircleShape))
+                Box(Modifier.size(10.dp).background(AppColors.Red, androidx.compose.foundation.shape.CircleShape))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("Listening, tap to stop", style = MaterialTheme.typography.labelLarge)
+                if (partial.isNotBlank()) Text(partial, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            }
+        }
+    }
+}
+
+/** Puts the bar just above the mic (below it when there is no room), kept inside the screen. */
+private class MicBarPosition : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                                   layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
+        val gap = 16
+        val edge = 24
+        val x = (anchorBounds.center.x - popupContentSize.width / 2).coerceIn(edge, maxOf(edge, windowSize.width - popupContentSize.width - edge))
+        val above = anchorBounds.top - popupContentSize.height - gap
+        val y = if (above >= 0) above else anchorBounds.bottom + gap
+        return androidx.compose.ui.unit.IntOffset(x, y)
+    }
 }
 
 /**
