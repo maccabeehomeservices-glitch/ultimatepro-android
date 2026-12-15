@@ -423,7 +423,7 @@ fun TeamMembersScreen(
             saving  = s.saving,
             isNew   = false,
             isOwner = user.role == "owner",
-            payUserId = if (s.canPay && user.role != "owner") user.id else null,
+            payUserId = if (s.canPay) user.id else null,
             schema  = s.permSchema,
             labels  = labels,
             onDismiss = { editTarget = null },
