@@ -976,7 +976,8 @@ fun EstimateDetailScreen(
                                         Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Column {
-                                            Text("Deposit Paid: ${formatMoney(depositDollarAmt)} ✓", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
+                                            Text("Deposit Paid: ${formatMoney(e.deposit_collected_amount ?: depositDollarAmt)} ✓", color = AppColors.Green, fontWeight = FontWeight.SemiBold)
+                                            if (e.deposit_type == "percentage") Text("${pctText(e.deposit_amount)}% of total" + (if (kotlin.math.abs(depositDollarAmt - (e.deposit_collected_amount ?: depositDollarAmt)) > 0.009) " (now ${formatMoney(depositDollarAmt)})" else ""), style = MaterialTheme.typography.labelSmall, color = AppColors.Green)
                                             e.deposit_collected_at?.let { Text("Collected on ${com.ultimatepro.util.formatLocalInstant(it)}", style = MaterialTheme.typography.labelSmall, color = AppColors.Green) }
                                         }
                                     }
@@ -987,7 +988,10 @@ fun EstimateDetailScreen(
                                     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.Warning, null, tint = AppColors.Orange, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Deposit Required: ${formatMoney(depositDollarAmt)}", color = AppColors.Orange, fontWeight = FontWeight.SemiBold)
+                                        Column {
+                                            Text("Deposit Required: ${formatMoney(depositDollarAmt)}", color = AppColors.Orange, fontWeight = FontWeight.SemiBold)
+                                            if (e.deposit_type == "percentage") Text("${pctText(e.deposit_amount)}% of total", style = MaterialTheme.typography.labelSmall, color = AppColors.Orange)
+                                        }
                                     }
                                 }
                             }
@@ -1639,6 +1643,9 @@ fun EstimateBuildScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     )
+                    // David's 103d: a % deposit stays a percent; its dollars follow the total, live.
+                    if (st.depositType == "percentage") Text("${pctText(st.depositAmount)}% of ${formatMoney(vm.grandTotal)} = ${formatMoney(vm.grandTotal * st.depositAmount / 100.0)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -2604,3 +2611,6 @@ fun estimateTotalText(e: Estimate): String {
         tiers.joinToString(" · ") { "${it.label} ${formatMoney(it.total)}" }
     else formatMoney(e.total)
 }
+
+/** David's 103d: 50.0 -> "50", 12.5 -> "12.5". */
+internal fun pctText(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')

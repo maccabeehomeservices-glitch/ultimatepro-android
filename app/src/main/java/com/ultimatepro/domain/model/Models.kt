@@ -479,6 +479,7 @@ data class Estimate(
     val deposit_collected: Boolean = false,
     val deposit_collected_at: String? = null,
     val deposit_payment_id: String? = null,
+    val deposit_collected_amount: Double? = null,   // David's 103d: what was actually paid
     @SerializedName("presentation_mode") val presentationMode: String = "standard",
     @SerializedName("selected_tier_id")  val selectedTierId: String? = null,
     val tiers: List<EstimateTier>? = null,
