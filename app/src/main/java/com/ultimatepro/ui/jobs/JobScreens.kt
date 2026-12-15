@@ -3736,7 +3736,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "source_type"             to sourceType,
                 "job_source_id"           to jobSourceId,
                 "ad_channel_id"           to adChannelId
-            ) + (if (serviceLocId.isNotBlank() && serviceLocId != origLocId) mapOf("service_location_id" to serviceLocId) else emptyMap())
+            ) + (if (serviceLocId != origLocId) mapOf("service_location_id" to serviceLocId) else emptyMap())   // "" = unlink (Gson drops nulls)
             ) { if (sendToTech) notifyAssignedTech(editJobId); onSaved() }
             return
         }
@@ -4113,14 +4113,15 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             SectionLabel("ADDRESS")
             PlacesAddressField(
                 value = address,
-                onValueChange = { address = it },
-                onPlaceSelected = { street, c, s, z, la, ln -> address = street; city = c; stateCode = s; zip = z; lat = la; lng = ln },
+                // David's 112: an address typed by hand is not the picked site any more
+                onValueChange = { address = it; serviceLocId = "" },
+                onPlaceSelected = { street, c, s, z, la, ln -> address = street; city = c; stateCode = s; zip = z; lat = la; lng = ln; serviceLocId = "" },
                 modifier = Modifier.fillMaxWidth()
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(city, { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))
-                OutlinedTextField(stateCode, { stateCode = it }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                OutlinedTextField(zip, { zip = it }, label = { Text("ZIP") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(city, { city = it; serviceLocId = "" }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(stateCode, { stateCode = it; serviceLocId = "" }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(zip, { zip = it; serviceLocId = "" }, label = { Text("ZIP") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
 
             // ── JOB NOTES ─────────────────────────────────────────────────

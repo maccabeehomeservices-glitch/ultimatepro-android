@@ -297,6 +297,10 @@ fun BillingAgreementCard(customerId: String, customerEmail: String?, vm: Billing
                     Text(str(v["terms_label"]) + (if (labels.isNotEmpty()) " · " + labels.joinToString(", ") else "") +
                         (str(v["late_fee"]).takeIf { it.isNotBlank() }?.let { " · Late fee: $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // David's 112: both tax IDs, frozen when the agreement was sent
+                    val taxLine = listOfNotNull(str(v["customer_tax_id"]).takeIf { it.isNotBlank() }?.let { "Customer tax ID: $it" },
+                        str(v["company_tax_id"]).takeIf { it.isNotBlank() }?.let { "Our tax ID: $it" }).joinToString(" · ")
+                    if (taxLine.isNotBlank()) Text(taxLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (v["status"] == "signed") Text("Signed by ${str(v["signer_name"])} on ${day(v["signed_at"])}", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text(str(v["preview"]).ifBlank { str(v["body"]) }, style = MaterialTheme.typography.bodySmall)
