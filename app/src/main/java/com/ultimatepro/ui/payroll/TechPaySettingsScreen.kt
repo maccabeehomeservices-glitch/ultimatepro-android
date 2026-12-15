@@ -54,6 +54,29 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             is Result.Success->{val u=r.data; _s.update{it.copy(firstName=u.first_name,lastName=u.last_name,email=u.email,phone=u.phone?:"",phone2=u.phone2?:"",address=u.address?:"",city=u.city?:"",stateCode=u.state?:"",zip=u.zip?:"",emergencyName=u.emergency_name?:"",emergencyPhone=u.emergency_phone?:"",workerType=u.worker_type?:"employee",materialPolicy=u.material_policy?:"company_supplied",commissionPct=u.commission_pct.toString(),hourlyRate=u.hourly_rate.toString(),subPct=u.sub_pct.toString(),preferredPay=u.preferred_pay_method?:"check",internalNotes=u.internal_notes?:"")}}
             is Result.Error->_s.update{it.copy(loading=false,error=r.message)}
         }
+        readPay(userId)
+        _s.update{it.copy(loading=false)}
+    }}
+
+    // One profile per person: the team member screen shows these pay fields too and saves them
+    // through the pay route only (same as web).
+    private val _methods=MutableStateFlow<List<Map<String,Any?>>>(emptyList()); val methods=_methods.asStateFlow()
+    private var paySnapshot:Map<String,Any?>?=null
+    fun loadPay(userId:String){viewModelScope.launch{_s.update{it.copy(loading=true)}
+        readPay(userId); paySnapshot=payMap(_s.value)
+        _methods.value=repo.getPaymentMethods().filter{it["enabled"]!=false}
+        _s.update{it.copy(loading=false)}
+    }}
+    fun payDirty():Boolean = paySnapshot!=null && payMap(_s.value)!=paySnapshot
+    fun savePay(userId:String,onDone:(String?)->Unit){viewModelScope.launch{
+        when(val r=repo.updateTechPaySettings(userId,payMap(_s.value))){
+            is Result.Success->{paySnapshot=payMap(_s.value);onDone(null)}
+            is Result.Error->onDone(r.message)
+        }
+    }}
+    private fun payMap(s:TechProfileState)=mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+
+    private suspend fun readPay(userId:String){
         // QA#44: GET /users/:id doesn't return the pay fields; read them from the pay route.
         // NUMERIC values arrive as strings ("37.50"), so parse with asDouble.
         val p=repo.getTechPaySettings(userId)
@@ -68,8 +91,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             baseSalary=m["base_salary"].asDouble()?.let{v->fmtPct(v)}?:"",
             payPeriod=m["pay_period"]?.toString()?:"monthly",
             deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false, splitTax=m["split_tax"]?.toString()?:"company")}}
-        _s.update{it.copy(loading=false)}
-    }}
+    }
 
     // 37.5 -> "37.5", 40.0 -> "40"
     private fun fmtPct(v:Double):String = if(v==Math.floor(v)) v.toLong().toString() else v.toString()
@@ -154,6 +176,21 @@ private fun ContactTab(s:TechProfileState,vm:TechSettingsViewModel){
 @Composable
 private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        PayFields(s,vm)
+        SectionLabel("PREFERRED PAYMENT METHOD")
+        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            items(listOf("check" to "Check","cash" to "Cash","zelle" to "Zelle","venmo" to "Venmo","direct_deposit" to "Direct Deposit","other" to "Other")){(v,l)->FilterChip(selected=s.preferredPay==v,onClick={vm.update{copy(preferredPay=v)}},label={Text(l)})}
+        }
+        SectionLabel("PAY ARRANGEMENT NOTES")
+        OutlinedTextField(s.reimbNote,{vm.update{copy(reimbNote=it)}},label={Text("Notes")},minLines=2,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),placeholder={Text("e.g. Reimbursed via Zelle same day as job")})
+        Spacer(Modifier.height(80.dp))
+    }
+}
+
+/** Worker type, pay type, rates, parts/fees and tax switches. No scrolling of its own. */
+@Composable
+fun PayFields(s:TechProfileState,vm:TechSettingsViewModel){
+    Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
         SectionLabel("WORKER TYPE")
         listOf("employee" to "Employee (W-2)","subcontractor" to "Subcontractor (1099)").forEach{(v,l)->
             Card(onClick={vm.update{copy(workerType=v)}},Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),
@@ -194,11 +231,9 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Card fees",Modifier.weight(1f));AppSwitch(checked=s.deductFees,onCheckedChange={v->vm.update{copy(deductFees=v)}})}
                 // David's item 97: follow the company's tax-in-split setting or override it for this person.
                 Text("Tax in the split",style=MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("company" to "Company setting","off" to "Take tax off","in" to "Keep tax in").forEach{(v,l)->
-                        AppButton(onClick={vm.update{copy(splitTax=v)}},label=(if(s.splitTax==v)"✓ " else "")+l,modifier=Modifier.weight(1f),
-                            labelColor=if(s.splitTax==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
-                    }
+                listOf("company" to "Company setting","off" to "Take tax off","in" to "Keep tax in").forEach{(v,l)->
+                    AppButton(onClick={vm.update{copy(splitTax=v)}},label=(if(s.splitTax==v)"✓ " else "")+l,fillMaxWidth=true,
+                        labelColor=if(s.splitTax==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
                 }
             }
         } else {
@@ -207,13 +242,6 @@ private fun PayRateTab(s:TechProfileState,vm:TechSettingsViewModel){
             val p=s.subPct.toDoubleOrNull()?:0.0
             Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(.07f))){Text("On a \$1,000 job: sub gets ${formatMoney(1000.0*p/100)}, company keeps ${formatMoney(1000.0*(1-p/100))}",style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(12.dp))}
         }
-        SectionLabel("PREFERRED PAYMENT METHOD")
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            items(listOf("check" to "Check","cash" to "Cash","zelle" to "Zelle","venmo" to "Venmo","direct_deposit" to "Direct Deposit","other" to "Other")){(v,l)->FilterChip(selected=s.preferredPay==v,onClick={vm.update{copy(preferredPay=v)}},label={Text(l)})}
-        }
-        SectionLabel("PAY ARRANGEMENT NOTES")
-        OutlinedTextField(s.reimbNote,{vm.update{copy(reimbNote=it)}},label={Text("Notes")},minLines=2,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),placeholder={Text("e.g. Reimbursed via Zelle same day as job")})
-        Spacer(Modifier.height(80.dp))
     }
 }
 

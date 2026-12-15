@@ -53,6 +53,7 @@ data class TeamMembersState(
     val snackError: Boolean       = false,
     val meId:       String?       = null,   // QA#126: the signed-in user's own row
     val canInvite:  Boolean       = false,  // invite_team switch
+    val canPay:     Boolean       = false,  // accounting full + adjust_pay: pay setup on the profile
 )
 
 data class TeamMemberForm(
@@ -88,7 +89,11 @@ class TeamMembersViewModel @Inject constructor(
         viewModelScope.launch {
             _s.update { it.copy(loading = true) }
             val me = repo.getCurrentUser()?.id
-            val canInvite = com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }, "invite_team")
+            val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+            val canInvite = com.ultimatepro.domain.model.canDo(perms, "invite_team")
+            val canPay = com.ultimatepro.domain.model.canUi(repo.getCurrentUser()?.role, perms, "accounting_earnings", "full") &&
+                com.ultimatepro.domain.model.canDo(perms, "adjust_pay")
+            _s.update { it.copy(canPay = canPay) }
             // QA#126: include people who left the team so they show (marked) and can rejoin.
             when (val r = repo.getUsers(includeOffTeam = true)) {
                 is Result.Success -> _s.update { it.copy(loading = false, users = r.data, meId = me, canInvite = canInvite) }
@@ -194,7 +199,7 @@ class TeamMembersViewModel @Inject constructor(
                     put("custom_role_id", form.customRoleId)
                 }
                 put("color", form.color)
-                putAll(pay(form))
+                // Edit: pay is saved by the pay setup section (pay route), not here.
                 if (form.password.isNotEmpty()) put("password", form.password)
             }
             when (val r = repo.updateUser(id, data)) {
@@ -418,6 +423,7 @@ fun TeamMembersScreen(
             saving  = s.saving,
             isNew   = false,
             isOwner = user.role == "owner",
+            payUserId = if (s.canPay && user.role != "owner") user.id else null,
             schema  = s.permSchema,
             labels  = labels,
             onDismiss = { editTarget = null },
@@ -582,6 +588,7 @@ private fun TeamMemberFormDialog(
     isNew: Boolean,
     newRoleMode: Boolean = false,
     isOwner: Boolean = false,
+    payUserId: String? = null,
     schema: PermSchema? = null,
     labels: Map<String, String> = FALLBACK_ROLE_LABELS,
     onDismiss: () -> Unit,
@@ -592,6 +599,13 @@ private fun TeamMemberFormDialog(
     var showPassword by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var saveAsName by remember { mutableStateOf<String?>(null) }
+    // One profile per person: full pay setup on this screen, saved through the pay route.
+    val payVm: com.ultimatepro.ui.payroll.TechSettingsViewModel? =
+        if (payUserId != null) androidx.hilt.navigation.compose.hiltViewModel(key = "pay-$payUserId") else null
+    val payState = payVm?.state?.collectAsState()?.value
+    val payMethods = payVm?.methods?.collectAsState()?.value ?: emptyList()
+    var paySaving by remember { mutableStateOf(false) }
+    LaunchedEffect(payUserId) { if (payUserId != null) payVm?.loadPay(payUserId) }
 
     // If the schema arrives after the dialog opened, fill the package once.
     LaunchedEffect(schema) {
@@ -669,8 +683,27 @@ private fun TeamMemberFormDialog(
                     }
                 }
 
+                if (payVm != null && payState != null && !payState.loading) {
+                    Surface(shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Pay setup", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            com.ultimatepro.ui.payroll.PayFields(payState, payVm)
+                            OutlinedTextField(payState.reimbNote, { v -> payVm.update { copy(reimbNote = v) } }, label = { Text("Pay arrangement notes") },
+                                minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                            if (payMethods.isNotEmpty()) {
+                                Text("Card fees by payment method (company setting)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text(payMethods.joinToString(" · ") { m ->
+                                    val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
+                                    "${m["label"] ?: m["key"]} ${if (f == Math.floor(f)) f.toLong().toString() else f.toString()}%"
+                                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("These come off before the commission when Card fees is on. Change them in Settings, Payment methods.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
                 if (!newRoleMode) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isNew) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         field(form.commissionPct, "Commission %", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(commissionPct = it) }
                         field(form.hourlyRate, "Hourly rate $", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(hourlyRate = it) }
                     }
@@ -724,11 +757,15 @@ private fun TeamMemberFormDialog(
                         form.lastName.isBlank()  -> error = "Last name is required"
                         form.email.isBlank()     -> error = "Email is required"
                         isNew && !form.sendInvite && form.password.length < 8 -> error = "Set a password (8 or more characters) or send a login invite"
+                        payVm != null && payUserId != null && payVm.payDirty() -> {
+                            error = ""; paySaving = true
+                            payVm.savePay(payUserId) { err -> paySaving = false; if (err == null) onSave(form) else error = "Pay setup not saved: $err" }
+                        }
                         else -> { error = ""; onSave(form) }
                     }
                 },
                 label = if (newRoleMode) "Save role" else if (isNew) "Add" else "Save",
-                enabled = !saving, loading = saving, labelColor = AppColors.Blue,
+                enabled = !saving && !paySaving, loading = saving || paySaving, labelColor = AppColors.Blue,
             )
         },
         dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
