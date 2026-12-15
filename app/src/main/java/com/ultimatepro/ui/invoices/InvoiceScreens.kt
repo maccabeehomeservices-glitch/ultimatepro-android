@@ -509,7 +509,7 @@ fun InvoiceDetailScreen(
     if (showVoice) inv?.let { cur ->
         com.ultimatepro.ui.common.VoiceLinesDialog(docType = "invoice", onDismiss = { showVoice = false }, onDraft = { d ->
             showVoice = false
-            if (!editing) { draft.clear(); draft.addAll(cur.line_items.map { EditItem.from(it) }); editing = true }
+            if (!editing) { draft.clear(); draft.addAll(cur.line_items.map { EditItem.from(it) }); fillPercentRows(draft); editing = true }
             val goodsNow = draft.filter { it.item_type != "discount" }
             val plan = com.ultimatepro.ui.common.planVoice(goodsNow.sumOf { it.lineTotal }, goodsNow.none { it.check && it.priceText.isBlank() }, d.lines)
             fun q(x: Double) = if (x == x.toLong().toDouble()) x.toLong().toString() else x.toString()
@@ -639,7 +639,7 @@ fun InvoiceDetailScreen(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (i.status != "paid" && i.status != "void") {
                                 AppButton(
-                                    onClick = { draft.clear(); draft.addAll(i.line_items.map { EditItem.from(it) }); editing = true },
+                                    onClick = { draft.clear(); draft.addAll(i.line_items.map { EditItem.from(it) }); fillPercentRows(draft); editing = true },
                                     label = "Edit items",
                                     leadingIcon = Icons.Default.Edit,
                                     modifier = Modifier.weight(1f)
