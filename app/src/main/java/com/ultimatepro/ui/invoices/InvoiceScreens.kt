@@ -696,6 +696,9 @@ fun InvoiceDetailScreen(
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Paid", color = AppColors.Green); Text(formatMoney(i.amount_paid), color = AppColors.Green) }
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance Due", fontWeight = FontWeight.Bold); Text(formatMoney(i.balance_due), fontWeight = FontWeight.Bold, color = if (i.balance_due > 0) AppColors.Red else AppColors.Green) }
+                    // David's Q3: payments over the total (items replaced after a deposit) = credit owed back.
+                    val credit = i.amount_paid - i.total
+                    if (credit > 0.009) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Customer credit, refund due", fontWeight = FontWeight.Bold, color = AppColors.Orange); Text(formatMoney(credit), fontWeight = FontWeight.Bold, color = AppColors.Orange) }
                 } }
                 // QA#62: payment history, same as web (GET /invoices/:id returns payments[]).
                 if (i.payments.isNotEmpty()) item { CRMCard {

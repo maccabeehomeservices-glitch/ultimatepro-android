@@ -2039,7 +2039,9 @@ private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPi
     val canReplace = o["can_replace"] == true
     val own = o["own_invoice"] == true
     val canKeepAdd = o["can_keep_add"] != false
-    val closed = inv["status"]?.toString() in listOf("paid", "void", "cancelled")
+    val closed = inv["status"]?.toString() in listOf("void", "cancelled")
+    val paidInFull = o["paid_in_full"] == true
+    val alreadyPaid = (inv["amount_paid"] as? Number)?.toDouble() ?: inv["amount_paid"]?.toString()?.toDoubleOrNull() ?: 0.0
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(if (own) "This estimate is already an invoice" else "This job already has an unpaid invoice") },
@@ -2048,11 +2050,13 @@ private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPi
             if (own) {
                 Text("${inv["invoice_number"] ?: "The invoice"} still has this estimate's old items.")
                 Text("Replace swaps them for the edited items. Anything else on the invoice stays. Keep & Add isn't offered here: it would bill the same items twice.", style = MaterialTheme.typography.bodySmall)
+                // David's Q3: a deposit or partial payment stays; the balance is worked out again.
+                if (canReplace && alreadyPaid > 0) Text("${formatMoney(alreadyPaid)} already paid stays on the invoice. The balance is worked out again. If the payments come to more than the new total, the invoice shows a customer credit to refund.", style = MaterialTheme.typography.bodySmall)
             } else {
                 Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
                 Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
             }
-            if (!canReplace) Text(if (closed) "That invoice is closed, so its items can't be replaced." else "Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
+            if (!canReplace) Text(if (closed) "That invoice is closed, so its items can't be replaced." else if (paidInFull) "That invoice is paid in full, so its items can't be replaced. Put the extra work on a new invoice." else "Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
         } },
         confirmButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (canKeepAdd) AppButton(onClick = { onPick("keep_add", invId) }, label = "Keep & Add", labelColor = AppColors.Blue)
