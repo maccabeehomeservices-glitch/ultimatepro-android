@@ -77,6 +77,8 @@ data class TechPaySummary(
     val is_roster: Boolean = false,   // P2.27: actor type for the new /reports/{actor} drill routing
     val is_source: Boolean = false,
     val salary_amount: Double = 0.0,  // David's 93: salary included in this period
+    // Refund on a job that was already paid: a minus line on this pay (payroll/summary adjustments).
+    val adjustments: List<PayAdjustment> = emptyList(),
 ) {
     val fullName get() = "$first_name $last_name".trim()
     val initials get() = "${first_name.take(1)}${last_name.take(1)}".uppercase()
@@ -375,7 +377,17 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         balance_owed   = numD(m["balance_owed"]),
         is_roster      = m["is_roster"] as? Boolean ?: false,
         is_source      = m["is_source"] as? Boolean ?: false,
-        salary_amount  = numD(m["salary_amount"])
+        salary_amount  = numD(m["salary_amount"]),
+        adjustments    = (m["adjustments"] as? List<*>)?.mapNotNull { a ->
+            (a as? Map<*, *>)?.let {
+                PayAdjustment(
+                    job_id = it["job_id"]?.toString() ?: "",
+                    job_number = it["job_number"]?.toString() ?: "",
+                    amount = (it["amount"] as? Number)?.toDouble() ?: it["amount"]?.toString()?.toDoubleOrNull() ?: 0.0,
+                    refunded_at = it["refunded_at"]?.toString()
+                )
+            }
+        } ?: emptyList()
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -624,6 +636,27 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
                 MiniStat("Earnings", formatMoney(tech.gross_earnings), AppColors.Purple)
                 MiniStat("Bonuses", "+${formatMoney(tech.pending_bonuses)}", AppColors.Green)
                 MiniStat("Deducts", "-${formatMoney(tech.pending_deductions)}", AppColors.Red)
+            }
+
+            // Refund on a job that was already paid: comes off this pay as a minus line.
+            if (tech.adjustments.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(AppColors.Red.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    tech.adjustments.forEach { a ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            val day = a.refunded_at?.take(10)?.let { " ($it)" } ?: ""
+                            Text("${if (a.amount < 0) "Refund" else "Change"} on paid job ${a.job_number}$day",
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(if (a.amount < 0) "-${formatMoney(-a.amount)}" else "+${formatMoney(a.amount)}",
+                                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                                color = if (a.amount < 0) AppColors.Red else AppColors.Green)
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -1438,3 +1471,10 @@ private fun periodLabel(period: String) = when (period) {
     "month" -> "This Month"
     else    -> "Custom"
 }
+
+data class PayAdjustment(
+    val job_id: String,
+    val job_number: String,
+    val amount: Double,
+    val refunded_at: String?,
+)
