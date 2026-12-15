@@ -529,6 +529,7 @@ data class Invoice(
     val receipt_sent: Boolean = false,
     val line_items: List<LineItem> = emptyList(),
     val payments: List<Payment> = emptyList(),
+    val refunds: List<PaymentRefund> = emptyList(),   // David's 103e
     val cust_first: String? = null,
     val cust_last: String? = null,
     val cust_email: String? = null,
@@ -1531,3 +1532,14 @@ data class QboSyncResult(
     val total: Int = 0,
     val details: List<QboSyncDetail> = emptyList()
 )
+
+// David's 103e: one recorded refund (money given back; a record only, no processor call).
+@Parcelize
+data class PaymentRefund(
+    val id: String = "",
+    val payment_id: String? = null,
+    val amount: Double = 0.0,
+    val method: String? = null,
+    val refunded_at: String? = null,
+    val note: String? = null,
+) : Parcelable

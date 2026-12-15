@@ -528,6 +528,9 @@ interface ApiService {
     // David's 103c: delete a whole invoice, only while unpaid (server enforces it).
     @DELETE("invoices/{id}")
     suspend fun deleteInvoice(@Path("id") id: String): Response<Map<String, Any?>>
+    // David's 103e: Record refund
+    @POST("invoices/{id}/refund")
+    suspend fun refundInvoice(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
     @PUT("invoices/{id}")
     suspend fun updateInvoice(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Invoice>

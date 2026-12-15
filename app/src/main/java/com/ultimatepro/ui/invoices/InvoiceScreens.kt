@@ -78,6 +78,16 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     init { load() }
 
     // David's 103c: delete the whole invoice (unpaid only); its estimate can then be converted again.
+    // David's 103e: Record refund (a record only).
+    fun recordRefund(id: String, amount: Double, method: String, refundedAt: String, note: String?, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.refundInvoice(id, mapOf("amount" to amount, "method" to method, "refunded_at" to refundedAt, "note" to note))) {
+                is Result.Success -> { loadInv(id); _msg.value = "Refund recorded"; onResult(true) }
+                is Result.Error   -> { _msg.value = r.message; onResult(false) }
+            }
+        }
+    }
+
     fun deleteInvoice(id: String, onDone: () -> Unit) {
         viewModelScope.launch {
             when (val r = repo.deleteInvoice(id)) {
@@ -484,6 +494,7 @@ fun InvoiceDetailScreen(
     val snack  = remember { SnackbarHostState() }
     var showPaymentOptions by remember { mutableStateOf(false) }
     var showDeleteInvoice by remember { mutableStateOf(false) }
+    var showRefund by remember { mutableStateOf(false) }   // David's 103e
     var deletingInvoice by remember { mutableStateOf(false) }
     // P2.40: inline line-item edit mode + the editable draft (seeded from the invoice on open).
     var editing by remember(id) { mutableStateOf(false) }
@@ -701,8 +712,18 @@ fun InvoiceDetailScreen(
                     if (credit > 0.009) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Customer credit, refund due", fontWeight = FontWeight.Bold, color = AppColors.Orange); Text(formatMoney(credit), fontWeight = FontWeight.Bold, color = AppColors.Orange) }
                 } }
                 // QA#62: payment history, same as web (GET /invoices/:id returns payments[]).
-                if (i.payments.isNotEmpty()) item { CRMCard {
+                if (i.payments.isNotEmpty() || i.refunds.isNotEmpty()) item { CRMCard {
                     SectionLabel("PAYMENT HISTORY")
+                    // David's 103e: recorded refunds, as minus lines.
+                    i.refunds.forEach { r ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Refund, ${refundMethodLabel(r.method)}", fontWeight = FontWeight.Medium)
+                                Text(com.ultimatepro.util.formatJobInstant(r.refunded_at, null, "MMM d, yyyy") + (r.note?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("-${formatMoney(r.amount)}", color = AppColors.Red, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     i.payments.forEach { p ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column {
@@ -755,6 +776,14 @@ fun InvoiceDetailScreen(
                             dismissButton = { AppButton(enabled = !deletingInvoice, onClick = { showDeleteInvoice = false }, label = "Cancel") }
                         )
                     }
+                    // David's 103e: Record refund whenever money is on the invoice (same rule as web + server).
+                    if (i.amount_paid > 0.0 && com.ultimatepro.domain.model.canUi(role, perms, "payments_refunds", "edit_self") &&
+                        com.ultimatepro.domain.model.canDo(perms, "refunds")) {
+                        AppButton(onClick = { showRefund = true }, label = "Record Refund", leadingIcon = Icons.Default.Undo, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (showRefund) RecordRefundDialog(paid = i.amount_paid, credit = i.amount_paid - i.total,
+                        onDismiss = { showRefund = false },
+                        onSave = { amt, m, at, note, done -> vm.recordRefund(i.id, amt, m, at, note) { ok -> done(); if (ok) showRefund = false } })
                     // QA#33: on-site payment (cash/check/card/QR) for ANY unpaid invoice, same as web
                     // (InvoiceDetail "Charge Payment" when status != paid). It was only offered once the
                     // invoice was "signed", so sent / partial / deposit-converted invoices could only
@@ -1861,5 +1890,57 @@ fun InvoiceSendScreen(
                 leadingIcon = Icons.Default.Send
             )
         }
+    }
+}
+
+// David's 103e: how the money was given back (a record only; nothing is sent to a processor).
+private val REFUND_METHODS = listOf("cash" to "Cash", "check" to "Check", "zelle" to "Zelle", "card" to "Card (outside)", "scanpay" to "ScanPay", "other" to "Other")
+internal fun refundMethodLabel(m: String?): String = REFUND_METHODS.firstOrNull { it.first == m }?.second?.removeSuffix(" (outside)") ?: (m ?: "")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecordRefundDialog(paid: Double, credit: Double, onDismiss: () -> Unit,
+                       onSave: (amount: Double, method: String, refundedAt: String, note: String?, done: () -> Unit) -> Unit) {
+    var amountText by remember { mutableStateOf(if (credit > 0.009) "%.2f".format(credit) else "") }
+    var method by remember { mutableStateOf("cash") }
+    var date by remember { mutableStateOf(java.time.LocalDate.now()) }
+    var note by remember { mutableStateOf("") }
+    var pickDate by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val amt = amountText.toDoubleOrNull() ?: 0.0
+    val ok = amt > 0.0 && amt <= paid + 0.004
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Record Refund") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Records money you gave back to the customer. It does not send money; do the refund in cash, Zelle, your card processor or the ScanPay account first.", style = MaterialTheme.typography.bodySmall)
+            if (credit > 0.009) Text("Customer credit: ${formatMoney(credit)}", color = AppColors.Orange, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(value = amountText, onValueChange = { amountText = it }, label = { Text("Amount (up to ${formatMoney(paid)})") },
+                prefix = { Text("$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("How it was refunded", style = MaterialTheme.typography.labelMedium)
+            REFUND_METHODS.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { (k, l) -> FilterChip(selected = method == k, onClick = { method = k }, label = { Text(l) }, modifier = Modifier.weight(1f)) }
+                }
+            }
+            AppButton(onClick = { pickDate = true }, label = "Date: " + date.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy")), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note (optional)") }, modifier = Modifier.fillMaxWidth())
+        } },
+        confirmButton = { AppButton(enabled = ok && !saving, onClick = {
+            saving = true
+            onSave(amt, method, date.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toString(), note.ifBlank { null }) { saving = false }
+        }, label = if (saving) "Saving..." else "Record Refund") },
+        dismissButton = { AppButton(enabled = !saving, onClick = onDismiss, label = "Cancel") }
+    )
+    if (pickDate) {
+        val st = com.ultimatepro.ui.common.rememberMondayDatePickerState(date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = { AppButton(onClick = {
+                st.selectedDateMillis?.let { date = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate() }
+                pickDate = false
+            }, label = "OK") },
+            dismissButton = { AppButton(onClick = { pickDate = false }, label = "Cancel") }
+        ) { com.ultimatepro.ui.common.MondayDatePicker(state = st) }
     }
 }
