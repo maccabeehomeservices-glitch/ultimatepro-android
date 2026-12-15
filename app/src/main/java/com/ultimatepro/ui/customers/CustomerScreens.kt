@@ -241,6 +241,7 @@ fun CustomerListScreen(
     val perms by authVm.permissions.collectAsState()
     val role by authVm.role.collectAsState()
     var search by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf<String?>(null) }   // David's 112: null | residential | commercial
     var resumeKey by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -251,10 +252,10 @@ fun CustomerListScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(resumeKey) { if (resumeKey > 0) vm.load(search.ifBlank { null }) }
+    LaunchedEffect(resumeKey) { if (resumeKey > 0) vm.load(search.ifBlank { null }, typeFilter) }
 
     val pullState = rememberPullToRefreshState()
-    if (pullState.isRefreshing) { LaunchedEffect(Unit) { vm.refresh(search.ifBlank { null }) } }
+    if (pullState.isRefreshing) { LaunchedEffect(Unit) { vm.load(search.ifBlank { null }, typeFilter) } }
     LaunchedEffect(state.loading) { if (!state.loading && pullState.isRefreshing) pullState.endRefresh() }
 
     Scaffold(topBar = {
@@ -269,9 +270,14 @@ fun CustomerListScreen(
             )
             SearchField(
                 value = search,
-                onValueChange = { search = it; vm.load(it.ifBlank { null }) },
+                onValueChange = { search = it; vm.load(it.ifBlank { null }, typeFilter) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
             )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(null to "All", "residential" to "Private", "commercial" to "Business accounts").forEach { (t, label) ->
+                    FilterChip(selected = typeFilter == t, onClick = { typeFilter = t; vm.load(search.ifBlank { null }, t) }, label = { Text(label) })
+                }
+            }
             ShineHairline()
         }
     }, floatingActionButton = {
@@ -286,7 +292,7 @@ fun CustomerListScreen(
         Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pullState.nestedScrollConnection)) {
             when {
                 state.loading -> LoadingView()
-                state.customers.isEmpty() -> EmptyView("No customers", Icons.Default.People)
+                state.customers.isEmpty() -> EmptyView(if (typeFilter == "commercial") "No business accounts yet" else "No customers", Icons.Default.People)
                 else -> LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -305,6 +311,9 @@ fun CustomerListScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(c.fullName, fontWeight = FontWeight.SemiBold)
+                                    if (c.isCompany) c.contact_name?.takeIf { it.isNotBlank() }?.let {
+                                        Text("Contact: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     c.phone?.let {
                                         Text(formatPhone(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -314,7 +323,7 @@ fun CustomerListScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StatusBadge(
-                                        c.type.replaceFirstChar { it.uppercase() },
+                                        if (c.type == "commercial") "Business" else "Private",
                                         if (c.type == "commercial") AppColors.Orange else AppColors.Blue,
                                         small = true
                                     )
@@ -447,12 +456,17 @@ fun CustomerDetailScreen(
                     ) {
                         Text("Contact", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         StatusBadge(
-                            c.type.replaceFirstChar { it.uppercase() },
+                            if (c.type == "commercial") "Business account" else "Private",
                             if (c.type == "commercial") AppColors.Orange else AppColors.Blue,
                             small = true
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    // David's 112: company contact person + tax ID
+                    if (c.isCompany) {
+                        c.contact_name?.takeIf { it.isNotBlank() }?.let { Text("Contact: $it", style = MaterialTheme.typography.bodyMedium) }
+                        c.tax_id?.takeIf { it.isNotBlank() }?.let { Text("Tax ID: $it", style = MaterialTheme.typography.bodyMedium) }
+                    }
 
                     // ── Emails ──────────────────────────────────────────────
                     c.email?.let { email ->
@@ -510,7 +524,7 @@ fun CustomerDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Address", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(if (c.isCompany) "HQ / Billing Address" else "Address", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             if (c.lat != null) AppButton(onClick = {
                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lng}?q=${Uri.encode(c.fullAddress)}")))
                             }, label = "Navigate")
@@ -531,6 +545,7 @@ fun CustomerDetailScreen(
             }
 
             // ── David's 110: billing agreement (terms, signing, balance) ──
+            if (c.isCompany) item { LocationsCard(customerId = customerId) }   // David's 112
             item { BillingAgreementCard(customerId = customerId, customerEmail = c.email) }
 
             // ── Customer Portal ───────────────────────────────────────────
@@ -723,6 +738,8 @@ fun CustomerFormScreen(
     var zip       by remember { mutableStateOf("") }
     var notes     by remember { mutableStateOf("") }
     var type      by remember { mutableStateOf("residential") }
+    var contactName by remember { mutableStateOf("") }
+    var taxId       by remember { mutableStateOf("") }
 
     val extraPhones = remember { mutableStateListOf<ContactEntry>() }
     val extraEmails = remember { mutableStateListOf<ContactEntry>() }
@@ -744,7 +761,8 @@ fun CustomerFormScreen(
                                 "address" to address.ifBlank { null }, "city" to city.ifBlank { null },
                                 "state" to stateCode.ifBlank { null }, "zip" to zip.ifBlank { null },
                                 "notes" to notes.ifBlank { null }, "type" to type
-                            ),
+                            ) + (if (type == "commercial") mapOf("last_name" to null,
+                                "contact_name" to contactName.trim().ifBlank { null }, "tax_id" to taxId.trim().ifBlank { null }) else emptyMap()),
                             extraPhones = extraPhones.map { it.value to it.label },
                             extraEmails = extraEmails.map { it.value to it.label },
                             onDone = onSaved
@@ -761,10 +779,16 @@ fun CustomerFormScreen(
         ) {
             SectionLabel("TYPE")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Residential") }, modifier = Modifier.weight(1f))
-                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Commercial")  }, modifier = Modifier.weight(1f))
+                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Private") }, modifier = Modifier.weight(1f))
+                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Company")  }, modifier = Modifier.weight(1f))
             }
             SectionLabel("CONTACT INFO")
+            if (type == "commercial") {
+                // David's 112: company name lives in first_name
+                OutlinedTextField(first, { first = it }, label = { Text("Company name *") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(contactName, { contactName = it }, label = { Text("Contact person") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(taxId, { taxId = it }, label = { Text("Tax ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            } else
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(first, { first = it }, label = { Text("First *") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                 OutlinedTextField(last,  { last  = it }, label = { Text("Last")    }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
@@ -812,7 +836,7 @@ fun CustomerFormScreen(
                 addLabel = "+ Add phone number"
             )
 
-            SectionLabel("ADDRESS")
+            SectionLabel(if (type == "commercial") "HQ / BILLING ADDRESS" else "ADDRESS")
             OutlinedTextField(address, { address = it }, label = { Text("Street") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(city,      { city      = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))
@@ -851,6 +875,8 @@ fun CustomerEditScreen(
     var zip         by remember { mutableStateOf("") }
     var notes       by remember { mutableStateOf("") }
     var type        by remember { mutableStateOf("residential") }
+    var contactName by remember { mutableStateOf("") }
+    var taxId       by remember { mutableStateOf("") }
     val state       by vm.state.collectAsState()
     var initialized by remember { mutableStateOf(false) }
 
@@ -872,6 +898,7 @@ fun CustomerEditScreen(
             phone = c.phone ?: ""; address = c.address ?: ""; city = c.city ?: ""
             stateCode = c.state ?: ""; zip = c.zip ?: ""; notes = c.notes ?: ""
             type = c.type
+            contactName = c.contact_name ?: ""; taxId = c.tax_id ?: ""
         }
     }
 
@@ -899,8 +926,10 @@ fun CustomerEditScreen(
                                 "email" to email.trim(), "phone" to phone.trim(),
                                 "address" to address.trim(), "city" to city.trim(),
                                 "state" to stateCode.trim(), "zip" to zip.trim(),
-                                "notes" to notes.trim(), "type" to type
-                            )
+                                "notes" to notes.trim(), "type" to type,
+                                "contact_name" to (if (type == "commercial") contactName.trim() else ""),
+                                "tax_id" to (if (type == "commercial") taxId.trim() else "")
+                            ) + (if (type == "commercial") mapOf("last_name" to "") else emptyMap())
                         ) { onSaved() }
                     }, enabled = first.isNotBlank(), label = "Save")
             }
@@ -916,10 +945,16 @@ fun CustomerEditScreen(
         ) {
             SectionLabel("TYPE")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Residential") }, modifier = Modifier.weight(1f))
-                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Commercial")  }, modifier = Modifier.weight(1f))
+                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Private") }, modifier = Modifier.weight(1f))
+                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Company")  }, modifier = Modifier.weight(1f))
             }
             SectionLabel("CONTACT INFO")
+            if (type == "commercial") {
+                // David's 112: company name lives in first_name
+                OutlinedTextField(first, { first = it }, label = { Text("Company name *") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(contactName, { contactName = it }, label = { Text("Contact person") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(taxId, { taxId = it }, label = { Text("Tax ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+            } else
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(first, { first = it }, label = { Text("First *") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                 OutlinedTextField(last,  { last  = it }, label = { Text("Last")    }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
@@ -1011,7 +1046,7 @@ fun CustomerEditScreen(
             }
             AppButton(onClick = { pendingPhones.add(ContactEntry("", "Mobile")) }, label = "+ Add phone number", ghost = true)
 
-            SectionLabel("ADDRESS")
+            SectionLabel(if (type == "commercial") "HQ / BILLING ADDRESS" else "ADDRESS")
             OutlinedTextField(address, { address = it }, label = { Text("Street") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(city,      { city      = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))

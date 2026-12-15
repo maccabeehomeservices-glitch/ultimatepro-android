@@ -273,6 +273,11 @@ class CrmRepository @Inject constructor(
     suspend fun createCustomer(data: Map<String, Any?>)                = call { api.createCustomer(data) }
     suspend fun getCustomer(id: String)                                = call { api.getCustomer(id) }
     suspend fun updateCustomer(id: String, data: Map<String, Any?>)   = call { api.updateCustomer(id, data) }
+    // David's 112
+    suspend fun getCustomerLocations(id: String)                      = call { api.getCustomerLocations(id) }
+    suspend fun addCustomerLocation(id: String, data: Map<String, Any?>) = call { api.addCustomerLocation(id, data) }
+    suspend fun updateCustomerLocation(id: String, locId: String, data: Map<String, Any?>) = call { api.updateCustomerLocation(id, locId, data) }
+    suspend fun deleteCustomerLocation(id: String, locId: String)     = call { api.deleteCustomerLocation(id, locId) }
     // P2.21: deleteCustomer removed — customers are permanent (backend returns 403).
     suspend fun getCustomerStats(id: String)                          = call { api.getCustomerStats(id) }
 

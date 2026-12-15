@@ -78,6 +78,7 @@ data class Company(
     val zip: String? = null,
     val website: String? = null,
     val tagline: String? = null,
+    val tax_id: String? = null,   // David's 112
     val default_terms: String? = null,
     val logo_url: String? = null,
     val ultimatecrm_id: String? = null,
@@ -187,12 +188,32 @@ data class Customer(
     val last_job_date: String? = null,
     val has_active_membership: Boolean = false,
     val portal_token: String? = null,
-    val created_at: String? = null
+    val created_at: String? = null,
+    // David's 112: business accounts (type = commercial)
+    val contact_name: String? = null,
+    val tax_id: String? = null
 ) : Parcelable {
+    val isCompany get() = type == "commercial"
     val fullName get() = "$first_name ${last_name ?: ""}".trim()
     val initials get() = "${first_name.take(1)}${(last_name ?: "").take(1)}".uppercase()
     val fullAddress get() = listOfNotNull(address, city, state, zip).joinToString(", ")
 }
+
+// ─── David's 112: a business account's service location ("hq" = the customer's own address) ──
+data class CustomerLocation(
+    val id: String = "",
+    val nickname: String = "",
+    val address: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    val zip: String? = null,
+    val note: String? = null,
+    val is_hq: Boolean = false
+) {
+    val label get() = if (is_hq) "HQ" else nickname
+    val line get() = listOfNotNull(address, city, state, zip).filter { it.isNotBlank() }.joinToString(", ")
+}
+data class CustomerLocationsResponse(val locations: List<CustomerLocation> = emptyList())
 
 // ─── Lead ─────────────────────────────────────────────────────────────────
 
@@ -329,6 +350,12 @@ data class Job(
     val cust_address: String? = null,
     val cust_city: String? = null,
     val cust_state: String? = null,
+    // David's 112: business account + chosen service location
+    val cust_type: String? = null,
+    val cust_contact_name: String? = null,
+    val service_location_id: String? = null,
+    val service_location_name: String? = null,
+    val service_location_note: String? = null,
     val cust_lat: Double? = null,
     val cust_lng: Double? = null,
     val tech_first: String? = null,

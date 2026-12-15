@@ -295,6 +295,16 @@ interface ApiService {
 
     // P2.21: DELETE customers/{id} removed — customers are permanent (backend 403).
 
+    // David's 112: a company's service locations
+    @GET("customers/{id}/locations")
+    suspend fun getCustomerLocations(@Path("id") id: String): Response<CustomerLocationsResponse>
+    @POST("customers/{id}/locations")
+    suspend fun addCustomerLocation(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<CustomerLocation>
+    @PUT("customers/{id}/locations/{locId}")
+    suspend fun updateCustomerLocation(@Path("id") id: String, @Path("locId") locId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<CustomerLocation>
+    @DELETE("customers/{id}/locations/{locId}")
+    suspend fun deleteCustomerLocation(@Path("id") id: String, @Path("locId") locId: String): Response<Map<String, @JvmSuppressWildcards Any?>>
+
     @GET("customers/{id}/stats")
     suspend fun getCustomerStats(@Path("id") id: String): Response<Map<String, Any>>
 

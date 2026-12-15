@@ -1991,7 +1991,8 @@ fun JobDetailScreen(
                         }
                     }
                 }
-                job.custFullAddress.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.LocationOn, "Address", it) }
+                if (job.cust_type == "commercial") job.cust_contact_name?.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.Person, "Contact", it) }
+                job.custFullAddress.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.LocationOn, if (job.cust_type == "commercial") "Billing" else "Address", it) }
             } }
             // David's 81a/e: job details in place (address, schedule, duration, tags); completed-job line.
             if (com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "edit_self") && !isPartnerReceiver) {
@@ -2011,7 +2012,7 @@ fun JobDetailScreen(
             job.fullAddress.takeIf { it.isNotBlank() }?.let { addr ->
                 item { CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Job Site", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Job Site" + (job.service_location_name?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         IconButton(onClick = {
                             val encoded = Uri.encode(addr)
                             val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encoded"))
@@ -2021,6 +2022,7 @@ fun JobDetailScreen(
                         }) { Icon(Icons.Default.Navigation, null, tint = AppColors.Blue) }
                     }
                     InfoRow(Icons.Default.LocationOn, "Address", addr)
+                    job.service_location_note?.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.Info, "Note", it) }
                 } }
             }
             if (job.line_items.isNotEmpty()) {
@@ -3494,6 +3496,33 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     var custEmail     by remember { mutableStateOf("") }
     var customerId    by remember { mutableStateOf<String?>(null) }
     var ticketNum     by remember { mutableStateOf("") }
+    // David's 112: Private (person) or Company (business account with service locations)
+    var custMode      by remember { mutableStateOf("private") }
+    var contactName   by remember { mutableStateOf("") }
+    var taxId         by remember { mutableStateOf("") }
+    var serviceLocId  by remember { mutableStateOf("") }
+    var origLocId     by remember { mutableStateOf("") }
+    val locVm: com.ultimatepro.ui.customers.CompanyLocationsViewModel = hiltViewModel()
+    LaunchedEffect(customerId, custMode) {
+        val cid = customerId
+        if (custMode == "company" && cid != null) locVm.load(cid) else locVm.clear()
+    }
+    fun pickLocation(l: com.ultimatepro.domain.model.CustomerLocation) {
+        serviceLocId = l.id
+        address = l.address ?: ""; city = l.city ?: ""; stateCode = l.state ?: ""; zip = l.zip ?: ""
+        lat = null; lng = null
+    }
+    fun pickCompany(c: com.ultimatepro.domain.model.Customer) {
+        customerId = c.id; custName = c.first_name; custPhone = c.phone ?: ""; custEmail = c.email ?: ""
+        contactName = c.contact_name ?: ""; taxId = c.tax_id ?: ""
+        if (address.isBlank() || address == (c.address ?: "")) {
+            address = c.address ?: ""; city = c.city ?: ""; stateCode = c.state ?: ""; zip = c.zip ?: ""
+            serviceLocId = "hq"
+        } else serviceLocId = ""
+    }
+    fun clearCompany() {
+        customerId = null; custName = ""; custPhone = ""; custEmail = ""; contactName = ""; taxId = ""; serviceLocId = ""
+    }
     val extraCustPhones = remember { mutableStateListOf<String>() }
     val extraCustEmails = remember { mutableStateListOf<String>() }
 
@@ -3562,8 +3591,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     LaunchedEffect(prefillCustomerId) {
         if (!isEdit && !prefillCustomerId.isNullOrBlank() && customerId == null) {
             vm.fetchCustomer(prefillCustomerId)?.let { c ->
+                if (c.isCompany) { custMode = "company"; pickCompany(c) } else {
                 customerId = c.id; custName = c.fullName; custPhone = c.phone ?: ""; custEmail = c.email ?: ""
                 if (address.isBlank()) { address = c.address ?: ""; city = c.city ?: ""; stateCode = c.state ?: ""; zip = c.zip ?: "" }
+                }
             }
         }
     }
@@ -3577,6 +3608,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                     lat        = job.lat; lng = job.lng
                     type       = job.type
                     custName   = job.customerName; customerId = job.customer_id; custPhone = job.cust_phone ?: ""
+                    if (job.cust_type == "commercial") { custMode = "company"; serviceLocId = job.service_location_id ?: ""; origLocId = serviceLocId }
                     assignedTo = job.assigned_to; assignedRosterTechId = job.assigned_roster_tech_id
                     assignCat  = when {
                         job.assigned_roster_tech_id != null -> "roster"
@@ -3704,7 +3736,8 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "source_type"             to sourceType,
                 "job_source_id"           to jobSourceId,
                 "ad_channel_id"           to adChannelId
-            )) { if (sendToTech) notifyAssignedTech(editJobId); onSaved() }
+            ) + (if (serviceLocId.isNotBlank() && serviceLocId != origLocId) mapOf("service_location_id" to serviceLocId) else emptyMap())
+            ) { if (sendToTech) notifyAssignedTech(editJobId); onSaved() }
             return
         }
         val nameParts = custName.trim().split(" ", limit = 2)
@@ -3745,10 +3778,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "notify_email"         to if (isNonSelf) notifyEmail else false,
                 "notify_push"          to if (isNonSelf) notifyPush else false,
                 "skip_duplicate_check" to true
-            ),
+            ) + (if (custMode == "company" && serviceLocId.isNotBlank()) mapOf("service_location_id" to serviceLocId) else emptyMap()),
             customerData = if (resolvedCustomerId == null && custName.isNotBlank()) mapOf(
-                "first_name" to (nameParts.getOrNull(0) ?: ""),
-                "last_name"  to (nameParts.getOrNull(1) ?: ""),
+                "first_name" to (if (custMode == "company") custName.trim() else (nameParts.getOrNull(0) ?: "")),
+                "last_name"  to (if (custMode == "company") "" else (nameParts.getOrNull(1) ?: "")),
                 "phone"      to custPhone.ifBlank { null },
                 // P2.35: a pasted 2nd phone lands in the dedicated phone2 column so it
                 // shows in the job's phone section (not notes); 3rd+ go to contacts below.
@@ -3758,7 +3791,9 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 "city"       to city.ifBlank { null },
                 "state"      to stateCode.ifBlank { null },
                 "zip"        to zip.ifBlank { null }
-            ) else null,
+            ) + (if (custMode == "company") mapOf("type" to "commercial",
+                "contact_name" to contactName.trim().ifBlank { null }, "tax_id" to taxId.trim().ifBlank { null }) else emptyMap())
+            else null,
             // New customer: #2 went to phone2, so only #3+ become customer_contacts.
             // Existing customer (no customerData): keep all extras as contacts.
             extraPhones = if (resolvedCustomerId == null && custName.isNotBlank()) extraCustPhones.drop(1) else extraCustPhones.toList(),
@@ -4007,6 +4042,43 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                         }
                     }
                 }
+                val eid = customerId
+                if (custMode == "company" && eid != null)
+                    com.ultimatepro.ui.customers.ServiceLocationPicker(eid, serviceLocId, onPick = { pickLocation(it) }, vm = locVm)
+            } else {
+            com.ultimatepro.ui.customers.CustomerModePicker(custMode) { m ->
+                if (m != custMode) {
+                    custMode = m
+                    // a picked customer of the other kind no longer fits: start the customer part over
+                    if (customerId != null) clearCompany()
+                    locVm.clearResults()
+                }
+            }
+            if (custMode == "company") {
+                val cid = customerId
+                if (cid != null) {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(12.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Business, null, tint = AppColors.Blue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(custName.ifBlank { "Company" }, fontWeight = FontWeight.SemiBold)
+                                val sub = listOf(contactName, custPhone).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { clearCompany() }, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Close, "Clear") }
+                        }
+                    }
+                    com.ultimatepro.ui.customers.LateBalanceWarning(customerId)
+                    com.ultimatepro.ui.customers.ServiceLocationPicker(cid, serviceLocId, onPick = { pickLocation(it) }, vm = locVm)
+                } else {
+                    com.ultimatepro.ui.customers.CompanySearchField(custName, { custName = it }, onPick = { pickCompany(it) }, vm = locVm)
+                    OutlinedTextField(contactName, { contactName = it }, label = { Text("Contact person") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                    OutlinedTextField(custPhone, { custPhone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    OutlinedTextField(custEmail, { custEmail = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    OutlinedTextField(taxId, { taxId = it }, label = { Text("Tax ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                    Text("The address below becomes the company's HQ / billing address.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             } else {
             if (customerId != null) {
                 OutlinedTextField(custName, { custName = it; customerId = null }, label = { Text("Customer Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), trailingIcon = { Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green) })
@@ -4034,6 +4106,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 }
             }
             AppButton(onClick = { extraCustEmails.add("") }, label = "+ Add email", ghost = true)
+            } // end else — Private mode inputs
             } // end else — create-mode editable customer inputs
 
             // ── ADDRESS ───────────────────────────────────────────────────

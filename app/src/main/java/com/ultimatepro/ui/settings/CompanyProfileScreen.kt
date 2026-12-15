@@ -63,6 +63,7 @@ data class CompanyProfileState(
     val state:         String   = "",
     val zip:           String   = "",
     val tagline:       String   = "",
+    val taxId:         String   = "",   // David's 112
     val defaultTerms:  String   = "",
     val logoUrl:       String   = "",
     val ucmId:         String   = "",
@@ -136,6 +137,7 @@ class CompanyProfileViewModel @Inject constructor(
                         state    = c.state ?: "",
                         zip      = c.zip ?: "",
                         tagline  = c.tagline ?: "",
+                        taxId    = c.tax_id ?: "",
                         defaultTerms = c.default_terms ?: "",
                         logoUrl  = c.logo_url ?: "",
                         ucmId    = c.ultimatecrm_id ?: "",
@@ -158,6 +160,7 @@ class CompanyProfileViewModel @Inject constructor(
                 "state"   -> s.copy(state = value)
                 "zip"     -> s.copy(zip = value)
                 "tagline" -> s.copy(tagline = value)
+                "tax_id"  -> s.copy(taxId = value)
                 "default_terms" -> s.copy(defaultTerms = value)
                 else      -> s
             }
@@ -197,6 +200,7 @@ class CompanyProfileViewModel @Inject constructor(
                 "state"    to s.state.trim(),
                 "zip"      to s.zip.trim(),
                 "tagline"  to s.tagline.trim(),
+                "tax_id"   to s.taxId.trim(),
                 "default_terms" to s.defaultTerms.trim(),
                 "logo_url" to s.logoUrl,
             )
@@ -695,6 +699,7 @@ fun CompanyProfileScreen(
 
             CompanyField("Company Name", s.name, { vm.setField("name", it) })
             CompanyField("Tagline / Description", s.tagline, { vm.setField("tagline", it) }, maxLines = 2)
+            CompanyField("Tax ID", s.taxId, { vm.setField("tax_id", it) })
 
             // ── CONTACT ─────────────────────────────────────────────────
             SectionLabel("CONTACT")
