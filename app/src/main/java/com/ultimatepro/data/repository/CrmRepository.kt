@@ -263,6 +263,7 @@ class CrmRepository @Inject constructor(
     suspend fun deleteCustomRole(id: String)                        = call { api.deleteCustomRole(id) }
     suspend fun resendJobLink(jobId: String)                        = call { api.resendJobLink(jobId) }
     suspend fun revokeJobLink(jobId: String)                        = call { api.revokeJobLink(jobId) }
+    suspend fun restoreJobLink(jobId: String)                        = call { api.restoreJobLink(jobId) }
     suspend fun getJobEvents(jobId: String)                         = call { api.getJobEvents(jobId) }
 
     // ── Customers ─────────────────────────────────────────────────────────

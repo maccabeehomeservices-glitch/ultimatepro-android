@@ -241,6 +241,9 @@ interface ApiService {
     @POST("jobs/{id}/link/revoke")
     suspend fun revokeJobLink(@Path("id") id: String): Response<Map<String, Any?>>
 
+    @POST("jobs/{id}/link/restore")   // David's 104
+    suspend fun restoreJobLink(@Path("id") id: String): Response<Map<String, Any?>>
+
     @GET("jobs/{id}/events")
     suspend fun getJobEvents(@Path("id") id: String): Response<List<Map<String, Any?>>>
 

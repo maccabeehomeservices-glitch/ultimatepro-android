@@ -311,6 +311,15 @@ class JobViewModel @Inject constructor(
             }
         }
     }
+    fun restoreJobLink(id: String) {   // David's 104
+        viewModelScope.launch {
+            when (val r = repo.restoreJobLink(id)) {
+                is Result.Success -> { _s.update { it.copy(dispatchMsg = "Job link turned on") }; refreshJob(id) }
+                is Result.Error -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+
     fun revokeJobLink(id: String) {
         viewModelScope.launch {
             when (val r = repo.revokeJobLink(id)) {
@@ -1930,7 +1939,7 @@ fun JobDetailScreen(
                 }
                 job.latest_offer?.let { offer ->
                     OfferLine(offer, job.job_link, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
-                        onResend = { vm.resendJobLink(jobId) }, onRevoke = { vm.revokeJobLink(jobId) })
+                        onResend = { vm.resendJobLink(jobId) }, onRevoke = { vm.revokeJobLink(jobId) }, onRestore = { vm.restoreJobLink(jobId) })
                 }
             } }
             item { CRMCard {
@@ -4687,7 +4696,7 @@ private fun offerWhen(iso: String?): String = try {
 } catch (e: Exception) { "" }
 
 @Composable
-private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, onResend: () -> Unit, onRevoke: () -> Unit) {
+private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, onResend: () -> Unit, onRevoke: () -> Unit, onRestore: () -> Unit = {}) {
     val name = offer.tech_name ?: "Technician"
     val (text, color) = when (offer.status) {
         "sent"      -> "Offer sent to $name, waiting" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -4709,11 +4718,20 @@ private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, o
             Text("Job link active" + (link.last_used_at?.let { ", last opened ${offerWhen(it)}" } ?: ", not opened yet"),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (offer.status == "accepted" && link != null && !link.active) {
+            Text("Job link off: the tech's link does not open.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // David's 104: an on/off switch that stays on the screen (it used to be a button that disappeared).
+        if (canManage && offer.status == "accepted" && link != null) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (link.active) "Job link on" else "Job link off", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                com.ultimatepro.ui.common.AppSwitch(checked = link.active, onCheckedChange = { on -> if (on) onRestore() else onRevoke() })
+            }
+        }
         if (canManage) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 if (offer.status !in listOf("rejected", "expired", "cancelled"))
                     AppButton(onClick = onResend, label = if (offer.status == "sent") "Send offer again" else "Send job text again")
-                if (offer.status == "accepted" && link?.active == true) AppButton(onClick = onRevoke, label = "Turn off job link")
             }
             // The real tech link (/j/<token>), so the office can test or forward it. Never the office job page address.
             val url = link?.url
@@ -4731,7 +4749,7 @@ private fun OfferLine(offer: JobOffer, link: JobLinkInfo?, canManage: Boolean, o
 
 private val EVENT_KIND = mapOf(
     "offer_sent" to "Offer sent", "offer_accepted" to "Accepted", "offer_rejected" to "Rejected", "offer_expired" to "Offer expired", "offer_failed" to "Offer not delivered",
-    "link_action" to "Through job link", "link_revoked" to "Job link turned off", "edit" to "Edited", "status" to "Status",
+    "link_action" to "Through job link", "link_revoked" to "Job link turned off", "link_restored" to "Job link turned on", "edit" to "Edited", "status" to "Status",
     "payment" to "Payment", "parts" to "Parts", "dispatch_started" to "Auto dispatch started", "dispatch_nobody" to "Nobody accepted",
 )
 
