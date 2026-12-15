@@ -2021,8 +2021,8 @@ fun EstimateSignScreen(
 }
 
 /** David's 75: the job already has an unpaid invoice. Same text and choices as web.
- *  David's 103: an estimate edited after it was converted gets its own invoice back (own_invoice):
- *  Replace only, since Keep & Add would bill the same items twice. */
+ *  David's 103: an estimate edited after it went onto an invoice gets that invoice back (own_invoice):
+ *  Replace only (swaps just its old lines), since Keep & Add would bill the same items twice. */
 @Composable
 private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPick: (mode: String, invoiceId: String) -> Unit) {
     val inv = o["open_invoice"] as? Map<*, *> ?: return
@@ -2037,8 +2037,8 @@ private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPi
         text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val n = (inv["items"] as? Number)?.toInt() ?: 0
             if (own) {
-                Text("${inv["invoice_number"] ?: "The invoice"} still has this estimate's old items ($n).")
-                Text("Replace swaps them for the edited items. Keep & Add isn't offered here: it would bill the same items twice.", style = MaterialTheme.typography.bodySmall)
+                Text("${inv["invoice_number"] ?: "The invoice"} still has this estimate's old items.")
+                Text("Replace swaps them for the edited items. Anything else on the invoice stays. Keep & Add isn't offered here: it would bill the same items twice.", style = MaterialTheme.typography.bodySmall)
             } else {
                 Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
                 Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
