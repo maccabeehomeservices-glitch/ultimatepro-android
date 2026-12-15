@@ -66,6 +66,12 @@ class BillingAgreementViewModel @Inject constructor(private val repo: CrmReposit
     private val _msg = MutableStateFlow<String?>(null)
     val msg = _msg.asStateFlow()
     private var customerId: String? = null
+    private val _canEdit = MutableStateFlow(false)
+    val canEdit = _canEdit.asStateFlow()
+    init { viewModelScope.launch {
+        val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+        _canEdit.value = com.ultimatepro.domain.model.canUi(repo.getCurrentUser()?.role, perms, "customers", "full")
+    } }
 
     fun load(cid: String) = viewModelScope.launch {
         customerId = cid
@@ -112,6 +118,7 @@ fun BillingAgreementCard(customerId: String, customerEmail: String?, vm: Billing
     val meta by vm.meta.collectAsState()
     val busy by vm.busy.collectAsState()
     val msg by vm.msg.collectAsState()
+    val canEdit by vm.canEdit.collectAsState()
     LaunchedEffect(customerId) { vm.load(customerId) }
     LaunchedEffect(msg) { msg?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show(); vm.clearMsg() } }
 
@@ -142,7 +149,7 @@ fun BillingAgreementCard(customerId: String, customerEmail: String?, vm: Billing
     CRMCard {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("Billing Agreement", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (draft == null && sent == null) AppButton(onClick = { vm.create(customerId) { openEdit(it) } }, label = if (active != null) "New Agreement" else "Set Up", enabled = !busy)
+            if (canEdit && draft == null && sent == null) AppButton(onClick = { vm.create(customerId) { openEdit(it) } }, label = if (active != null) "New Agreement" else "Set Up", enabled = !busy)
         }
         Spacer(Modifier.height(6.dp))
         if (active != null) {
@@ -163,11 +170,11 @@ fun BillingAgreementCard(customerId: String, customerEmail: String?, vm: Billing
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(onClick = { view = s }, label = "View")
-                AppButton(onClick = { sendFor = s }, label = "Resend")
+                if (canEdit) AppButton(onClick = { sendFor = s }, label = "Resend")
                 str(s["sign_url"]).takeIf { it.isNotBlank() }?.let { u -> AppButton(onClick = { copy(u, "Link copied") }, label = "Copy Link") }
             }
         }
-        draft?.let { dr ->
+        draft?.takeIf { canEdit }?.let { dr ->
             Spacer(Modifier.height(8.dp))
             Text("Draft · ${str(dr["terms_label"])}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
@@ -297,7 +304,7 @@ fun BillingAgreementCard(customerId: String, customerEmail: String?, vm: Billing
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { confirmVoid = v; view = null }, label = "Void", labelColor = AppColors.Red, enabled = !busy)
+                    if (canEdit) AppButton(onClick = { confirmVoid = v; view = null }, label = "Void", labelColor = AppColors.Red, enabled = !busy)
                     str(v["sign_url"]).takeIf { it.isNotBlank() }?.let { u ->
                         AppButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }, label = "Open Page")
                     }
