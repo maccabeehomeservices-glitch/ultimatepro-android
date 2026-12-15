@@ -750,8 +750,12 @@ fun SmsThreadScreen(
             }
         },
         bottomBar = {
+            // David's 105: the box sat under the phone's buttons and the keyboard covered it. It now
+            // stays above the navigation buttons and rides up with the keyboard; mic = speech to text.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -763,6 +767,8 @@ fun SmsThreadScreen(
                     shape         = RoundedCornerShape(24.dp),
                     maxLines      = 4,
                 )
+                MicButton(onText = { spoken -> replyText = if (replyText.isBlank()) spoken else "${replyText.trimEnd()} $spoken" },
+                    prompt = "Speak your message")
                 IconButton(
                     onClick  = {
                         val msg = replyText.trim()
