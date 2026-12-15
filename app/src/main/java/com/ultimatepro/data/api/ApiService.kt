@@ -990,6 +990,9 @@ interface ApiService {
     @GET("sources/contacts")
     suspend fun getSourceContacts(): Response<List<Map<String, Any>>>
 
+    @GET("sources/meta")
+    suspend fun getSourceMeta(): Response<Map<String, Any>>
+
     @POST("sources/contacts")
     suspend fun createSourceContact(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 

@@ -1,5 +1,6 @@
 package com.ultimatepro.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,6 +54,32 @@ class JobSourceViewModel @Inject constructor(private val repo: CrmRepository) : 
     val msg = _msg.asStateFlow()
 
     fun clearMsg() { _msg.value = null }
+
+    private val _canEdit = MutableStateFlow(false)
+    val canEdit = _canEdit.asStateFlow()
+    private val _canSeeRates = MutableStateFlow(false)
+    val canSeeRates = _canSeeRates.asStateFlow()
+    private val _payMethods = MutableStateFlow<List<String>>(emptyList())
+    val payMethods = _payMethods.asStateFlow()
+    init { viewModelScope.launch {
+        val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+        _canEdit.value = com.ultimatepro.domain.model.canUi(repo.getCurrentUser()?.role, perms, "job_sources_commissions", "full")
+        (repo.getSourceMeta() as? Result.Success)?.data?.let { m ->
+            _canSeeRates.value = m["can_see_rates"] as? Boolean ?: false
+            _payMethods.value = (m["pay_methods"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        }
+    } }
+
+    fun addContactBody(body: Map<String, Any?>, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            when (val r = repo.createSourceContactBody(body)) {
+                is Result.Success -> { _contacts.value = _contacts.value + r.data; onDone() }
+                is Result.Error   -> _msg.value = r.message
+            }
+            _loading.value = false
+        }
+    }
 
     fun loadContacts() {
         viewModelScope.launch {
@@ -182,6 +209,9 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
     val commissionRules by vm.commissionRules.collectAsState()
     val loading         by vm.loading.collectAsState()
     val msg             by vm.msg.collectAsState()
+    val canEdit         by vm.canEdit.collectAsState()
+    val canSeeRates     by vm.canSeeRates.collectAsState()
+    val payMethods      by vm.payMethods.collectAsState()
 
     var selectedTab          by remember { mutableStateOf(0) }
     var showAddContact       by remember { mutableStateOf(false) }
@@ -218,11 +248,11 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
             }
         },
         floatingActionButton = {
-            if (selectedTab == 0) {
+            if (selectedTab == 0 && canEdit) {
                 FloatingActionButton(onClick = { showAddContact = true }, containerColor = AppColors.Blue) {
                     Icon(Icons.Default.Add, null, tint = androidx.compose.ui.graphics.Color.White)
                 }
-            } else if (selectedTab == 2) {
+            } else if (selectedTab == 2 && canEdit) {
                 FloatingActionButton(onClick = { editRule = null; showCommissionDialog = true }, containerColor = AppColors.Blue) {
                     Icon(Icons.Default.Add, null, tint = androidx.compose.ui.graphics.Color.White)
                 }
@@ -241,6 +271,7 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
                 0 -> SourceContactsTab(
                     contacts       = contacts,
                     loading        = loading,
+                    canEdit        = canEdit,
                     onToggle       = { c -> vm.updateContact(c.id, mapOf("is_active" to !c.isActive)) },
                     onEdit         = { editContact = it },
                     onDelete       = { showDeleteContact = it }
@@ -264,24 +295,15 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
     // ── Add/Edit Contact Dialog ─────────────────────────────────────────────
     if (showAddContact || editContact != null) {
         AddEditContactDialog(
-            initial   = editContact,
-            loading   = loading,
-            onDismiss = { showAddContact = false; editContact = null },
-            onSave    = { name, co, phone, email, pct, upd, cls, notes ->
+            initial     = editContact,
+            loading     = loading,
+            canSeeRates = canSeeRates,
+            payMethods  = payMethods,
+            onDismiss   = { showAddContact = false; editContact = null },
+            onSave      = { body ->
                 val initial = editContact
-                if (initial == null) {
-                    vm.addContact(name, co, phone, email, pct, upd, cls, notes) {
-                        showAddContact = false
-                    }
-                } else {
-                    vm.updateContact(initial.id, mapOf(
-                        "name" to name, "company_name" to co.ifBlank { null },
-                        "phone" to phone.ifBlank { null }, "email" to email.ifBlank { null },
-                        "profit_allocation_pct" to pct,
-                        "send_updates" to upd, "send_closings" to cls,
-                        "notes" to notes.ifBlank { null }
-                    )) { editContact = null }
-                }
+                if (initial == null) vm.addContactBody(body) { showAddContact = false }
+                else vm.updateContact(initial.id, body) { editContact = null }
             }
         )
     }
@@ -358,6 +380,7 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
 private fun SourceContactsTab(
     contacts: List<JobSource>,
     loading:  Boolean,
+    canEdit:  Boolean,
     onToggle: (JobSource) -> Unit,
     onEdit:   (JobSource) -> Unit,
     onDelete: (JobSource) -> Unit
@@ -383,7 +406,7 @@ private fun SourceContactsTab(
     }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(contacts, key = { it.id }) { contact ->
-            SourceContactCard(contact, onToggle, onEdit, onDelete)
+            SourceContactCard(contact, canEdit, onToggle, onEdit, onDelete)
         }
     }
 }
@@ -391,6 +414,7 @@ private fun SourceContactsTab(
 @Composable
 private fun SourceContactCard(
     contact:  JobSource,
+    canEdit:  Boolean,
     onToggle: (JobSource) -> Unit,
     onEdit:   (JobSource) -> Unit,
     onDelete: (JobSource) -> Unit
@@ -408,14 +432,29 @@ private fun SourceContactCard(
                 contact.phone?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                contact.contactName?.let {
+                    Text("Contact: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (contact.leadPhones.isNotEmpty()) {
+                    Text("Leads from: " + contact.leadPhones.joinToString(", ") { fmtLeadPhone(it) },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (contact.profitAllocationPct > 0) {
                     Text("${jsPct(contact.profitAllocationPct)}% profit allocation",
                         style = MaterialTheme.typography.labelSmall, color = AppColors.Green)
                 }
+                contact.payMethod?.let {
+                    Text("Paid by ${PAY_LABELS[it] ?: it}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (contact.autoDispatch) {
+                    Text("Auto dispatch", style = MaterialTheme.typography.labelSmall, color = AppColors.Blue)
+                }
             }
-            AppSwitch(checked = contact.isActive, onCheckedChange = { onToggle(contact) })
-            IconButton(onClick = { onEdit(contact) }) { Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            IconButton(onClick = { onDelete(contact) }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+            if (canEdit) {
+                AppSwitch(checked = contact.isActive, onCheckedChange = { onToggle(contact) })
+                IconButton(onClick = { onEdit(contact) }) { Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                IconButton(onClick = { onDelete(contact) }) { Icon(Icons.Default.Delete, null, tint = AppColors.Red) }
+            }
         }
     }
 }
@@ -472,9 +511,10 @@ private fun AdChannelsTab(
 private fun AddEditContactDialog(
     initial:  JobSource?,
     loading:  Boolean,
+    canSeeRates: Boolean,
+    payMethods: List<String>,
     onDismiss: () -> Unit,
-    onSave: (name: String, company: String, phone: String, email: String,
-             profitPct: Double, sendUpdates: Boolean, sendClosings: Boolean, notes: String) -> Unit
+    onSave: (Map<String, Any?>) -> Unit
 ) {
     val isEdit = initial != null
     var name         by remember(initial) { mutableStateOf(initial?.name ?: "") }
@@ -485,6 +525,12 @@ private fun AddEditContactDialog(
     var sendUpdates  by remember(initial) { mutableStateOf(initial?.sendUpdates ?: true) }
     var sendClosings by remember(initial) { mutableStateOf(initial?.sendClosings ?: true) }
     var notes        by remember(initial) { mutableStateOf(initial?.notes ?: "") }
+    var contactName  by remember(initial) { mutableStateOf(initial?.contactName ?: "") }
+    var leadPhones   by remember(initial) { mutableStateOf(initial?.leadPhones?.joinToString("\n") { fmtLeadPhone(it) } ?: "") }
+    var payMethod    by remember(initial) { mutableStateOf(initial?.payMethod ?: "") }
+    var payDetails   by remember(initial) { mutableStateOf(initial?.payDetails ?: "") }
+    var autoDispatch by remember(initial) { mutableStateOf(initial?.autoDispatch ?: false) }
+    var pickPay      by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -507,6 +553,12 @@ private fun AddEditContactDialog(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
                 )
                 OutlinedTextField(
+                    value = contactName, onValueChange = { contactName = it },
+                    label = { Text("Contact person (optional)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                )
+                OutlinedTextField(
                     value = phone, onValueChange = { phone = it },
                     label = { Text("Phone") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
@@ -519,12 +571,47 @@ private fun AddEditContactDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next)
                 )
                 OutlinedTextField(
-                    value = profitPct, onValueChange = { profitPct = it },
-                    label = { Text("Profit allocation %") }, singleLine = true,
+                    value = leadPhones, onValueChange = { leadPhones = it },
+                    label = { Text("Numbers they send leads from") }, minLines = 2,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                    supportingText = { Text("% of job net given to this contact") }
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    supportingText = { Text("One per line. A text from one of these becomes a new job with this source.") }
                 )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto dispatch their leads", style = MaterialTheme.typography.bodyMedium)
+                        Text("Offers the job to your auto dispatch list right away.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppSwitch(checked = autoDispatch, onCheckedChange = { autoDispatch = it })
+                }
+                if (canSeeRates) {
+                    OutlinedTextField(
+                        value = profitPct, onValueChange = { profitPct = it },
+                        label = { Text("Their rate (profit allocation %)") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                        supportingText = { Text("% of job net given to this contact") }
+                    )
+                    Box {
+                        OutlinedTextField(
+                            value = if (payMethod.isBlank()) "Not set" else (PAY_LABELS[payMethod] ?: payMethod), onValueChange = {},
+                            readOnly = true, label = { Text("How we pay them") },
+                            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+                            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)
+                        )
+                        Box(Modifier.matchParentSize().clickableNoRipple { pickPay = true })
+                        DropdownMenu(expanded = pickPay, onDismissRequest = { pickPay = false }) {
+                            DropdownMenuItem(text = { Text("Not set") }, onClick = { payMethod = ""; pickPay = false })
+                            payMethods.forEach { m -> DropdownMenuItem(text = { Text(PAY_LABELS[m] ?: m) }, onClick = { payMethod = m; pickPay = false }) }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = payDetails, onValueChange = { payDetails = it },
+                        label = { Text("Pay details (optional)") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                        supportingText = { Text("e.g. Zelle email, check address") }
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Send status updates", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     AppSwitch(checked = sendUpdates, onCheckedChange = { sendUpdates = it })
@@ -543,8 +630,21 @@ private fun AddEditContactDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val pct = profitPct.toDoubleOrNull() ?: 0.0
-                    onSave(name.trim(), company, phone, email, pct, sendUpdates, sendClosings, notes)
+                    val body = mutableMapOf<String, Any?>(
+                        "name" to name.trim(), "company_name" to company.trim().ifBlank { null },
+                        "contact_name" to contactName.trim().ifBlank { null },
+                        "phone" to phone.trim().ifBlank { null }, "email" to email.trim().ifBlank { null },
+                        "lead_phones" to leadPhones.split('\n', ',', ';').map { it.trim() }.filter { it.isNotEmpty() },
+                        "auto_dispatch" to autoDispatch,
+                        "send_updates" to sendUpdates, "send_closings" to sendClosings,
+                        "notes" to notes.trim().ifBlank { null }
+                    )
+                    if (canSeeRates) {
+                        body["profit_allocation_pct"] = profitPct.toDoubleOrNull() ?: 0.0
+                        body["pay_method"] = payMethod.ifBlank { null }
+                        body["pay_details"] = payDetails.trim().ifBlank { null }
+                    }
+                    onSave(body)
                 },
                 enabled = name.isNotBlank() && !loading
             ) {
@@ -824,4 +924,18 @@ private fun CommissionRuleDialog(
 }
 
 // QA#46: 12.5 -> "12.5", 40.0 -> "40" (was toInt(): decimals were cut off)
+private val PAY_LABELS = mapOf("check" to "Check", "ach" to "Bank transfer (ACH)", "zelle" to "Zelle", "cash" to "Cash",
+    "card" to "Card", "paypal" to "PayPal", "venmo" to "Venmo", "other" to "Other")
+
+private fun fmtLeadPhone(d: String): String {
+    val x = d.filter { it.isDigit() }.takeLast(10)
+    return if (x.length == 10) "(${x.substring(0,3)}) ${x.substring(3,6)}-${x.substring(6)}" else d
+}
+
+@Composable
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
+    this.then(Modifier.clickable(
+        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+        indication = null, onClick = onClick))
+
 private fun jsPct(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

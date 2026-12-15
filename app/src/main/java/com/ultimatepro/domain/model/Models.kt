@@ -1234,7 +1234,12 @@ data class JobSource(
     val sendUpdates:         Boolean = true,
     val sendClosings:        Boolean = true,
     val notes:               String? = null,
-    val isActive:            Boolean = true
+    val isActive:            Boolean = true,
+    val contactName:         String? = null,
+    val leadPhones:          List<String> = emptyList(),
+    val payMethod:           String? = null,
+    val payDetails:          String? = null,
+    val autoDispatch:        Boolean = false
 )
 
 data class AdChannel(

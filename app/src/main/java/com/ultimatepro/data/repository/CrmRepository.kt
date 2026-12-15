@@ -902,8 +902,23 @@ class CrmRepository @Inject constructor(
         sendUpdates         = m["send_updates"] as? Boolean ?: true,
         sendClosings        = m["send_closings"] as? Boolean ?: true,
         notes               = m["notes"] as? String,
-        isActive            = m["is_active"] as? Boolean ?: true
+        isActive            = m["is_active"] as? Boolean ?: true,
+        contactName         = m["contact_name"] as? String,
+        leadPhones          = (m["lead_phones"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+        payMethod           = m["pay_method"] as? String,
+        payDetails          = m["pay_details"] as? String,
+        autoDispatch        = m["auto_dispatch"] as? Boolean ?: false
     )
+
+    // { pay_methods: [...], can_see_rates: bool } for the job source profile form.
+    suspend fun getSourceMeta(): Result<Map<String, Any>> = call { api.getSourceMeta() }
+
+    suspend fun createSourceContactBody(body: Map<String, Any?>): Result<JobSource> {
+        return when (val r = call { api.createSourceContact(body) }) {
+            is Result.Success -> Result.Success(mapToJobSource(r.data))
+            is Result.Error   -> Result.Error(r.message)
+        }
+    }
 
     suspend fun createSourceContact(
         name: String, companyName: String? = null, phone: String? = null, email: String? = null,
