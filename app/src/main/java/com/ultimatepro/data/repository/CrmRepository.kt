@@ -541,6 +541,7 @@ class CrmRepository @Inject constructor(
         call { api.getInvoices(status, custId, jobId, overdue, page) }
     suspend fun createInvoice(data: Map<String, Any?>)              = call { api.createInvoice(data) }
     suspend fun getInvoice(id: String)                              = call { api.getInvoice(id) }
+    suspend fun deleteInvoice(id: String)                           = call { api.deleteInvoice(id) }
     suspend fun updateInvoice(id: String, data: Map<String, Any?>) = call { api.updateInvoice(id, data) }
     suspend fun sendInvoice(id: String, sendSms: Boolean = true, sendEmail: Boolean = true, emails: List<String> = emptyList(), phones: List<String> = emptyList()) =
         call { api.sendInvoice(id, mapOf("send_sms" to sendSms, "send_email" to sendEmail, "emails" to emails, "phones" to phones)) }

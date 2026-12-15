@@ -77,6 +77,16 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
 
     init { load() }
 
+    // David's 103c: delete the whole invoice (unpaid only); its estimate can then be converted again.
+    fun deleteInvoice(id: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.deleteInvoice(id)) {
+                is Result.Success -> { _msg.value = "Invoice deleted"; onDone() }
+                is Result.Error   -> _msg.value = r.message
+            }
+        }
+    }
+
     fun load() { viewModelScope.launch { _l.value = true; when (val r = repo.getInvoices()) { is Result.Success -> _invs.value = r.data.invoices; else -> {} }; _l.value = false } }
     // David's 77: Add tax on the invoice. The job's city (else the customer's) picks the area;
     // a city in no area gets "Set tax rate". The server re-taxes every line by the area rule.
@@ -470,6 +480,8 @@ fun InvoiceDetailScreen(
     val role by authVm.role.collectAsState()
     val snack  = remember { SnackbarHostState() }
     var showPaymentOptions by remember { mutableStateOf(false) }
+    var showDeleteInvoice by remember { mutableStateOf(false) }
+    var deletingInvoice by remember { mutableStateOf(false) }
     // P2.40: inline line-item edit mode + the editable draft (seeded from the invoice on open).
     var editing by remember(id) { mutableStateOf(false) }
     val draft = remember(id) { mutableStateListOf<EditItem>() }
@@ -719,6 +731,23 @@ fun InvoiceDetailScreen(
                         "partial", "partially_paid" -> {
                             AppButton(onClick = { onReceipt(i.id) }, label = "Send Partial Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
                         }
+                    }
+                    // David's 103c: Delete Invoice, only while nothing is paid (same rule as web + server).
+                    if (i.status !in listOf("paid", "partial", "partially_paid", "void") && i.amount_paid <= 0.0 &&
+                        com.ultimatepro.domain.model.canUi(role, perms, "estimates_invoices", "full")) {
+                        AppButton(onClick = { showDeleteInvoice = true }, label = "Delete Invoice", labelColor = AppColors.Red, leadingIcon = Icons.Default.Delete, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (showDeleteInvoice) {
+                        AlertDialog(
+                            onDismissRequest = { if (!deletingInvoice) showDeleteInvoice = false },
+                            title = { Text("Delete Invoice") },
+                            text = { Text("Delete ${i.invoice_number}? This cannot be undone. Its estimate can be converted to a new invoice.") },
+                            confirmButton = { AppButton(enabled = !deletingInvoice, onClick = {
+                                deletingInvoice = true
+                                vm.deleteInvoice(i.id) { deletingInvoice = false; showDeleteInvoice = false; onBack() }
+                            }, label = if (deletingInvoice) "Deleting..." else "Delete", labelColor = AppColors.Red) },
+                            dismissButton = { AppButton(enabled = !deletingInvoice, onClick = { showDeleteInvoice = false }, label = "Cancel") }
+                        )
                     }
                     // QA#33: on-site payment (cash/check/card/QR) for ANY unpaid invoice, same as web
                     // (InvoiceDetail "Charge Payment" when status != paid). It was only offered once the
