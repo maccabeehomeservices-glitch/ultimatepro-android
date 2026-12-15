@@ -518,6 +518,15 @@ class CrmRepository @Inject constructor(
     suspend fun getPaymentAccount()                      = call { api.getPaymentAccount() }
     suspend fun putPaymentAccount(body: Map<String, Any?>) = call { api.putPaymentAccount(body) }.also { cardReadyCache = null; paymentMethodsCache = null }
     suspend fun deletePaymentAccount()                   = call { api.deletePaymentAccount() }.also { cardReadyCache = null; paymentMethodsCache = null }
+    suspend fun getAgreementMeta()                       = call { api.getAgreementMeta() }
+    suspend fun putAgreementTemplate(text: String)       = call { api.putAgreementTemplate(mapOf("text" to text)) }
+    suspend fun getCustomerAgreements(customerId: String) = call { api.getCustomerAgreements(customerId) }
+    suspend fun createAgreement(body: Map<String, Any?>) = call { api.createAgreement(body) }
+    suspend fun updateAgreement(id: String, body: Map<String, Any?>) = call { api.updateAgreement(id, body) }
+    suspend fun deleteAgreement(id: String)              = call { api.deleteAgreement(id) }
+    suspend fun sendAgreement(id: String, body: Map<String, Any?>) = call { api.sendAgreement(id, body) }
+    suspend fun voidAgreement(id: String)                = call { api.voidAgreement(id) }
+    suspend fun setPortalPhoto(jobId: String, url: String, hidden: Boolean) = call { api.setPortalPhoto(jobId, mapOf("photo_url" to url, "hidden" to hidden)) }
     suspend fun getAutoDispatch()                        = call { api.getAutoDispatch() }
     suspend fun putAutoDispatch(body: Map<String, Any?>) = call { api.putAutoDispatch(body) }
     suspend fun stopDispatch(jobId: String)              = call { api.stopDispatch(jobId) }

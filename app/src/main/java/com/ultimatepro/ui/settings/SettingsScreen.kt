@@ -71,6 +71,7 @@ fun SettingsScreen(
     onJobTypes:            () -> Unit = {},
     onTaxSettings:         () -> Unit = {},
     onPaymentMethods:      () -> Unit = {},
+    onBillingAgreement:    () -> Unit = {},
     onMembershipPlans:     () -> Unit = {},
     onInventory:           () -> Unit = {},
     onTechnicians:         () -> Unit = {},
@@ -157,6 +158,9 @@ fun SettingsScreen(
                 if (canUi(role, perms, "team_settings", "view"))
                     Item("Payment Methods", Icons.Default.Payments, onPaymentMethods,
                         description = "Which ways customers can pay, custom methods, card fees")
+                if (canUi(role, perms, "team_settings", "full"))
+                    Item("Billing Agreement", Icons.Default.Description, onBillingAgreement,
+                        description = "Your agreement text for business accounts on terms")
                 Item("Tax Areas",        Icons.Default.Percent,        onTaxSettings,
                     description = "Tax rate for each area, and whether labor is taxed")
                 if (canUi(role, perms,"team_settings", "view"))

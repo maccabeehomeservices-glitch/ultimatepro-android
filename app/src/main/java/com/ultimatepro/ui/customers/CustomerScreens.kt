@@ -530,6 +530,9 @@ fun CustomerDetailScreen(
                 }
             }
 
+            // ── David's 110: billing agreement (terms, signing, balance) ──
+            item { BillingAgreementCard(customerId = customerId, customerEmail = c.email) }
+
             // ── Customer Portal ───────────────────────────────────────────
             c.portal_token?.let { token ->
                 val serverRoot = com.ultimatepro.BuildConfig.API_BASE_URL

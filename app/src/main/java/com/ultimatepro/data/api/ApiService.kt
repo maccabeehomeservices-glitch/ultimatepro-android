@@ -135,6 +135,34 @@ interface ApiService {
     @DELETE("company/payment-account")
     suspend fun deletePaymentAccount(): Response<Map<String, Any?>>
 
+    // David's 110/111: business billing agreements + hiding a job photo from the customer portal.
+    @GET("billing-agreements/meta")
+    suspend fun getAgreementMeta(): Response<Map<String, Any?>>
+
+    @PUT("billing-agreements/template")
+    suspend fun putAgreementTemplate(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("billing-agreements/customer/{customerId}")
+    suspend fun getCustomerAgreements(@Path("customerId") customerId: String): Response<Map<String, Any?>>
+
+    @POST("billing-agreements")
+    suspend fun createAgreement(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @PUT("billing-agreements/{id}")
+    suspend fun updateAgreement(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @DELETE("billing-agreements/{id}")
+    suspend fun deleteAgreement(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @POST("billing-agreements/{id}/send")
+    suspend fun sendAgreement(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @POST("billing-agreements/{id}/void")
+    suspend fun voidAgreement(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?> = emptyMap()): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/photos/portal")
+    suspend fun setPortalPhoto(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     @GET("company/auto-dispatch")
     suspend fun getAutoDispatch(): Response<Map<String, Any?>>
 

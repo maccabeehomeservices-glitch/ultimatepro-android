@@ -141,6 +141,7 @@ object Route {
     const val AILOT              = "settings/ailot"
     const val TAX_SETTINGS       = "settings/tax"
     const val PAYMENT_METHODS    = "settings/payment-methods"   // David's 91
+    const val BILLING_AGREEMENT  = "settings/billing-agreement" // David's 110
     const val INTEGRATIONS       = "settings/integrations"
     const val COMPANY_PROFILE    = "settings/company-profile"
     const val TIMESHEET_REPORT   = "reports/timesheets"
@@ -317,6 +318,7 @@ fun App(
                         onJobTypes         = { navController.navigate(Route.JOB_TYPES) },
                         onTaxSettings      = { navController.navigate(Route.TAX_SETTINGS) },
                         onPaymentMethods   = { navController.navigate(Route.PAYMENT_METHODS) },
+                        onBillingAgreement = { navController.navigate(Route.BILLING_AGREEMENT) },
                         onMembershipPlans  = { navController.navigate(Route.MEMBERSHIP_PLANS) },
                         onInventory        = { navController.navigate(Route.INVENTORY) },
                         onTechnicians      = { navController.navigate(Route.ROSTER_TECHS) },
@@ -384,6 +386,7 @@ fun App(
                 CustomFieldsScreen(onBack = { navController.popBackStack() })
             }
             composable(Route.TAX_SETTINGS) { TaxSettingsScreen(onBack = { navController.popBackStack() }) }
+            composable(Route.BILLING_AGREEMENT) { com.ultimatepro.ui.customers.BillingAgreementTemplateScreen(onBack = { navController.popBackStack() }) }
             composable(Route.PAYMENT_METHODS) { com.ultimatepro.ui.payments.PaymentMethodsScreen(onBack = { navController.popBackStack() }) }
             composable(Route.AILOT) {
                 AilotScreen(onBack = { navController.popBackStack() })
@@ -454,10 +457,12 @@ fun App(
                     onSaved = { navController.popBackStack() })
             }
             composable(
-                "jobs/new?ticket={ticket}",
-                arguments = listOf(navArgument("ticket") { type = NavType.StringType; nullable = true; defaultValue = null })
+                "jobs/new?ticket={ticket}&customer={customer}",
+                arguments = listOf(navArgument("ticket") { type = NavType.StringType; nullable = true; defaultValue = null },
+                                   navArgument("customer") { type = NavType.StringType; nullable = true; defaultValue = null })
             ) {
-                JobFormScreen(onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })
+                JobFormScreen(onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() },
+                    prefillCustomerId = it.arguments?.getString("customer"))
             }
             composable(Route.CUSTOMER_DETAIL, listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val customerId = entry.arguments?.getString("id") ?: ""
@@ -465,7 +470,7 @@ fun App(
                     onBack      = { navController.popBackStack() },
                     onEdit      = { navController.navigate("customers/$customerId/edit") },
                     onJob       = { id -> navController.navigate("jobs/$id") },
-                    onNewJob    = { navController.navigate(Route.JOB_NEW) },
+                    onNewJob    = { navController.navigate("jobs/new?customer=$customerId") },   // web parity: the job starts with this customer
                     onDeleted   = { navController.navigate(Route.CUSTOMERS) { popUpTo(Route.CUSTOMERS) { inclusive = true } } },
                     onSmsThread = { convId -> navController.navigate("phone/sms/$convId") },
                     onEstimate  = { id -> navController.navigate("estimates/$id") },

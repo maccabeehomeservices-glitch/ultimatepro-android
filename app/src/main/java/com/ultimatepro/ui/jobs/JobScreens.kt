@@ -396,6 +396,13 @@ class JobViewModel @Inject constructor(
             fetchPhotos(jobId)  // suspends until complete, then clears pending URI
         }
     }
+    suspend fun fetchCustomer(id: String): com.ultimatepro.domain.model.Customer? = (repo.getCustomer(id) as? Result.Success)?.data
+    fun togglePortalPhoto(jobId: String, url: String, hidden: Boolean) {
+        viewModelScope.launch {
+            if (repo.setPortalPhoto(jobId, url, hidden) is Result.Success)
+                (repo.getJob(jobId) as? Result.Success)?.data?.let { j -> _s.update { it.copy(selected = j) } }
+        }
+    }
     fun deletePhoto(jobId: String, filename: String) {
         viewModelScope.launch { repo.deleteUpload(filename); loadPhotos(jobId) }
     }
@@ -2224,6 +2231,15 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
+                                    run {   // David's 111: shows on the customer portal unless hidden
+                                        val hid = state.selected?.portal_hidden_photos?.contains(photo.url) == true
+                                        Box(Modifier.align(Alignment.BottomStart).padding(4.dp)
+                                            .background(if (hid) AppColors.Red.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                            .clickable { vm.togglePortalPhoto(jobId, photo.url, !hid) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                            Text(if (hid) "Hidden" else "Portal", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                     IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
@@ -2263,6 +2279,15 @@ fun JobDetailScreen(
                                     AsyncImage(model = photo.url, contentDescription = null,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                                         contentScale = ContentScale.Crop)
+                                    run {   // David's 111: shows on the customer portal unless hidden
+                                        val hid = state.selected?.portal_hidden_photos?.contains(photo.url) == true
+                                        Box(Modifier.align(Alignment.BottomStart).padding(4.dp)
+                                            .background(if (hid) AppColors.Red.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                            .clickable { vm.togglePortalPhoto(jobId, photo.url, !hid) }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                            Text(if (hid) "Hidden" else "Portal", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                     IconButton(onClick = { photoToDelete = photo.filename },  // QA#72: confirm first
                                         modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
                                             .background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
@@ -3451,7 +3476,7 @@ fun CompleteJobScreen(
 // ── Job Form ───────────────────────────────────────────────────────────────
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = null, vm: JobViewModel = hiltViewModel(), sourceVm: com.ultimatepro.ui.settings.JobSourceViewModel = hiltViewModel()) {
+fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = null, prefillCustomerId: String? = null, vm: JobViewModel = hiltViewModel(), sourceVm: com.ultimatepro.ui.settings.JobSourceViewModel = hiltViewModel()) {
     val state     by vm.state.collectAsState()
     val clipboard =  LocalClipboardManager.current
 
@@ -3533,6 +3558,15 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     val isEdit = editJobId != null
     var initialized by remember { mutableStateOf(false) }
     LaunchedEffect(editJobId) { if (editJobId != null) vm.loadJob(editJobId) }
+    // Opened from a customer's screen: start with that customer (same as web's customer "+" button).
+    LaunchedEffect(prefillCustomerId) {
+        if (!isEdit && !prefillCustomerId.isNullOrBlank() && customerId == null) {
+            vm.fetchCustomer(prefillCustomerId)?.let { c ->
+                customerId = c.id; custName = c.fullName; custPhone = c.phone ?: ""; custEmail = c.email ?: ""
+                if (address.isBlank()) { address = c.address ?: ""; city = c.city ?: ""; stateCode = c.state ?: ""; zip = c.zip ?: "" }
+            }
+        }
+    }
     LaunchedEffect(state.selected, currentUser?.id) {
         if (isEdit && !initialized) {
             state.selected?.let { job ->
@@ -3979,6 +4013,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             } else {
                 OutlinedTextField(custName, { custName = it }, label = { Text("Customer Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             }
+            com.ultimatepro.ui.customers.LateBalanceWarning(customerId)   // David's 110
             OutlinedTextField(custPhone, { custPhone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
             extraCustPhones.forEachIndexed { idx, ph ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

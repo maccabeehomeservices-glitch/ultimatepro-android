@@ -346,6 +346,7 @@ data class Job(
     val agreement_id: String? = null,
     val partner_status: String? = null,
     val tech_permissions: Map<String, Boolean> = emptyMap(),
+    val portal_hidden_photos: List<String>? = null,   // David's 111
     val sender_keeps_pct: Double? = null,
     val receiver_keeps_pct: Double? = null,
     // Source tracking
