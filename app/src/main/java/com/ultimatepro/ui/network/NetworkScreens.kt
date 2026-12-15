@@ -335,6 +335,8 @@ class NetworkViewModel @Inject constructor(
                 "their_total"    to sum(all, "their_profit"),
                 "balance"        to (summary["net_balance"].asDouble() ?: 0.0),
             ),
+            // David's 87: jobs still waiting for one side (not in the balance until both agree).
+            "waiting" to ((raw["waiting"] as? List<Map<String, Any?>>) ?: emptyList()),
             "jobs" to jobs.map { (row, role) ->
                 mapOf(
                     "description"   to listOfNotNull(row["ticket"]?.toString(), row["customer_name"]?.toString()?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Job" },
@@ -1216,6 +1218,21 @@ fun PartnerReportScreen(
                     }
                 }
 
+                // David's 87: jobs still waiting for one side (web Reports shows the same list).
+                @Suppress("UNCHECKED_CAST")
+                val waiting = (report?.get("waiting") as? List<Map<String, Any?>>) ?: emptyList()
+                if (waiting.isNotEmpty()) {
+                    item { SectionLabel("WAITING (NOT IN THE BALANCE YET)") }
+                    items(waiting) { w ->
+                        CRMCard {
+                            Text(listOfNotNull(w["job_number"]?.toString(), w["title"]?.toString()?.takeIf { it.isNotBlank() }).joinToString(" · ") +
+                                " · waiting for " + (if (w["waiting_for"] == "you") "you" else "your partner") +
+                                (if (w["has_change"] == true) " (change proposed)" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp))
+                        }
+                    }
+                }
                 // Jobs list
                 val jobs = reportJobs()
                 if (jobs.isNotEmpty()) {
