@@ -101,7 +101,9 @@ fun speechAvailable(): Boolean {
  */
 @Composable
 fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: String = "Speak your note",
-              longPause: Boolean = false, autoStart: Boolean = false) {
+              longPause: Boolean = false, autoStart: Boolean = false, continuous: Boolean = false) {
+    // continuous = Speak Job / voice items (same as web): each finished sentence goes in as it is heard.
+    // Otherwise (notes, message box) everything said goes in as one piece when he taps stop.
     // David's 106: no Google dialog. The phone's speech service listens in the background
     // (SpeechRecognizer) and our own small bar shows it is listening; tap the mic or the bar to stop.
     val ctx = LocalContext.current
@@ -158,7 +160,7 @@ fun MicButton(onText: (String) -> Unit, modifier: Modifier = Modifier, prompt: S
             }
             override fun onResults(results: android.os.Bundle?) {
                 val words = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                if (!words.isNullOrBlank()) heard = if (heard.isBlank()) words else "${heard.trim()} $words"
+                if (!words.isNullOrBlank()) { if (continuous) sendText(words) else heard = if (heard.isBlank()) words else "${heard.trim()} $words" }
                 partial = ""
                 if (wanted) main.postDelayed({ if (wanted) listenAgain() }, 150) else finish()
             }
@@ -257,7 +259,7 @@ fun VoiceJobDialog(onDismiss: () -> Unit, onFill: (String) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MicButton(onText = { spoken -> text = if (text.isBlank()) spoken else "${text.trim()} $spoken" },
-                        prompt = "Speak the job", longPause = true, autoStart = true)
+                        prompt = "Speak the job", longPause = true, autoStart = true, continuous = true)
                     Spacer(Modifier.width(10.dp))
                     Text("Say the customer, address, phone, the job, notes and the appointment. Tap the mic to add more.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

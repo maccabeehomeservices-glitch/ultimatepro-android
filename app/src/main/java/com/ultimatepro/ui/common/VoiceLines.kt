@@ -119,7 +119,7 @@ fun VoiceLinesDialog(docType: String, onDismiss: () -> Unit, onDraft: (VoiceDraf
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MicButton(onText = { spoken -> text = if (text.isBlank()) spoken else "${text.trim()} $spoken" },
-                        prompt = "Speak the items", longPause = true, autoStart = true)
+                        prompt = "Speak the items", longPause = true, autoStart = true, continuous = true)
                     Spacer(Modifier.width(10.dp))
                     Text("Say each item, how many, and a price if it is different. Also a discount, \"add tax\" or \"no tax\", and notes.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
