@@ -2020,23 +2020,33 @@ fun EstimateSignScreen(
     }
 }
 
-/** David's 75: the job already has an unpaid invoice. Same text and choices as web. */
+/** David's 75: the job already has an unpaid invoice. Same text and choices as web.
+ *  David's 103: an estimate edited after it was converted gets its own invoice back (own_invoice):
+ *  Replace only, since Keep & Add would bill the same items twice. */
 @Composable
 private fun ConvertChoiceDialog(o: Map<String, Any?>, onCancel: () -> Unit, onPick: (mode: String, invoiceId: String) -> Unit) {
     val inv = o["open_invoice"] as? Map<*, *> ?: return
     val invId = inv["id"].toString()
     val canReplace = o["can_replace"] == true
+    val own = o["own_invoice"] == true
+    val canKeepAdd = o["can_keep_add"] != false
+    val closed = inv["status"]?.toString() in listOf("paid", "void", "cancelled")
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("This job already has an unpaid invoice") },
+        title = { Text(if (own) "This estimate is already an invoice" else "This job already has an unpaid invoice") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val n = (inv["items"] as? Number)?.toInt() ?: 0
-            Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
-            Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
-            if (!canReplace) Text("Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
+            if (own) {
+                Text("${inv["invoice_number"] ?: "The invoice"} still has this estimate's old items ($n).")
+                Text("Replace swaps them for the edited items. Keep & Add isn't offered here: it would bill the same items twice.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("${inv["invoice_number"] ?: "The invoice"} has $n item${if (n == 1) "" else "s"} and is not paid yet.")
+                Text("Keep & Add adds this estimate's items to it. Replace swaps its items for this estimate's items.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (!canReplace) Text(if (closed) "That invoice is closed, so its items can't be replaced." else "Money was already collected on it, so its items can't be replaced.", style = MaterialTheme.typography.bodySmall, color = AppColors.Orange)
         } },
         confirmButton = { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            AppButton(onClick = { onPick("keep_add", invId) }, label = "Keep & Add", labelColor = AppColors.Blue)
+            if (canKeepAdd) AppButton(onClick = { onPick("keep_add", invId) }, label = "Keep & Add", labelColor = AppColors.Blue)
             AppButton(onClick = { onPick("replace", invId) }, label = "Replace", enabled = canReplace)
             AppButton(onClick = onCancel, label = "Cancel")
         } },
