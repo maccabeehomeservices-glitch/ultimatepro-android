@@ -80,7 +80,9 @@ data class EditableLineItem(
     val pricebook_id: String? = null,
     val price_overridden: Boolean = false,
     // Voice to estimate: a spoken line not in the price book ("Check this"). Client only; not sent.
-    val check: Boolean = false
+    val check: Boolean = false,
+    // David's 103: a percentage discount keeps its percent (null = fixed $ or read from the name)
+    val discount_percent: Double? = null
 ) {
     val total get() = quantity * unit_price
     fun toApiMap() = mapOf(
@@ -88,7 +90,7 @@ data class EditableLineItem(
         "unit_price" to unit_price, "item_type" to item_type, "taxable" to taxable,
         "tax_rate" to tax_rate, "image_url" to image_url,
         "pricebook_id" to pricebook_id, "price_overridden" to price_overridden, "total" to total
-    )
+    ) + (if (item_type == "discount") mapOf("discount_percent" to (DiscountMath.percentOf(item_type, name, discount_percent) ?: 0.0)) else emptyMap())
 }
 
 // GBB tier-count policy (mirrors web Session 3)
@@ -148,6 +150,11 @@ data class EstimateBuildState(
 @HiltViewModel
 class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
     private val _s = MutableStateFlow(EstimateBuildState()); val state = _s.asStateFlow()
+    // David's 103: whenever lines change, re-work percentage discounts (main list and every tier).
+    private fun withPct(st: EstimateBuildState) = st.copy(
+        lineItems = DiscountMath.apply(st.lineItems),
+        tiers = st.tiers.map { t -> t.copy(lineItems = DiscountMath.apply(t.lineItems)) })
+    init { viewModelScope.launch { _s.collect { st -> val f = withPct(st); if (f != st) _s.value = f } } }
 
     // QA#57 (David 2026-12-05): "Add tax" applies the company rules to EVERY line however it
     // was added: parts/materials taxed, labor only when Settings > Tax Rates says so, discounts
@@ -256,7 +263,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                             quantity = li.quantity, unit_price = li.unit_price,
                             item_type = li.item_type, taxable = li.taxable,
                             tax_rate = li.tax_rate, image_url = li.image_url,
-                            pricebook_id = li.pricebook_id, price_overridden = li.price_overridden)
+                            pricebook_id = li.pricebook_id, price_overridden = li.price_overridden,
+                            discount_percent = DiscountMath.percentOf(li.item_type, li.name, li.discount_percent))
                     }
                     val loadedItems = est.line_items.orEmpty().map(toEditable)
                     _s.update { it.copy(
@@ -1813,7 +1821,8 @@ internal fun DiscountDialog(subtotal: Double, onDismiss: () -> Unit, onAdd: (Edi
                 } else {
                     name.ifBlank { "Discount" }
                 }
-                onAdd(EditableLineItem(name = label, quantity = 1.0, unit_price = v, item_type = "discount"))
+                onAdd(EditableLineItem(name = label, quantity = 1.0, unit_price = v, item_type = "discount",
+                    discount_percent = if (isPercent) amount.trim().toDoubleOrNull() else 0.0))
             }, enabled = dollarAmount != null && dollarAmount > 0, label = "Add")
     }, dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") })
 }

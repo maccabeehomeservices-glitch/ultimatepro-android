@@ -242,7 +242,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     "tax_rate" to li.tax_rate, "image_url" to li.image_url,
                     "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
                     "sku" to li.sku, "discount_pct" to li.discount_pct,   // QA#108: were dropped on every add
-                    "total" to li.total)
+                    "total" to li.total) + discPct(li)
             }
             when (val r = repo.updateInvoice(invoiceId, mapOf("line_items" to existingItems + newItems))) {
                 // reload: the PUT reply has no customer join, so the screen showed "Customer null"
@@ -261,14 +261,17 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             "item_type" to li.item_type, "taxable" to li.taxable,
             "tax_rate" to li.tax_rate, "image_url" to li.image_url,
             "pricebook_id" to li.pricebook_id, "price_overridden" to li.price_overridden,
-            "sku" to li.sku, "discount_pct" to li.discount_pct, "total" to li.total)
+            "sku" to li.sku, "discount_pct" to li.discount_pct, "total" to li.total) + discPct(li)
     }
+    // David's 103: a discount line carries its percent (0 = fixed $) so the server re-works it.
+    private fun discPct(li: LineItem): Map<String, Any?> = if (li.item_type == "discount")
+        mapOf("discount_percent" to (com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent) ?: 0.0)) else emptyMap()
     fun addDiscount(invoiceId: String, d: com.ultimatepro.ui.estimates.EditableLineItem, onResign: () -> Unit) {
         val current = _sel.value ?: return
         val disc = mapOf("name" to d.name, "description" to null, "quantity" to 1.0, "unit_price" to d.unit_price,
             "item_type" to "discount", "taxable" to false, "tax_rate" to 0.0, "image_url" to null,
             "pricebook_id" to null, "price_overridden" to false, "sku" to null, "discount_pct" to 0.0,
-            "total" to d.unit_price)
+            "total" to d.unit_price, "discount_percent" to (d.discount_percent ?: 0.0))
         saveLineItems(invoiceId, lineMaps(current.line_items) + disc, onResign = onResign)
     }
     fun removeDiscount(invoiceId: String, index: Int, onResign: () -> Unit) {
@@ -858,12 +861,14 @@ private data class EditItem(
         "name" to name, "description" to description, "quantity" to qty, "unit_price" to price,
         "item_type" to item_type, "taxable" to taxable, "tax_rate" to tax_rate,
         "image_url" to image_url, "pricebook_id" to pricebook_id,
-        "price_overridden" to price_overridden, "sku" to sku, "total" to lineTotal)
+        "price_overridden" to price_overridden, "sku" to sku, "total" to lineTotal) +
+        (if (item_type == "discount") mapOf("discount_percent" to (pct ?: 0.0)) else emptyMap())
     companion object {
         fun from(li: LineItem): EditItem {
             val q = if (li.quantity == li.quantity.toLong().toDouble()) li.quantity.toLong().toString() else li.quantity.toString()
             return EditItem(li.name, q, "%.2f".format(li.unit_price), li.description, li.item_type,
-                li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden, sku = li.sku)
+                li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden, sku = li.sku,
+                pct = com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent))
         }
     }
 }
