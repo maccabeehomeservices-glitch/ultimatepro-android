@@ -753,12 +753,19 @@ fun InvoiceDetailScreen(
                         "signed" -> { /* Charge Payment is shown below for every unpaid status (QA#33) */ }
                         "paid" -> {
                             if (!i.receipt_sent) AppButton(onClick = { onReceipt(i.id) }, label = "Send Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
-                            else Card(colors = CardDefaults.cardColors(containerColor = AppColors.Green.copy(alpha = 0.1f)), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green); Spacer(Modifier.width(8.dp)); Text("Payment complete — receipt sent", color = AppColors.Green, fontWeight = FontWeight.SemiBold) } }
+                            else {
+                                Card(colors = CardDefaults.cardColors(containerColor = AppColors.Green.copy(alpha = 0.1f)), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.CheckCircle, null, tint = AppColors.Green); Spacer(Modifier.width(8.dp)); Text("Payment complete — receipt sent", color = AppColors.Green, fontWeight = FontWeight.SemiBold) } }
+                                // David's 107: send the receipt again, as many times as needed (same receipt screen).
+                                AppButton(onClick = { onReceipt(i.id) }, label = "Resend Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
+                            }
                         }
                         "partial", "partially_paid" -> {
-                            AppButton(onClick = { onReceipt(i.id) }, label = "Send Partial Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
+                            AppButton(onClick = { onReceipt(i.id) }, label = if (i.receipt_sent) "Resend Partial Receipt" else "Send Partial Receipt", leadingIcon = Icons.Default.Receipt, modifier = Modifier.fillMaxWidth())
                         }
                     }
+                    // David's 107: the full invoice (items, photos, the one customer page) can be sent again after it is signed or paid.
+                    if (i.status !in listOf("draft", "sent", "void", "cancelled"))
+                        AppButton(onClick = { onSend(i.id) }, label = "Resend Invoice", leadingIcon = Icons.Default.Send, modifier = Modifier.fillMaxWidth())
                     // David's 103c: Delete Invoice, only while nothing is paid (same rule as web + server).
                     if (i.status !in listOf("paid", "partial", "partially_paid", "void") && i.amount_paid <= 0.0 &&
                         com.ultimatepro.domain.model.canUi(role, perms, "estimates_invoices", "full")) {
@@ -1754,7 +1761,7 @@ fun InvoiceSendScreen(
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
         Column {
-        TopAppBar(title = { Text("Send Invoice", fontWeight = FontWeight.Bold) },
+        TopAppBar(title = { Text(if (inv?.status in listOf(null, "draft", "sent")) "Send Invoice" else "Resend Invoice", fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } })
         ShineHairline()
         }
@@ -1883,7 +1890,7 @@ fun InvoiceSendScreen(
                     val checkedPhones = phoneEntries.filter { it.checked }.map { it.value }
                     vm.send(invoiceId, sendSms, sendEmail, checkedEmails, checkedPhones)
                 },
-                label = "Send Invoice",
+                label = if (inv?.status in listOf(null, "draft", "sent")) "Send Invoice" else "Resend Invoice",
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 enabled = hasRecipient && !sending,
                 loading = sending,
