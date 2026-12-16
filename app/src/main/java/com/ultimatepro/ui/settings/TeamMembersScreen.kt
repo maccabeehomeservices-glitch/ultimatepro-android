@@ -700,7 +700,7 @@ private fun TeamMemberFormDialog(
                                     val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
                                     val companyPct = if (f == Math.floor(f)) f.toLong().toString() else f.toString()
                                     OutlinedTextField(payState.feeOverrides[key] ?: "", { v -> payVm.setFeeOverride(key, v.filter { c -> c.isDigit() || c == '.' }) },
-                                        label = { Text("${m["label"] ?: key} %") }, placeholder = { Text("$companyPct (company)") },
+                                        label = { Text("${m["label"] ?: key} % (company $companyPct%)") }, placeholder = { Text("Company fee") },
                                         singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
                                 }

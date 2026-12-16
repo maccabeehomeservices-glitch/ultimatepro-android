@@ -340,8 +340,8 @@ private fun TechFormDialog(
                         OutlinedTextField(
                             value         = feeOverrides[key] ?: "",
                             onValueChange = { v -> feeOverrides = feeOverrides + (key to pctInput(v)) },
-                            label         = { Text("${m["label"] ?: key} %") },
-                            placeholder   = { Text("${pctStr(f)} (company)") },
+                            label         = { Text("${m["label"] ?: key} (company ${pctStr(f)}%)") },
+                            placeholder   = { Text("Company fee") },
                             suffix        = { Text("%") },
                             modifier      = Modifier.fillMaxWidth(),
                             shape         = RoundedCornerShape(10.dp),
