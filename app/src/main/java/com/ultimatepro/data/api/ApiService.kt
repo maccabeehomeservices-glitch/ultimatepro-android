@@ -843,6 +843,9 @@ interface ApiService {
     suspend fun exportActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @QueryMap params: Map<String, String>): Response<okhttp3.ResponseBody>
     @POST("reports/{actorType}/{id}/send")
     suspend fun sendActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+    // David's 102 D (item 16): every party's unsettled balance, period + all time (+ we owe them).
+    @GET("reports/balances")
+    suspend fun getBalances(@QueryMap params: Map<String, String>): Response<Map<String, Any>>
     @POST("reports/source/{id}/settle")
     suspend fun settleSource(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 

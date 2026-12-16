@@ -174,6 +174,7 @@ data class PayrollState(
     val canReportsView: Boolean = false,
     val canSettleSources: Boolean = false,
     val canSeeSourceRates: Boolean = false,
+    val balances: Map<String, Any?>? = null,   // David's 102 D: GET /reports/balances
 )
 
 @HiltViewModel
@@ -240,6 +241,15 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                         totalJobs       = numI(totals["total_jobs"]),
                         loading         = false,
                     )}
+                    // David's 102 D (item 16): who owes whom for the same dates (403 = not allowed, card hidden).
+                    @Suppress("UNCHECKED_CAST")
+                    val per = (data["period"] as? Map<String, Any?>) ?: emptyMap()
+                    val bf = per["from"]?.toString()?.take(10); val bt = per["to"]?.toString()?.take(10)
+                    if (bf != null && bt != null) {
+                        val br = repo.getBalances(mapOf("from" to bf, "to" to bt))
+                        @Suppress("UNCHECKED_CAST")
+                        _state.update { it.copy(balances = (br as? Result.Success)?.data as? Map<String, Any?>) }
+                    }
                 }
                 is Result.Error -> _state.update { it.copy(summaryLoading = false, error = r.message, loading = false) }
             }
@@ -571,6 +581,8 @@ private fun OverviewTab(state: PayrollState, onActorDetail: (String, String) -> 
                 }
             }
         }
+
+        state.balances?.let { bal -> item { BalancesCard(bal) } }
 
         // Tech payroll cards
         item {
@@ -1550,6 +1562,63 @@ private fun SourceJobRow(j: Map<String, Any?>, selected: Boolean, onSelect: ((Bo
                 val c = when { kotlin.math.abs(bal) < 0.005 -> AppColors.Slate; bal > 0 -> Color(0xFFB4342B); else -> Color(0xFF2C6E4A) }
                 Text(when { kotlin.math.abs(bal) < 0.005 -> "Balance $0.00"; bal > 0 -> "We owe ${formatMoney(bal)}"; else -> "They owe ${formatMoney(-bal)}" },
                     fontWeight = FontWeight.Bold, color = c)
+            }
+        }
+    }
+}
+
+
+// David's 102 D (item 16): who owes whom. Every party paid from a job (team, roster, sources,
+// partners), this period and all time. + = we owe them, - = they owe us. Same as web Payroll.
+@Composable
+private fun BalancesCard(data: Map<String, Any?>) {
+    @Suppress("UNCHECKED_CAST")
+    val parties = (data["parties"] as? List<Map<String, Any?>>) ?: emptyList()
+    @Suppress("UNCHECKED_CAST")
+    val t = (data["totals"] as? Map<String, Any?>) ?: emptyMap()
+    @Suppress("UNCHECKED_CAST")
+    val per = (data["period"] as? Map<String, Any?>) ?: emptyMap()
+    val red = Color(0xFFB4342B); val green = Color(0xFF2C6E4A)
+    fun owed(n: Double): Pair<String, Color> = when {
+        kotlin.math.abs(n) < 0.005 -> "Settled" to AppColors.Slate
+        n > 0 -> "We owe ${formatMoney(n)}" to red
+        else -> "They owe ${formatMoney(-n)}" to green
+    }
+    val label = mapOf("tech" to "Team", "roster" to "Roster", "source" to "Source", "partner" to "Partner")
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Who owes whom", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Team, roster, sources and partners. This period (${per["from"]} to ${per["to"]}) and all time, not settled.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("THIS PERIOD" to ("we_owe_period" to "they_owe_period"), "ALL TIME" to ("we_owe_all_time" to "they_owe_all_time")).forEach { (h, keys) ->
+                    Card(Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(h, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("We owe ${formatMoney(numD(t[keys.first]))}", color = red, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                            Text("Owed to us ${formatMoney(numD(t[keys.second]))}", color = green, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (parties.isEmpty()) Text("Everyone is settled.", style = MaterialTheme.typography.bodySmall)
+            parties.forEach { p ->
+                val (allT, allC) = owed(numD(p["all_time"])); val (perT, perC) = owed(numD(p["period"]))
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p["name"]?.toString() ?: "", fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(label[p["type"]?.toString()] ?: p["type"].toString(), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(allT, color = allC, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text("Period: $perT", color = perC, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         }
     }

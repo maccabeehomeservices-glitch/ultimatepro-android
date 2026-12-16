@@ -666,6 +666,7 @@ class CrmRepository @Inject constructor(
     suspend fun exportActorReport(actorType: String, id: String, params: Map<String, String>) = call { api.exportActorReport(actorType, id, params) }
     suspend fun sendActorReport(actorType: String, id: String, body: Map<String, Any?>) = call { api.sendActorReport(actorType, id, body) }
     suspend fun settleSource(id: String, body: Map<String, Any?>) = call { api.settleSource(id, body) }
+    suspend fun getBalances(params: Map<String, String>) = call { api.getBalances(params) }
     suspend fun getActorReport(actorType: String, id: String, params: Map<String, String>) = call {
         when (actorType) {
             "roster"  -> api.getActorReportRoster(id, params)
