@@ -333,14 +333,17 @@ private fun TechFormDialog(
                 )
                 // David 2026-12-16: card fee per person. Blank = the company fee (shown as the hint).
                 if (methods.isNotEmpty()) {
-                    Text("Card fee for this tech (blank uses the company fee)", style = MaterialTheme.typography.labelMedium)
+                    Text("Card fee for this tech (blank uses the company fee, or the CC Fee % on cards when the company fee is 0)", style = MaterialTheme.typography.labelMedium)
                     methods.forEach { m ->
                         val key = m["key"]?.toString() ?: return@forEach
                         val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
                         OutlinedTextField(
                             value         = feeOverrides[key] ?: "",
                             onValueChange = { v -> feeOverrides = feeOverrides + (key to pctInput(v)) },
-                            label         = { Text("${m["label"] ?: key} (company ${pctStr(f)}%)") },
+                            // Blank charges the company fee, or on card methods with no company fee this
+                            // tech's old CC Fee % (same order as the server's feesFor).
+                            label         = { Text(if (f == 0.0 && (ccFeePct.toDoubleOrNull() ?: 0.0) > 0 && key in CARD_METHOD_KEYS)
+                                "${m["label"] ?: key} % (CC Fee ${pctStr(ccFeePct.toDouble())}%)" else "${m["label"] ?: key} % (company ${pctStr(f)}%)") },
                             placeholder   = { Text("Company fee") },
                             suffix        = { Text("%") },
                             modifier      = Modifier.fillMaxWidth(),
@@ -422,6 +425,7 @@ private fun TechFormDialog(
     )
 }
 
+private val CARD_METHOD_KEYS = setOf("credit_card", "payment_link", "card", "scanpay", "apple_pay", "google_pay")
 private val LINK_EXTRAS = listOf("job_history" to "See job history", "customer_history" to "See customer history", "refunds" to "Refunds")
 
 // QA#47: keep digits and at most ONE decimal point ("37..5" can't be typed).
