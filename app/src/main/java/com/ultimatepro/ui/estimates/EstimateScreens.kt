@@ -1758,13 +1758,11 @@ private fun LineItemSection(
     onAddBlank: () -> Unit = {}, onMove: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     CRMCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel(label)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                // QA#149 (David 2026-12-16): quick blank row for an item that is not in the price book (web + Add).
-                AppButton(onClick = onAddBlank, label = "Add", leadingIcon = Icons.Default.Add, ghost = true)
-                AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
-            }
+        SectionLabel(label)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            // QA#149 (David 2026-12-16): quick blank row for an item that is not in the price book (web + Add).
+            AppButton(onClick = onAddBlank, label = "Add", leadingIcon = Icons.Default.Add, ghost = true)
+            AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
         }
         if (items.isEmpty()) Text("No items added", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         items.forEachIndexed { i, li ->
