@@ -579,7 +579,7 @@ private fun AddEditContactDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Auto dispatch their leads", style = MaterialTheme.typography.bodyMedium)
-                        Text("Offers the job to your auto dispatch list right away.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Offers the job to your auto dispatch list right away, when Auto dispatch is on in Settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AppSwitch(checked = autoDispatch, onCheckedChange = { autoDispatch = it })
                 }
