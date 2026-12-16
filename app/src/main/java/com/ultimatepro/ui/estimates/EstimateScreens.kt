@@ -736,45 +736,52 @@ fun CustomerPickerSheet(
     LaunchedEffect(Unit) { vm.search("") }
     LaunchedEffect(query) { vm.search(query) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // QA#150: a sheet is its own window, so the app-wide keyboard padding does not reach it; pad here
+    // (same as the network split sheets) so + New Customer's fields stay above the keyboard.
+    // Open fully: half-open, the padded bottom sat off screen and the form stayed under the keyboard.
+    ModalBottomSheet(onDismissRequest = onDismiss, windowInsets = WindowInsets(0),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+      Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
         SheetHandle()
         Text("Select Customer", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         SearchField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         Spacer(Modifier.height(4.dp))
-        // New customer option
-        ListItem(
-            headlineContent = { Text("+ New Customer", fontWeight = FontWeight.SemiBold, color = AppColors.Blue) },
-            leadingContent = { Icon(Icons.Default.PersonAdd, null, tint = AppColors.Blue) },
-            modifier = Modifier.clickable { showNewForm = !showNewForm }
-        )
-        if (showNewForm) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(newFirst, { newFirst = it }, label = { Text("First Name*") },
-                        singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
-                    OutlinedTextField(newLast, { newLast = it }, label = { Text("Last Name") },
-                        singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+        // QA#150: the new-customer form scrolls with the list, so a focused field can move above the keyboard.
+        LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(bottom = 40.dp)) {
+          item(key = "new-customer") {
+            ListItem(
+                headlineContent = { Text("+ New Customer", fontWeight = FontWeight.SemiBold, color = AppColors.Blue) },
+                leadingContent = { Icon(Icons.Default.PersonAdd, null, tint = AppColors.Blue) },
+                modifier = Modifier.clickable { showNewForm = !showNewForm }
+            )
+            if (showNewForm) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(newFirst, { newFirst = it }, label = { Text("First Name*") },
+                            singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+                        OutlinedTextField(newLast, { newLast = it }, label = { Text("Last Name") },
+                            singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+                    }
+                    OutlinedTextField(newPhone, { newPhone = it }, label = { Text("Phone") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    OutlinedTextField(newEmail, { newEmail = it }, label = { Text("Email") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    AppButton(
+                        onClick = {
+                            vm.createCustomer(newFirst, newLast, newPhone, newEmail) { cust -> onPick(cust) }
+                        },
+                        label = "Create & Select",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = newFirst.isNotBlank() && !creating,
+                        loading = creating
+                    )
                 }
-                OutlinedTextField(newPhone, { newPhone = it }, label = { Text("Phone") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                OutlinedTextField(newEmail, { newEmail = it }, label = { Text("Email") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                AppButton(
-                    onClick = {
-                        vm.createCustomer(newFirst, newLast, newPhone, newEmail) { cust -> onPick(cust) }
-                    },
-                    label = "Create & Select",
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = newFirst.isNotBlank() && !creating,
-                    loading = creating
-                )
             }
-        }
-        HorizontalDivider()
-        LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+            HorizontalDivider()
+          }
             items(customers, key = { it.id }) { cust ->
                 ListItem(
                     headlineContent = { Text(cust.fullName, fontWeight = FontWeight.SemiBold) },
@@ -790,6 +797,7 @@ fun CustomerPickerSheet(
                 HorizontalDivider()
             }
         }
+      }
     }
 }
 
