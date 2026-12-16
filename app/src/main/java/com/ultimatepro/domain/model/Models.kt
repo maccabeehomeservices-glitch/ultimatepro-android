@@ -136,7 +136,7 @@ data class User(
     val isOwnerOrAdmin get() = role in listOf("owner", "admin")
     val fullAddress get() = listOfNotNull(address, city, state, zip).joinToString(", ")
     val payRateLabel get() = when {
-        worker_type == "subcontractor" -> "Subcontractor ${sub_pct.toInt()}% of gross"
+        worker_type == "subcontractor" -> "Subcontractor ${sub_pct.toInt()}% after parts and fees"
         hourly_rate > 0 -> "Hourly @ \$${"%.2f".format(hourly_rate)}/hr"
         commission_pct > 0 -> "Commission ${commission_pct.toInt()}%"
         else -> "No rate set"
