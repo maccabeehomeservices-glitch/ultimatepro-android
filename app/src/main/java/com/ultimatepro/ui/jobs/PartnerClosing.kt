@@ -96,7 +96,10 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
         @Composable fun line(l: String, v: String) = Row(Modifier.fillMaxWidth()) {
             Text(l, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); Text(v, style = MaterialTheme.typography.bodySmall) }
         line("Split", "${fmtN(dnum(split?.get("sender")))}% / ${fmtN(dnum(split?.get("receiver")))}%")
-        dnum(d["parts_amount"])?.let { line("Parts", formatMoney(it)) }
+        // David's 102 item 23: same as web, say who bought the parts (paid back to that side).
+        dnum(d["parts_amount"])?.let { pa ->
+            val ps = dnum(d["parts_sender"]); val pr = dnum(d["parts_receiver"])
+            line(if (ps != null || pr != null) "Parts (sending co. " + formatMoney(ps ?: 0.0) + ", partner " + formatMoney(pr ?: 0.0) + ", paid back)" else "Parts", formatMoney(pa)) }
         dnum(d["cc_fee_amount"])?.takeIf { it > 0 }?.let { line("Card fee", formatMoney(it)) }
         dnum(d["sender_earns"])?.let { line("Sending company gets", formatMoney(it)) }
         dnum(d["receiver_earns"])?.let { line("Partner gets", formatMoney(it)) }
