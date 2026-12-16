@@ -325,8 +325,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
             val idx = list.indexOfFirst { it.pricebook_id == e.item.id }
             val li = EditableLineItem(name = e.item.name, description = e.item.description, sku = e.item.sku,
                 quantity = e.qty.toDouble(), unit_price = e.effectivePrice,
-                item_type = e.item.item_type, taxable = e.item.taxable,
-                tax_rate = if (e.item.taxable) _s.value.defaultTaxRate else 0.0,
+                item_type = e.item.item_type, taxable = e.isTaxable,
+                tax_rate = if (e.isTaxable) _s.value.defaultTaxRate else 0.0,
                 image_url = e.item.image_url, pricebook_id = e.item.id,
                 price_overridden = e.priceOverridden)
             if (idx >= 0) list[idx] = li else list.add(li)
@@ -425,8 +425,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                         val idx2 = list.indexOfFirst { it.pricebook_id == e.item.id }
                         val li = EditableLineItem(name = e.item.name, description = e.item.description, sku = e.item.sku,
                             quantity = e.qty.toDouble(), unit_price = e.effectivePrice,
-                            item_type = e.item.item_type, taxable = e.item.taxable,
-                            tax_rate = if (e.item.taxable) st.defaultTaxRate else 0.0,
+                            item_type = e.item.item_type, taxable = e.isTaxable,
+                            tax_rate = if (e.isTaxable) st.defaultTaxRate else 0.0,
                             image_url = e.item.image_url, pricebook_id = e.item.id,
                             price_overridden = e.priceOverridden)
                         if (idx2 >= 0) list[idx2] = li else list.add(li)

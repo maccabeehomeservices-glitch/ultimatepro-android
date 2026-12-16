@@ -239,7 +239,7 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             val newItems = entries.map { e ->
                 mapOf("name" to e.item.name, "description" to e.item.description,
                     "quantity" to e.qty.toDouble(), "unit_price" to e.effectivePrice,
-                    "item_type" to e.item.item_type, "taxable" to e.item.taxable,
+                    "item_type" to e.item.item_type, "taxable" to e.isTaxable,
                     "tax_rate" to 0.0, "image_url" to e.item.image_url,
                     "pricebook_id" to e.item.id, "price_overridden" to e.priceOverridden,
                     "sku" to e.item.sku, "discount_pct" to 0.0,   // QA#108: keep sku/discount like web
