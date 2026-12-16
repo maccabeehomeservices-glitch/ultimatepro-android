@@ -691,13 +691,19 @@ private fun TeamMemberFormDialog(
                             OutlinedTextField(payState.reimbNote, { v -> payVm.update { copy(reimbNote = v) } }, label = { Text("Pay arrangement notes") },
                                 minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
                             if (payMethods.isNotEmpty()) {
-                                Text("Card fees by payment method (company setting)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(payMethods.joinToString(" · ") { m ->
-                                    val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
-                                    "${m["label"] ?: m["key"]} ${if (f == Math.floor(f)) f.toLong().toString() else f.toString()}%"
-                                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("These come off before the commission when Card fees is on. Change them in Settings, Payment methods.",
+                                // David 2026-12-16: card fee per person. Blank = the company fee (shown as the hint).
+                                Text("Card fee for this person", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Leave blank to use the company fee. A number here replaces the company fee for this person only.",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                payMethods.forEach { m ->
+                                    val key = m["key"]?.toString() ?: return@forEach
+                                    val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
+                                    val companyPct = if (f == Math.floor(f)) f.toLong().toString() else f.toString()
+                                    OutlinedTextField(payState.feeOverrides[key] ?: "", { v -> payVm.setFeeOverride(key, v.filter { c -> c.isDigit() || c == '.' }) },
+                                        label = { Text("${m["label"] ?: key} %") }, placeholder = { Text("$companyPct (company)") },
+                                        singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                                }
                             }
                         }
                     }

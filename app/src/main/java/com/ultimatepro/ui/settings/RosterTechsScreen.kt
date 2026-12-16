@@ -41,6 +41,7 @@ data class RosterTechForm(
     val notifyMethod: String, val offerMode: String, val linkPerms: Map<String, Boolean>, val mapColor: String,
     val splitTax: String = "company",
     val fixedAddCommission: Boolean = true,
+    val feeOverrides: Map<String, Double> = emptyMap(),
 )
 
 data class RosterTechsState(
@@ -48,7 +49,8 @@ data class RosterTechsState(
     val techs:   List<RosterTech> = emptyList(),
     val loading: Boolean           = true,
     val error:   String?           = null,
-    val saving:  Boolean           = false
+    val saving:  Boolean           = false,
+    val methods: List<Map<String, Any?>> = emptyList()
 )
 
 @HiltViewModel
@@ -71,6 +73,9 @@ class RosterTechsViewModel @Inject constructor(
         }
     }
 
+    // David 2026-12-16: card fee per person needs the company's payment methods.
+    init { viewModelScope.launch { _s.update { it.copy(methods = repo.getPaymentMethods().filter { m -> m["enabled"] != false }) } } }
+
     fun save(id: String?, f: RosterTechForm, onDone: () -> Unit) {
         viewModelScope.launch {
             _s.update { it.copy(saving = true) }
@@ -86,6 +91,7 @@ class RosterTechsViewModel @Inject constructor(
                 put("map_color",      f.mapColor)
                 put("split_tax",      f.splitTax)
                 put("fixed_add_commission", f.fixedAddCommission)
+                put("fee_overrides", f.feeOverrides)   // whole map; the server replaces it
             }
             val r = if (id == null) repo.createRosterTech(data)
                     else           repo.updateRosterTech(id, data)
@@ -225,6 +231,7 @@ fun RosterTechsScreen(
     if (showForm) {
         TechFormDialog(
             tech    = editingTech,
+            methods = state.methods,
             saving  = state.saving,
             onSave  = { f -> vm.save(editingTech?.id, f) { showForm = false } },
             onDismiss = { showForm = false }
@@ -248,6 +255,7 @@ fun RosterTechsScreen(
 @Composable
 private fun TechFormDialog(
     tech:      RosterTech?,
+    methods:   List<Map<String, Any?>>,
     saving:    Boolean,
     onSave:    (RosterTechForm) -> Unit,
     onDismiss: () -> Unit
@@ -267,6 +275,8 @@ private fun TechFormDialog(
     var splitTax      by remember(tech) { mutableStateOf(tech?.split_tax ?: "company") }
     var fixedAddComm  by remember(tech) { mutableStateOf(tech?.fixed_add_commission != false) }
     var formError     by remember { mutableStateOf("") }
+    var feeOverrides  by remember(tech) { mutableStateOf(tech?.fee_overrides.orEmpty().mapNotNull { (k, v) ->
+        ((v as? Number)?.toDouble() ?: v?.toString()?.toDoubleOrNull())?.let { k to pctStr(it) } }.toMap()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -321,6 +331,25 @@ private fun TechFormDialog(
                     singleLine    = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                // David 2026-12-16: card fee per person. Blank = the company fee (shown as the hint).
+                if (methods.isNotEmpty()) {
+                    Text("Card fee for this tech (blank uses the company fee)", style = MaterialTheme.typography.labelMedium)
+                    methods.forEach { m ->
+                        val key = m["key"]?.toString() ?: return@forEach
+                        val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
+                        OutlinedTextField(
+                            value         = feeOverrides[key] ?: "",
+                            onValueChange = { v -> feeOverrides = feeOverrides + (key to pctInput(v)) },
+                            label         = { Text("${m["label"] ?: key} %") },
+                            placeholder   = { Text("${pctStr(f)} (company)") },
+                            suffix        = { Text("%") },
+                            modifier      = Modifier.fillMaxWidth(),
+                            shape         = RoundedCornerShape(10.dp),
+                            singleLine    = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                    }
+                }
                 // David's answer 3: a fixed tech $ on a job adds his commission on top unless turned off.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("With a fixed \$ on a job, add commission on top", Modifier.weight(1f))
@@ -379,7 +408,8 @@ private fun TechFormDialog(
                     onSave(RosterTechForm(name.trim(), phone.trim(), email.trim(),
                         (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                         (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0),  // same 0-10 cap the old stepper had
-                        notifyMethod, offerMode, linkPerms, mapColor, splitTax, fixedAddComm))
+                        notifyMethod, offerMode, linkPerms, mapColor, splitTax, fixedAddComm,
+                        feeOverrides.mapNotNull { (k, v) -> v.trim().toDoubleOrNull()?.let { k to it } }.toMap()))
                 },
                 enabled  = !saving,
                 loading  = saving,

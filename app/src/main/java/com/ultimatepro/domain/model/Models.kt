@@ -260,6 +260,8 @@ data class RosterTech(
     val split_tax: String? = "company",
     // David's answer 3: with a fixed tech $ on a job, add his commission on top (default on).
     val fixed_add_commission: Boolean? = true,
+    // David 2026-12-16: card fee per person, by payment method key (empty = company fees).
+    val fee_overrides: @RawValue Map<String, Any?>? = null,
 ) : Parcelable
 
 // ─── Job ──────────────────────────────────────────────────────────────────

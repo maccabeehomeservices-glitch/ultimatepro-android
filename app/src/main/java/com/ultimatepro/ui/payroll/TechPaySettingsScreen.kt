@@ -44,7 +44,9 @@ data class TechProfileState(
     val payType:String="commission", val baseSalary:String="", val payPeriod:String="monthly",
     val deductParts:Boolean=true, val deductFees:Boolean=true, val splitTax:String="company",
     // David's answer 3 (2026-12-16): with a fixed tech $ on a job, add commission / hourly on top.
-    val fixedAddCommission:Boolean=true, val fixedAddHourly:Boolean=true
+    val fixedAddCommission:Boolean=true, val fixedAddHourly:Boolean=true,
+    // David 2026-12-16: card fee per person, by payment method key. Blank = the company fee.
+    val feeOverrides:Map<String,String> = emptyMap()
 )
 
 @HiltViewModel
@@ -76,7 +78,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             is Result.Error->onDone(r.message)
         }
     }}
-    private fun payMap(s:TechProfileState)=mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+    private fun payMap(s:TechProfileState)=mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null},"fee_overrides" to feeMap(s))
 
     private suspend fun readPay(userId:String){
         // QA#44: GET /users/:id doesn't return the pay fields; read them from the pay route.
@@ -93,8 +95,13 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             baseSalary=m["base_salary"].asDouble()?.let{v->fmtPct(v)}?:"",
             payPeriod=m["pay_period"]?.toString()?:"monthly",
             deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false, splitTax=m["split_tax"]?.toString()?:"company",
-            fixedAddCommission=m["fixed_add_commission"]!=false, fixedAddHourly=m["fixed_add_hourly"]!=false)}}
+            fixedAddCommission=m["fixed_add_commission"]!=false, fixedAddHourly=m["fixed_add_hourly"]!=false,
+            feeOverrides=(m["fee_overrides"] as? Map<*,*>)?.mapNotNull{(k,v)->v.asDouble()?.let{d->k.toString() to fmtPct(d)}}?.toMap()?:emptyMap())}}
     }
+
+    // The whole map goes every time (the server replaces it); blank entries are left out.
+    private fun feeMap(s:TechProfileState):Map<String,Double> = s.feeOverrides.mapNotNull{(k,v)->v.trim().toDoubleOrNull()?.let{k to it}}.toMap()
+    fun setFeeOverride(key:String,v:String){ _s.update{it.copy(feeOverrides=it.feeOverrides+(key to v))} }
 
     // 37.5 -> "37.5", 40.0 -> "40"
     private fun fmtPct(v:Double):String = if(v==Math.floor(v)) v.toLong().toString() else v.toString()
@@ -105,7 +112,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
         // QA#44: PUT /users/:id silently dropped worker_type, material_policy, sub_pct and the
         // other pay fields while saying "Profile saved". Profile -> /users/:id, pay -> the
         // registered /payroll/tech-settings/:id; report success only when both saved.
-        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null},"fee_overrides" to feeMap(s))
         val profileOk = repo.saveUserProfile(userId,data) is Result.Success
         val payOk = profileOk && repo.updateTechPaySettings(userId,pay) is Result.Success
         if(profileOk && payOk){_s.update{it.copy(saving=false,message="Profile saved")};onDone()}
