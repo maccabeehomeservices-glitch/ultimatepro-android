@@ -123,13 +123,14 @@ const val NO_CARD_TEXT = "Card payments are not set up for your company. An admi
 
 /** Who is holding the money (David's 90). Empty = the server default. Hidden for the in-app card. */
 @Composable
-fun CollectedByPicker(value: String, method: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+// David's 102: showSource adds "Source" (the job's lead source took the money; their statement nets it).
+fun CollectedByPicker(value: String, method: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, showSource: Boolean = false) {
     if (method == "payment_link" || method.startsWith("scanpay")) return
     Column(modifier) {
         Text("Who collected the money", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("tech" to "Tech", "company" to "Company").forEach { (v, l) ->
+            (listOf("tech" to "Tech", "company" to "Company") + if (showSource) listOf("source" to "Source") else emptyList()).forEach { (v, l) ->
                 AppButton(onClick = { onChange(if (value == v) "" else v) }, label = (if (value == v) "✓ " else "") + l,
                     labelColor = if (value == v) AppColors.Blue else Color(0xFF1D1C18), modifier = Modifier.weight(1f))
             }

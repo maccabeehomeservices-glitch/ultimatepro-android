@@ -569,6 +569,7 @@ data class Invoice(
     val tax_labor: Boolean? = null,
     @com.google.gson.annotations.SerializedName("tax_rate") val doc_tax_rate: Double? = null,
     val job_city: String? = null,
+    val job_has_source: Boolean? = null,   // David's 102: offer "Source" under Who collected (server sends it only with see_job_source)
     val job_state: String? = null,
     val cust_city: String? = null,
     val cust_state: String? = null,

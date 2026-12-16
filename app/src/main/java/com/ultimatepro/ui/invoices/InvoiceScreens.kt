@@ -1225,7 +1225,7 @@ fun PaymentScreen(
 
             // Notes (only for non-scanpay methods)
             if (method !in listOf("scanpay_qr", "scanpay_link")) {
-                com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                com.ultimatepro.ui.payments.CollectedByPicker(collectedBy, method, { collectedBy = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), showSource = inv?.job_has_source == true)
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(10.dp))
             }
 
