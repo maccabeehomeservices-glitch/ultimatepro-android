@@ -42,7 +42,8 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
     }
     init{load();loadSources()}
     fun load(){viewModelScope.launch{_l.value=true;when(val r=repo.getDashboardReport()){is Result.Success->_r.value=r.data;else->{}};_l.value=false}}
-    fun loadSources(){viewModelScope.launch{_sourcesLoading.value=true;when(val r=repo.getSourceReport(_range.value.from, _range.value.to)){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
+    // David's 102 D (item 15): the Job Sources card only with "See source rates" (web hides its Sources tab; the server refuses).
+    fun loadSources(){viewModelScope.launch{if(!com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty{repo.getStoredPermissions()},"see_source_rates")){_sources.value=null;return@launch};_sourcesLoading.value=true;when(val r=repo.getSourceReport(_range.value.from, _range.value.to)){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
     fun exportRevenue(context:Context){viewModelScope.launch{when(val r=repo.exportRevenueCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"revenue-report.csv");_exportMsg.emit("Revenue report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
     fun exportJobs(context:Context){viewModelScope.launch{when(val r=repo.exportJobsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"jobs-report.csv");_exportMsg.emit("Jobs report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
     fun exportEarnings(context:Context){viewModelScope.launch{when(val r=repo.exportEarningsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"earnings-report.csv");_exportMsg.emit("Earnings report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}

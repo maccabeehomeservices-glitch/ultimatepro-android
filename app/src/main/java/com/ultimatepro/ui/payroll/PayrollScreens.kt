@@ -557,7 +557,8 @@ private fun OverviewTab(state: PayrollState, onActorDetail: (String, String) -> 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         FinStat("Total Sales",   formatMoney(state.totalSales),           AppColors.Blue)
                         FinStat("Material",      "-${formatMoney(state.totalMaterial)}",  AppColors.Slate)
-                        FinStat("Source Cost",   "-${formatMoney(state.totalSourceCost)}", AppColors.Orange)
+                        // David's 102 D (item 15): only with "See source rates", same as web
+                        if (state.canSeeSourceRates) FinStat("Source Cost",   "-${formatMoney(state.totalSourceCost)}", AppColors.Orange)
                     }
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider()
