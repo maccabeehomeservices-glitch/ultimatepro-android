@@ -1211,6 +1211,19 @@ interface ApiService {
         @Body body: Map<String, @JvmSuppressWildcards Any?>
     ): Response<JobPart>
 
+    // David's 102 items 21-23: Add Part choices, partner parts per side, Who supplies parts?
+    @GET("jobs/{id}/parts/options")
+    suspend fun getPartOptions(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("jobs/{id}/partner-parts")
+    suspend fun getPartnerParts(@Path("id") id: String): Response<Map<String, Any?>>
+
+    @GET("company/parts-settings")
+    suspend fun getPartsSettings(): Response<Map<String, Any?>>
+
+    @PUT("company/parts-settings")
+    suspend fun putPartsSettings(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     @DELETE("jobs/{id}/parts/{partId}")
     suspend fun deleteJobPart(
         @Path("id") id: String,

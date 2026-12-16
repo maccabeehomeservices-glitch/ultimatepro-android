@@ -99,6 +99,18 @@ class PaymentMethodsViewModel @Inject constructor(private val repo: CrmRepositor
         }
         _saving.value = false
     }
+    // David's 102 item 22: Who supplies parts? (company | tech | both)
+    private val _partsSupplier = MutableStateFlow<String?>(null)
+    val partsSupplier = _partsSupplier.asStateFlow()
+    fun loadPartsSupplier() = viewModelScope.launch { _partsSupplier.value = ((repo.getPartsSettings() as? Result.Success)?.data?.get("parts_supplier") as? String) ?: "both" }
+    fun setPartsSupplier(v: String) = viewModelScope.launch {
+        val prev = _partsSupplier.value
+        _partsSupplier.value = v
+        when (val r = repo.putPartsSettings(v)) {
+            is Result.Success -> _msg.value = "Saved"
+            is Result.Error -> { _partsSupplier.value = prev; _msg.value = r.message }
+        }
+    }
     fun loadAccount() = viewModelScope.launch { _acct.value = (repo.getPaymentAccount() as? Result.Success)?.data }
     fun saveAccount(apiKey: String, memberId: String, teamId: String, done: () -> Unit) = viewModelScope.launch {
         _acctBusy.value = true
@@ -148,7 +160,8 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
     var newName by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     val snack = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { vm.load(force = true); vm.loadAccount() }
+    LaunchedEffect(Unit) { vm.load(force = true); vm.loadAccount(); vm.loadPartsSupplier() }
+    val partsSupplier by vm.partsSupplier.collectAsState()
     val acct by vm.acct.collectAsState()
     val acctBusy by vm.acctBusy.collectAsState()
     var apiKey by remember { mutableStateOf("") }
@@ -165,6 +178,19 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Who supplies parts?", fontWeight = FontWeight.Bold)
+                    Text("The choices on Add Part. Parts a tech buys are paid back to him before the split. The office can also mark a part as bought by the job source on jobs with a source.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("company" to "Company only", "tech" to "Tech only", "both" to "Both").forEach { (v, l) ->
+                            AppButton(onClick = { if (partsSupplier != null) vm.setPartsSupplier(v) }, label = (if (partsSupplier == v) "✓ " else "") + l,
+                                labelColor = if (partsSupplier == v) AppColors.Blue else Color(0xFF1D1C18), modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Card payments (ScanPay)", fontWeight = FontWeight.Bold)

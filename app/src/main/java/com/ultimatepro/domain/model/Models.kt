@@ -389,6 +389,13 @@ data class Job(
     val profit_override: Boolean? = null,
     val override_source_pct: Double? = null,
     val override_tech_pct: Double? = null,
+    // David's 102 item 24: $ overrides per job
+    val override_tech_amount: Double? = null,
+    val override_source_amount: Double? = null,
+    val override_parts: Double? = null,
+    val override_fees: Double? = null,
+    val override_custom_fee: Double? = null,
+    val override_custom_fee_label: String? = null,
     val membership_id: String? = null,
     val assigned_roster_tech_id: String? = null,
     val tech_notify_method: String? = null,
@@ -435,7 +442,7 @@ data class JobPart(
     val company_id: String = "",
     val name: String = "",
     val cost: Double = 0.0,
-    val provider: String = "company",  // "company" | "tech"
+    val provider: String = "company",  // "company" | "tech" | "source" (David's 102 item 20)
     val created_at: String? = null
 ) : Parcelable
 

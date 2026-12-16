@@ -472,6 +472,10 @@ class CrmRepository @Inject constructor(
     suspend fun getJobParts(jobId: String) = call { api.getJobParts(jobId) }
     suspend fun addJobPart(jobId: String, data: Map<String, Any?>) = call { api.addJobPart(jobId, data) }
     suspend fun deleteJobPart(jobId: String, partId: String) = call { api.deleteJobPart(jobId, partId) }
+    suspend fun getPartOptions(jobId: String) = call { api.getPartOptions(jobId) }
+    suspend fun getPartnerParts(jobId: String) = call { api.getPartnerParts(jobId) }
+    suspend fun getPartsSettings() = call { api.getPartsSettings() }
+    suspend fun putPartsSettings(v: String) = call { api.putPartsSettings(mapOf("parts_supplier" to v)) }
 
     // ── Estimates ─────────────────────────────────────────────────────────
 

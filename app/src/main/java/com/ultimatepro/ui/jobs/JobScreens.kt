@@ -163,6 +163,7 @@ data class JobsState(
     val sendToLoading:      Boolean         = false,
     val sendToMsg:          String?         = null,
     val parts:              List<JobPart>   = emptyList(),
+    val partChoices:        List<String>    = listOf("company", "tech"),   // David's 102 items 21/22 (from the server)
     val currentUser:        User?           = null,
     val jobsPermission:     String?         = null,   // resolved jobs level (Option B)
     val newInvoiceId:       String?         = null
@@ -573,6 +574,14 @@ class JobViewModel @Inject constructor(
         }
     }
 
+    fun loadPartChoices(jobId: String) {
+        viewModelScope.launch {
+            val r = repo.getPartOptions(jobId)
+            if (r is Result.Success) (r.data["providers"] as? List<*>)?.mapNotNull { it as? String }?.takeIf { it.isNotEmpty() }
+                ?.let { l -> _s.update { it.copy(partChoices = l) } }
+        }
+    }
+
     fun savePart(jobId: String, name: String, cost: Double, provider: String) {
         viewModelScope.launch {
             val r = repo.addJobPart(jobId, mapOf("name" to name, "cost" to cost, "provider" to provider))
@@ -613,15 +622,21 @@ class JobViewModel @Inject constructor(
     }
 
     // QA#73: Profit Allocation edit (web parity), office roles only.
-    fun saveProfitAllocation(jobId: String, override: Boolean, sourcePct: Double?, techPct: Double?, onDone: () -> Unit) {
+    fun saveProfitAllocation(jobId: String, body: Map<String, Any?>, onDone: () -> Unit) {
         viewModelScope.launch {
-            val body = buildMap<String, Any?> {
-                put("profit_override", override)
-                if (override) { put("override_source_pct", sourcePct); put("override_tech_pct", techPct) }
-            }
             when (val r = repo.updateJob(jobId, body)) {
                 is Result.Success -> { loadJob(jobId); _s.update { it.copy(sendToMsg = "Profit allocation saved") }; onDone() }
                 is Result.Error   -> _s.update { it.copy(error = r.message) }
+            }
+        }
+    }
+
+    // David's 102 item 24: preview the split with the server's math (same as payroll).
+    fun previewSplit(jobId: String, body: Map<String, Any?>, cb: (Map<String, Any?>?) -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.simulateProfit(body + ("job_id" to jobId))) {
+                is Result.Success -> cb(@Suppress("UNCHECKED_CAST") (r.data["breakdown"] as? Map<String, Any?>))
+                is Result.Error   -> { _s.update { it.copy(error = r.message) }; cb(null) }
             }
         }
     }
@@ -2221,7 +2236,15 @@ fun JobDetailScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Profit Allocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         val src = job.override_source_pct; val tech = job.override_tech_pct
-                        val line = if (job.profit_override == true && src != null && tech != null) {
+                        fun m(d: Double) = formatMoney(d)
+                        val dollarParts = if (job.profit_override == true) listOfNotNull(
+                            job.override_source_amount?.let { "Source ${m(it)}" } ?: src?.let { "Source ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
+                            job.override_tech_amount?.let { "Tech ${m(it)}" } ?: tech?.let { "Tech ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
+                            job.override_parts?.let { "Parts ${m(it)}" }, job.override_fees?.let { "Card fee ${m(it)}" },
+                            job.override_custom_fee?.let { "${job.override_custom_fee_label ?: "Other fee"} ${m(it)}" }) else emptyList()
+                        val hasDollar = job.profit_override == true && listOf(job.override_tech_amount, job.override_source_amount, job.override_parts, job.override_fees, job.override_custom_fee).any { it != null }
+                        val line = if (hasDollar) "Custom split: ${dollarParts.joinToString(" · ")} · Company keeps the rest"
+                        else if (job.profit_override == true && src != null && tech != null) {
                             val sum = src + tech
                             fun f(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.2f".format(d)
                             if (sum > 100) "Source ${f(src)}% + Tech ${f(tech)}% = ${f(sum)}% (exceeds 100%). Adjust before completing."
@@ -2346,7 +2369,7 @@ fun JobDetailScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(part.name, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${formatMoney(part.cost)} · ${if (part.provider == "tech") "Tech pays" else "Company pays"}",
+                                    "${formatMoney(part.cost)} · ${when (part.provider) { "tech" -> "Tech pays"; "source" -> "Job source paid (paid back)"; else -> "Company pays" }}",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -2363,7 +2386,7 @@ fun JobDetailScreen(
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton(
-                            onClick = { showAddPartDialog = true },
+                            onClick = { vm.loadPartChoices(jobId); showAddPartDialog = true },
                             label = "Add Part",
                             modifier = Modifier.weight(1f),
                             leadingIcon = Icons.Default.Add
@@ -2446,7 +2469,8 @@ fun JobDetailScreen(
     if (showAddPartDialog && job != null) {
         var partName     by remember { mutableStateOf("") }
         var partCost     by remember { mutableStateOf("") }
-        var partProvider by remember { mutableStateOf("company") }
+        var partProvider by remember { mutableStateOf(state.partChoices.firstOrNull() ?: "company") }
+        LaunchedEffect(state.partChoices) { if (partProvider !in state.partChoices) partProvider = state.partChoices.firstOrNull() ?: "company" }
         AlertDialog(
             onDismissRequest = { showAddPartDialog = false },
             title = { Text("Add Part", fontWeight = FontWeight.Bold) },
@@ -2460,7 +2484,7 @@ fun JobDetailScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("company" to "Company", "tech" to "Tech").forEach { (val_, label) ->
+                        listOf("company" to "Company", "tech" to "Tech", "source" to "Job source").filter { it.first in state.partChoices }.forEach { (val_, label) ->
                             FilterChip(
                                 selected = partProvider == val_,
                                 onClick  = { partProvider = val_ },
@@ -2569,37 +2593,86 @@ fun JobDetailScreen(
             dismissButton = { AppButton(onClick = { showAddCharge = false }, label = "Cancel") }
         )
     }
-    // QA#73: Profit Allocation editor (same rules as web: both % required when on; warn over 100%)
+    // QA#73 + David's 102 item 24: Profit Allocation editor. % or $ per side, per-job parts / card
+    // fee / other fee overrides, a server preview (same math as payroll). Company keeps the rest.
     if (showProfitEdit) {
         val jb = state.selected
+        fun t(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: ""
         var on by remember { mutableStateOf(jb?.profit_override == true) }
-        var srcT by remember { mutableStateOf(jb?.override_source_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
-        var techT by remember { mutableStateOf(jb?.override_tech_pct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "") }
-        val sum = (srcT.toDoubleOrNull() ?: 0.0) + (techT.toDoubleOrNull() ?: 0.0)
-        val bad = on && (srcT.toDoubleOrNull() == null || techT.toDoubleOrNull() == null)
+        var srcAmt by remember { mutableStateOf(jb?.override_source_amount != null) }
+        var techAmt by remember { mutableStateOf(jb?.override_tech_amount != null) }
+        var srcT by remember { mutableStateOf(if (jb?.override_source_amount != null) t(jb.override_source_amount) else t(jb?.override_source_pct)) }
+        var techT by remember { mutableStateOf(if (jb?.override_tech_amount != null) t(jb.override_tech_amount) else t(jb?.override_tech_pct)) }
+        var partsT by remember { mutableStateOf(t(jb?.override_parts)) }
+        var feesT by remember { mutableStateOf(t(jb?.override_fees)) }
+        var customT by remember { mutableStateOf(t(jb?.override_custom_fee)) }
+        var customL by remember { mutableStateOf(jb?.override_custom_fee_label ?: "") }
+        var preview by remember { mutableStateOf<Map<String, Any?>?>(null) }
+        val sum = (if (srcAmt) 0.0 else srcT.toDoubleOrNull() ?: 0.0) + (if (techAmt) 0.0 else techT.toDoubleOrNull() ?: 0.0)
+        val over = on && !srcAmt && !techAmt && sum > 100
+        fun body(): Map<String, Any?> = mapOf(
+            "override_source_pct" to (if (srcAmt) null else srcT.toDoubleOrNull()),
+            "override_source_amount" to (if (srcAmt) srcT.toDoubleOrNull() else null),
+            "override_tech_pct" to (if (techAmt) null else techT.toDoubleOrNull()),
+            "override_tech_amount" to (if (techAmt) techT.toDoubleOrNull() else null),
+            "override_parts" to partsT.toDoubleOrNull(), "override_fees" to feesT.toDoubleOrNull(),
+            "override_custom_fee" to customT.toDoubleOrNull(), "override_custom_fee_label" to customL.trim().ifBlank { null })
+        val empty = on && body().filterKeys { it != "override_custom_fee_label" }.values.all { it == null }
+        val dec = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
         AlertDialog(
             onDismissRequest = { showProfitEdit = false },
             title = { Text("Profit Allocation") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Custom split for this job")
                         AppSwitch(checked = on, onCheckedChange = { on = it })
                     }
                     if (on) {
-                        OutlinedTextField(srcT, { srcT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Source %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
-                        OutlinedTextField(techT, { techT = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Tech %") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
-                        Text(if (sum > 100) "Source + Tech = ${"%.2f".format(sum)}% (over 100%)" else "Company keeps ${"%.2f".format(100 - sum)}%",
-                            style = MaterialTheme.typography.bodySmall, color = if (sum > 100) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                        @Composable fun side(label: String, v: String, onV: (String) -> Unit, amt: Boolean, onAmt: (Boolean) -> Unit) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(v, { onV(it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("$label ${if (amt) "$" else "%"}") },
+                                    placeholder = { Text(if (amt) "0.00" else "normal rate") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
+                                FilterChip(selected = !amt, onClick = { onAmt(false) }, label = { Text("%") })
+                                FilterChip(selected = amt, onClick = { onAmt(true) }, label = { Text("$") })
+                            }
+                        }
+                        side("Source", srcT, { srcT = it; preview = null }, srcAmt) { srcAmt = it; preview = null }
+                        side("Tech", techT, { techT = it; preview = null }, techAmt) { techAmt = it; preview = null }
+                        Text("Override totals for this job (blank = from the job)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(partsT, { partsT = it.filter { c -> c.isDigit() || c == '.' }; preview = null }, label = { Text("Parts $") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
+                            OutlinedTextField(feesT, { feesT = it.filter { c -> c.isDigit() || c == '.' }; preview = null }, label = { Text("Card fee $") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(customL, { customL = it }, label = { Text("Other fee name") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(customT, { customT = it.filter { c -> c.isDigit() || c == '.' }; preview = null }, label = { Text("Other fee $") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
+                        }
+                        if (over) Text("Source + Tech = ${"%.2f".format(sum)}% (over 100%)", style = MaterialTheme.typography.bodySmall, color = AppColors.Red)
+                        AppButton(onClick = { vm.previewSplit(jobId, body()) { preview = it } }, label = "Preview the split", fillMaxWidth = true)
+                        preview?.let { b ->
+                            fun d(k: String) = (b[k] as? Number)?.toDouble() ?: 0.0
+                            Column(Modifier.fillMaxWidth().background(Color(0xFFEFF6FF), RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                @Composable fun row(l: String, v: String, bold: Boolean = false) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(l, style = MaterialTheme.typography.bodySmall, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+                                    Text(v, style = MaterialTheme.typography.bodySmall, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal) }
+                                row("Collected", formatMoney(d("gross_job_total")))
+                                row("- Parts", formatMoney(d("material_cost")))
+                                row("- Card fee", formatMoney(d("fees")))
+                                if (d("custom_fee") > 0) row("- ${customL.trim().ifBlank { "Other fee" }}", formatMoney(d("custom_fee")))
+                                row("Net", formatMoney(d("net_profit")), bold = true)
+                                if (b.containsKey("source_cost")) row("Source", formatMoney(d("source_cost")) + if (d("parts_source") > 0) " + ${formatMoney(d("parts_source"))} parts back" else "")
+                                row("Tech", formatMoney(d("tech_profit")) + if (d("tech_reimbursement") > 0) " + ${formatMoney(d("tech_reimbursement"))} parts back" else "")
+                                row("Company keeps", formatMoney(d("company_profit")), bold = true)
+                            }
+                        }
                     } else {
                         Text("Uses the source and tech default rates.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
-            confirmButton = { AppButton(enabled = !bad, onClick = {
-                vm.saveProfitAllocation(jobId, on, srcT.toDoubleOrNull(), techT.toDoubleOrNull()) { showProfitEdit = false }
+            confirmButton = { AppButton(enabled = !over && !empty, onClick = {
+                vm.saveProfitAllocation(jobId, mapOf("profit_override" to on) + (if (on) body() else emptyMap())) { showProfitEdit = false }
             }, label = "Save") },
             dismissButton = { AppButton(onClick = { showProfitEdit = false }, label = "Cancel") }
         )
@@ -3242,7 +3315,8 @@ data class CompleteJobState(
     val job:      Job?    = null,
     val invoice:  com.ultimatepro.domain.model.Invoice? = null,
     val error:    String? = null,
-    val saved:    Boolean = false
+    val saved:    Boolean = false,
+    val partnerParts: Map<String, Any?>? = null   // David's 102 item 23
 )
 
 @HiltViewModel
@@ -3263,6 +3337,8 @@ class CompleteJobViewModel @Inject constructor(
                 job     = (job as? Result.Success)?.data,
                 invoice = (invoices as? Result.Success)?.data?.invoices?.firstOrNull()
             ) }
+            val jb = (job as? Result.Success)?.data
+            if (jb?.agreement_id != null) (repo.getPartnerParts(jobId) as? Result.Success)?.data?.let { pp -> _s.update { it.copy(partnerParts = pp) } }
         }
     }
 
@@ -3309,13 +3385,22 @@ fun CompleteJobScreen(
 
     // Live calculation
     // QA#66: "No Parts" means 0 parts, even if an amount was typed before switching (same as web).
-    val partsAmt  = if (partsPaidBy == "none") 0.0 else (partsAmount.toDoubleOrNull() ?: 0.0)
+    // David's 102 item 23: same math as the server (partnerSplit): parts come from the job's parts
+    // list per company, go back in full to the side that bought them, the rest splits by the %.
+    val pp = state.partnerParts
+    val listParts = pp?.get("has_parts") == true
+    fun ppd(k: String) = (pp?.get(k) as? Number)?.toDouble() ?: 0.0
+    val typedParts = if (partsPaidBy == "none") 0.0 else (partsAmount.toDoubleOrNull() ?: 0.0)
+    val partsS = if (listParts) ppd("parts_sender") else if (partsPaidBy == "sender") typedParts else 0.0
+    val partsR = if (listParts) ppd("parts_receiver") else if (partsPaidBy == "receiver") typedParts else 0.0
+    val partsAmt  = if (listParts) partsS + partsR else typedParts
     val ccAmt     = if (hasCcFee) ccFeeAmount.toDoubleOrNull() ?: 0.0 else 0.0
     val net       = invoiceTotal - partsAmt - ccAmt
     val senderPct = job?.sender_keeps_pct   ?: 0.0
     val receiverPct = job?.receiver_keeps_pct ?: 0.0
-    var senderEarns   = net * (senderPct   / 100)
-    var receiverEarns = net * (receiverPct / 100)
+    val base = invoiceTotal - partsAmt - (if (hasCcFee) 0.0 else ccAmt)
+    var senderEarns   = base * (senderPct   / 100) + partsS
+    var receiverEarns = base * (receiverPct / 100) + partsR
     if (hasCcFee) when (ccFeePaidBy) {
         "split"    -> { senderEarns -= ccAmt / 2; receiverEarns -= ccAmt / 2 }
         "sender"   -> senderEarns   -= ccAmt
@@ -3363,6 +3448,17 @@ fun CompleteJobScreen(
                 CRMCard {
                     Text("Parts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
+                    if (listParts) {
+                        Text("From the job's parts list. Each side gets its parts back before the split.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        (pp?.get("items") as? List<*>)?.forEach { any ->
+                            val it2 = any as? Map<*, *> ?: return@forEach
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${it2["name"]} (${if (it2["side"] == "sender") "sending company" else "partner"})", style = MaterialTheme.typography.bodySmall)
+                                Text(formatMoney((it2["cost"] as? Number)?.toDouble() ?: 0.0), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    } else {
                     Text("Who provided parts?", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
@@ -3381,6 +3477,7 @@ fun CompleteJobScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             shape = RoundedCornerShape(10.dp)
                         )
+                    }
                     }
                 }
 
@@ -3448,7 +3545,9 @@ fun CompleteJobScreen(
                             }
                         }
                         calcRow("Job Total", formatMoney(invoiceTotal))
-                        if (partsAmt > 0) calcRow("- Parts (${if (partsPaidBy == "sender") "Company" else "Technician"})", "-${formatMoney(partsAmt)}")
+                        if (partsS > 0) calcRow("- Parts (sending company, paid back)", "-${formatMoney(partsS)}")
+                        if (partsR > 0) calcRow("- Parts (partner, paid back)", "-${formatMoney(partsR)}")
+                        if (partsAmt > 0 && partsS + partsR == 0.0) calcRow("- Parts", "-${formatMoney(partsAmt)}")
                         if (ccAmt > 0) calcRow("- CC Fee (${ccFeePaidBy})", "-${formatMoney(ccAmt)}")
                         HorizontalDivider()
                         calcRow("Net", formatMoney(net), bold = true)
