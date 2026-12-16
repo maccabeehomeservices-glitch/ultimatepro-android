@@ -89,9 +89,11 @@ fun SettingsScreen(
 ) {
     var showLogout by remember { mutableStateOf(false) }
     var showMyAccount by remember { mutableStateOf(false) }   // QA#126
+    var showNotifChannels by remember { mutableStateOf(false) }   // QA#147
     val notifSync: NotifPrefsSyncViewModel = hiltViewModel()   // QA#118
     LaunchedEffect(notifPrefs) { notifPrefs?.let { notifSync.pull(it) } }
     if (showMyAccount) MyAccountDialog(onDismiss = { showMyAccount = false })
+    if (showNotifChannels) NotificationChannelsDialog(prefs = notifPrefs, onDismiss = { showNotifChannels = false })
     val scope = rememberCoroutineScope()
     val perms by authVm.permissions.collectAsState()   // Phase 3a: hide entries a user can't use
     val role by authVm.role.collectAsState()           // owner/admin backstop (canUi)
@@ -100,13 +102,6 @@ fun SettingsScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) { networkIdVm.load() }
-
-    // Collect notification preference states
-    val notifNewJobs       by (notifPrefs?.newJobs       ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
-    val notifStatus        by (notifPrefs?.statusUpdates ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
-    val notifPartnerJobs   by (notifPrefs?.partnerJobs   ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
-    val notifNewBookings   by (notifPrefs?.newBookings   ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
-    val notifEstimates     by (notifPrefs?.estimateSigned ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
 
     Scaffold(topBar = { Column { TopAppBar(title = { Text("More", fontWeight = FontWeight.Bold) }); ShineHairline() } }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
@@ -188,11 +183,9 @@ fun SettingsScreen(
             }
 
             Section("Notifications") {
-                NotifToggle("New Jobs",            Icons.Default.Work,           notifNewJobs)     { on -> scope.launch { notifPrefs?.setNewJobs(on) }; notifSync.push("new_jobs", on) }
-                NotifToggle("Job Status Updates",  Icons.Default.Update,         notifStatus)      { on -> scope.launch { notifPrefs?.setStatusUpdates(on) }; notifSync.push("job_status", on) }
-                NotifToggle("Partner Jobs",        Icons.Default.Handshake,      notifPartnerJobs) { on -> scope.launch { notifPrefs?.setPartnerJobs(on) }; notifSync.push("partner_jobs", on) }
-                NotifToggle("New Bookings",        Icons.Default.CalendarMonth,  notifNewBookings) { on -> scope.launch { notifPrefs?.setNewBookings(on) }; notifSync.push("new_bookings", on) }
-                NotifToggle("Estimate Signed",     Icons.Default.Draw,           notifEstimates)   { on -> scope.launch { notifPrefs?.setEstimateSigned(on) }; notifSync.push("estimate_signed", on) }
+                // QA#147: per alert type, Push / Email / Text (same settings as web).
+                Item("Notification settings", Icons.Default.Notifications, { showNotifChannels = true },
+                    description = "Choose push, email or text for each alert")
             }
 
             if (canUi(role, perms, "jobs", "view")) Section("Sales") {

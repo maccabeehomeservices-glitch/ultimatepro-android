@@ -531,7 +531,11 @@ class JobViewModel @Inject constructor(
                 when (val r = repo.dispatchJob(jobId, lat, lng)) {
                     is Result.Success -> {
                         val eta = r.data["eta"] as? String
-                        val msg = "Customer notified. Job status updated to En Route." +
+                        // QA#143: say so when the customer text did not go out (the job is still En Route).
+                        val msg = if (r.data["sms_sent"] == false)
+                            "Job status updated to En Route. Customer was not texted: " +
+                                ((r.data["sms_error"] as? String) ?: "the text could not be sent.")
+                        else "Customer notified. Job status updated to En Route." +
                             if (eta != null && eta != "shortly") " ETA: $eta." else ""
                         _s.update { it.copy(
                             dispatching = false,
@@ -559,7 +563,10 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch {
             when (val r = repo.arrivedJob(jobId)) {
                 is Result.Success -> _s.update { it.copy(
-                    dispatchMsg = "Customer notified that you have arrived.",
+                    // QA#143: say so when the customer text did not go out.
+                    dispatchMsg = if (r.data["sms_sent"] == false)
+                        "Marked arrived. Customer was not texted: " + ((r.data["sms_error"] as? String) ?: "the text could not be sent.")
+                        else "Customer notified that you have arrived.",
                     selected    = it.selected?.copy(status = "in_progress")
                 ) }
                 is Result.Error -> _s.update { it.copy(error = r.message) }

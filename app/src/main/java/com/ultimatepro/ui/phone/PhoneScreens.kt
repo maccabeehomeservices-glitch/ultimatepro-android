@@ -167,14 +167,15 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
         }
     }
 
-    fun sendReply(conversationId: String, message: String, onSent: () -> Unit) {
+    fun sendReply(conversationId: String, message: String, onError: (String) -> Unit = {}, onSent: () -> Unit) {
         viewModelScope.launch {
             when (val r = repo.sendSmsReply(conversationId, message)) {
                 is Result.Success -> {
                     _state.update { it.copy(threadMessages = it.threadMessages + r.data) }
                     onSent()
                 }
-                else -> {}
+                // QA#143/144: say why a text did not go out (for example, no company number yet).
+                is Result.Error -> onError(r.message ?: "The text could not be sent.")
             }
         }
     }
@@ -750,6 +751,7 @@ fun SmsThreadScreen(
             }
         },
         bottomBar = {
+            val sendCtx = androidx.compose.ui.platform.LocalContext.current
             // David's 105: the box sat under the phone's buttons and the keyboard covered it. It now
             // stays above the navigation buttons and rides up with the keyboard; mic = speech to text.
             Row(
@@ -773,7 +775,9 @@ fun SmsThreadScreen(
                     onClick  = {
                         val msg = replyText.trim()
                         if (msg.isNotBlank()) {
-                            vm.sendReply(conversationId, msg) { replyText = "" }
+                            vm.sendReply(conversationId, msg, onError = { err ->
+                                android.widget.Toast.makeText(sendCtx, err, android.widget.Toast.LENGTH_LONG).show()
+                            }) { replyText = "" }
                         }
                     },
                     enabled = replyText.isNotBlank()

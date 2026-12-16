@@ -252,6 +252,9 @@ class CrmRepository @Inject constructor(
     suspend fun getNotificationPrefs()                               = call { api.getNotificationPrefs() }
     suspend fun deleteNotification(id: String)                       = call { api.deleteNotification(id) }
     suspend fun setNotificationPref(key: String, on: Boolean)        = call { api.updateNotificationPrefs(mapOf(key to on)) }
+    // QA#147: one alert type, one channel (push / email / text)
+    suspend fun setNotificationChannel(type: String, channel: String, on: Boolean) =
+        call { api.updateNotificationPrefs(mapOf("channels" to mapOf(type to mapOf(channel to on)))) }
     suspend fun setOnTeam(onTeam: Boolean)                           = call { api.setMyTeam(mapOf("on_team" to onTeam)) }
     suspend fun getTechnicians()                                     = call { api.getTechnicians() }
     suspend fun createUser(data: Map<String, Any?>)                 = call { api.createUser(data) }

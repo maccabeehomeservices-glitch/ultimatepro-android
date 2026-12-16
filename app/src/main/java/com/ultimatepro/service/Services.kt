@@ -77,6 +77,27 @@ class FcmService : FirebaseMessagingService() {
                             else             -> putExtra("navigate_to", "phone")
                         }
                     }
+                    // QA#147: newer alert types. A customer text opens the thread to reply in;
+                    // anything else opens its job, estimate or thread when the push names one.
+                    "customer_text" -> {
+                        val convId = message.data["conversation_id"]?.takeIf { it.isNotBlank() }
+                        val jobId  = message.data["job_id"]?.takeIf { it.isNotBlank() }
+                        when {
+                            convId != null -> putExtra("navigate_to", "phone/sms/$convId")
+                            jobId != null  -> putExtra("navigate_to", "job/$jobId")
+                            else           -> putExtra("navigate_to", "phone")
+                        }
+                    }
+                    else -> {
+                        val jobId  = message.data["job_id"]?.takeIf { it.isNotBlank() }
+                        val estId  = message.data["estimate_id"]?.takeIf { it.isNotBlank() }
+                        val convId = message.data["conversation_id"]?.takeIf { it.isNotBlank() }
+                        when {
+                            jobId != null  -> putExtra("navigate_to", "job/$jobId")
+                            estId != null  -> putExtra("navigate_to", "estimate/$estId")
+                            convId != null -> putExtra("navigate_to", "phone/sms/$convId")
+                        }
+                    }
                 }
             }
             val pendingIntent = PendingIntent.getActivity(
