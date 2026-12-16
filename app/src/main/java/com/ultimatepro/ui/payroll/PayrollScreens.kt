@@ -1157,6 +1157,25 @@ fun ActorReportScreen(
                 }
             }
 
+            // ── David's 102 D (item 12): salary for these dates (salaried team members) ──
+            @Suppress("UNCHECKED_CAST")
+            val salary = report["salary"] as? Map<String, Any?>
+            if (actorType == "tech" && salary != null && numD(salary["amount"]) > 0) item {
+                val per = when (salary["pay_period"]?.toString()) { "weekly" -> "week"; "biweekly" -> "two weeks"; else -> "month" }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Blue.copy(alpha = 0.06f))) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Salary for these dates", fontWeight = FontWeight.SemiBold)
+                            Text(formatMoney(numD(salary["amount"])), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        }
+                        Text("${formatMoney(numD(salary["base_salary"]))} per $per, counted by days. Paid outside the app; not in the balance above.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
             // ── Bonuses (user techs only) ────────────────────────────────
             if (bonuses.isNotEmpty()) {
                 item { Text("Bonuses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
