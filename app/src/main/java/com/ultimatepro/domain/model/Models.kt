@@ -432,7 +432,9 @@ data class LineItem(
     val pricebook_id: String? = null,
     val price_overridden: Boolean = false,
     // David's 103: a percentage discount's percent (null = fixed $ or not a discount)
-    val discount_percent: Double? = null
+    val discount_percent: Double? = null,
+    // QA#149: the line's own Taxable choice; overrides the tax rule (null = follow the rule)
+    val tax_override: Boolean? = null
 ) : Parcelable
 
 // ─── JobPart ──────────────────────────────────────────────────────────────

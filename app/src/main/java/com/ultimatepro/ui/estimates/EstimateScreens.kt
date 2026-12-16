@@ -82,7 +82,9 @@ data class EditableLineItem(
     // Voice to estimate: a spoken line not in the price book ("Check this"). Client only; not sent.
     val check: Boolean = false,
     // David's 103: a percentage discount keeps its percent (null = fixed $ or read from the name)
-    val discount_percent: Double? = null
+    val discount_percent: Double? = null,
+    // QA#149: the line's own Taxable choice; overrides the tax rule (null = follow the rule)
+    val tax_override: Boolean? = null
 ) {
     val total get() = quantity * unit_price
     fun toApiMap() = mapOf(
@@ -90,7 +92,8 @@ data class EditableLineItem(
         "unit_price" to unit_price, "item_type" to item_type, "taxable" to taxable,
         "tax_rate" to tax_rate, "image_url" to image_url,
         "pricebook_id" to pricebook_id, "price_overridden" to price_overridden, "total" to total
-    ) + (if (item_type == "discount") mapOf("discount_percent" to (DiscountMath.percentOf(item_type, name, discount_percent) ?: 0.0)) else emptyMap())
+    ) + (if (item_type == "discount") mapOf("discount_percent" to (DiscountMath.percentOf(item_type, name, discount_percent) ?: 0.0)) else emptyMap()) +
+        (tax_override?.let { mapOf("tax_override" to it) } ?: emptyMap())
 }
 
 // GBB tier-count policy (mirrors web Session 3)
@@ -161,7 +164,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
     // never. Same as web EstimateBuilder.jsx withTax(). A collector keeps the state normalized.
     private fun retaxLine(li: EditableLineItem, rate: Double?, labor: Boolean): EditableLineItem {
         val r = rate ?: 0.0
-        val on = when (li.item_type) { "discount" -> false; "material", "part" -> true; else -> labor }
+        // QA#149 (David 2026-12-16): the line's own Taxable choice wins; discounts never taxed.
+        val on = when { li.item_type == "discount" -> false; li.tax_override != null -> li.tax_override; li.item_type == "material" || li.item_type == "part" -> true; else -> labor }
         val tr = if (on) r else 0.0
         return if (li.tax_rate == tr && li.taxable == (tr > 0)) li else li.copy(tax_rate = tr, taxable = tr > 0)
     }
@@ -264,7 +268,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                             item_type = li.item_type, taxable = li.taxable,
                             tax_rate = li.tax_rate, image_url = li.image_url,
                             pricebook_id = li.pricebook_id, price_overridden = li.price_overridden,
-                            discount_percent = DiscountMath.percentOf(li.item_type, li.name, li.discount_percent))
+                            discount_percent = DiscountMath.percentOf(li.item_type, li.name, li.discount_percent),
+                            tax_override = li.tax_override)
                     }
                     val loadedItems = est.line_items.orEmpty().map(toEditable)
                     _s.update { it.copy(
@@ -325,10 +330,10 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
             val idx = list.indexOfFirst { it.pricebook_id == e.item.id }
             val li = EditableLineItem(name = e.item.name, description = e.item.description, sku = e.item.sku,
                 quantity = e.qty.toDouble(), unit_price = e.effectivePrice,
-                item_type = e.item.item_type, taxable = e.isTaxable,
-                tax_rate = if (e.isTaxable) _s.value.defaultTaxRate else 0.0,
+                item_type = e.item.item_type, taxable = e.taxOverride ?: e.item.taxable,
+                tax_rate = if (e.taxOverride ?: e.item.taxable) _s.value.defaultTaxRate else 0.0,
                 image_url = e.item.image_url, pricebook_id = e.item.id,
-                price_overridden = e.priceOverridden)
+                price_overridden = e.priceOverridden, tax_override = e.taxOverride)
             if (idx >= 0) list[idx] = li else list.add(li)
         }
         _s.update { it.copy(lineItems = list) }
@@ -425,10 +430,10 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
                         val idx2 = list.indexOfFirst { it.pricebook_id == e.item.id }
                         val li = EditableLineItem(name = e.item.name, description = e.item.description, sku = e.item.sku,
                             quantity = e.qty.toDouble(), unit_price = e.effectivePrice,
-                            item_type = e.item.item_type, taxable = e.isTaxable,
-                            tax_rate = if (e.isTaxable) st.defaultTaxRate else 0.0,
+                            item_type = e.item.item_type, taxable = e.taxOverride ?: e.item.taxable,
+                            tax_rate = if (e.taxOverride ?: e.item.taxable) st.defaultTaxRate else 0.0,
                             image_url = e.item.image_url, pricebook_id = e.item.id,
-                            price_overridden = e.priceOverridden)
+                            price_overridden = e.priceOverridden, tax_override = e.taxOverride)
                         if (idx2 >= 0) list[idx2] = li else list.add(li)
                     }
                     t.copy(lineItems = list)
@@ -1280,6 +1285,8 @@ fun EstimateBuildScreen(
 ) {
     val st     by vm.state.collectAsState()
     val picked by pickerVm.picked.collectAsState()
+    // QA#149: the picker's Taxable switch starts at this estimate's tax rule
+    SideEffect { pickerVm.laborTaxed = st.taxLabor ?: st.taxSettings.laborTaxable }
     // P2.24: DO NOT clear picks on mount. On the EDIT path loadExisting's async
     // recompositions delayed this mount-time clearPicked() so it fired AFTER the user
     // returned from the picker, wiping the just-added item (CREATE has no loadExisting, so

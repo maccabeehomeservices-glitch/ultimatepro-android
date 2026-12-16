@@ -66,10 +66,11 @@ data class PickedEntry(
     val item: PricebookItem,
     val qty: Int = 1,
     val price: Double? = null,       // null = use item.unit_price
-    val taxable: Boolean? = null     // QA#149: the item screen's Taxable switch (null = the item's own)
+    // QA#149 (David 2026-12-16): the item screen's Taxable switch, kept only when it differs from
+    // the tax rule; it overrides the rule for this one line (null = follow the rule).
+    val taxOverride: Boolean? = null
 ) {
     val effectivePrice get() = price ?: item.unit_price
-    val isTaxable get() = taxable ?: item.taxable
     val total get() = effectivePrice * qty
     val priceOverridden get() = price != null && price != item.unit_price
 }
@@ -159,11 +160,16 @@ class PricebookPickerViewModel @Inject constructor(
         _picked.value = cur
     }
 
-    fun setTaxable(itemId: String, taxable: Boolean) {
+    fun setTaxOverride(itemId: String, v: Boolean?) {
         val cur = _picked.value.toMutableMap()
-        cur[itemId] = cur[itemId]?.copy(taxable = taxable) ?: return
+        cur[itemId] = cur[itemId]?.copy(taxOverride = v) ?: return
         _picked.value = cur
     }
+
+    // QA#149: what the document's tax rule gives an item (materials taxed; labor when the area taxes
+    // labor). The estimate / invoice screen sets laborTaxed before opening the picker.
+    var laborTaxed: Boolean = false
+    fun ruleTaxable(item: PricebookItem) = item.item_type == "material" || item.item_type == "part" || laborTaxed
 
     fun remove(itemId: String) {
         _picked.value = _picked.value.toMutableMap().also { it.remove(itemId) }
@@ -759,7 +765,7 @@ fun PricebookItemDetailScreen(
     LaunchedEffect(item) {
         item?.let {
             priceText = "%.2f".format(it.unit_price)
-            taxable   = picked[itemId]?.taxable ?: it.taxable
+            taxable   = picked[itemId]?.taxOverride ?: vm.ruleTaxable(it)
         }
     }
 
@@ -872,7 +878,8 @@ fun PricebookItemDetailScreen(
                         vm.pick(item, qty)
                         if (overridePrice != null) vm.setPrice(item.id, overridePrice)
                     }
-                    vm.setTaxable(item.id, taxable)   // QA#149: the switch was never saved
+                    // QA#149: the switch was never saved; now it overrides the rule when left different
+                    vm.setTaxOverride(item.id, if (taxable != vm.ruleTaxable(item)) taxable else null)
                     onAdded()
                 },
                 label = if (entry != null) "Update item" else "Add item",   // shared by estimate, invoice and job pickers (was "Add to Estimate" everywhere)

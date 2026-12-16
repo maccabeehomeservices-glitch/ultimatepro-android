@@ -239,11 +239,12 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             val newItems = entries.map { e ->
                 mapOf("name" to e.item.name, "description" to e.item.description,
                     "quantity" to e.qty.toDouble(), "unit_price" to e.effectivePrice,
-                    "item_type" to e.item.item_type, "taxable" to e.isTaxable,
+                    "item_type" to e.item.item_type, "taxable" to (e.taxOverride ?: e.item.taxable),
                     "tax_rate" to 0.0, "image_url" to e.item.image_url,
                     "pricebook_id" to e.item.id, "price_overridden" to e.priceOverridden,
                     "sku" to e.item.sku, "discount_pct" to 0.0,   // QA#108: keep sku/discount like web
-                    "total" to (e.qty.toDouble() * e.effectivePrice))
+                    "total" to (e.qty.toDouble() * e.effectivePrice)) +
+                    (e.taxOverride?.let { mapOf("tax_override" to it) } ?: emptyMap())   // QA#149
             }
             val existingItems = current.line_items.map { li ->
                 mapOf("name" to li.name, "description" to li.description,
@@ -274,8 +275,10 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             "sku" to li.sku, "discount_pct" to li.discount_pct, "total" to li.total) + discPct(li)
     }
     // David's 103: a discount line carries its percent (0 = fixed $) so the server re-works it.
-    private fun discPct(li: LineItem): Map<String, Any?> = if (li.item_type == "discount")
-        mapOf("discount_percent" to (com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent) ?: 0.0)) else emptyMap()
+    // QA#149: a line's own Taxable choice (tax_override) is kept on every save too.
+    private fun discPct(li: LineItem): Map<String, Any?> = (if (li.item_type == "discount")
+        mapOf("discount_percent" to (com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent) ?: 0.0)) else emptyMap()) +
+        (li.tax_override?.let { mapOf("tax_override" to it) } ?: emptyMap())
     fun addDiscount(invoiceId: String, d: com.ultimatepro.ui.estimates.EditableLineItem, onResign: () -> Unit) {
         val current = _sel.value ?: return
         val disc = mapOf("name" to d.name, "description" to null, "quantity" to 1.0, "unit_price" to d.unit_price,
@@ -488,6 +491,8 @@ fun InvoiceDetailScreen(
     }
     val msg    by vm.message.collectAsState()
     val picked by (pickerVm?.picked?.collectAsState() ?: remember { mutableStateOf(emptyMap<String, PickedEntry>()) })
+    // QA#149: the picker's Taxable switch starts at this invoice's tax rule
+    SideEffect { pickerVm?.laborTaxed = inv?.tax_labor == true }
     val authVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val perms by authVm.permissions.collectAsState()
     val role by authVm.role.collectAsState()
@@ -891,7 +896,8 @@ private data class EditItem(
     val tax_rate: Double, val image_url: String?, val pricebook_id: String?, val price_overridden: Boolean,
     val check: Boolean = false,   // voice to invoice: a spoken line that needs a price ("Check this")
     val sku: String? = null,
-    val pct: Double? = null       // voice to invoice: a spoken % discount, turned into dollars once all lines are priced
+    val pct: Double? = null,      // voice to invoice: a spoken % discount, turned into dollars once all lines are priced
+    val tax_override: Boolean? = null   // QA#149: kept through Edit items
 ) {
     val qty get() = qtyText.toDoubleOrNull() ?: 1.0
     val price get() = priceText.toDoubleOrNull() ?: 0.0
@@ -901,13 +907,15 @@ private data class EditItem(
         "item_type" to item_type, "taxable" to taxable, "tax_rate" to tax_rate,
         "image_url" to image_url, "pricebook_id" to pricebook_id,
         "price_overridden" to price_overridden, "sku" to sku, "total" to lineTotal) +
-        (if (item_type == "discount") mapOf("discount_percent" to (pct ?: 0.0)) else emptyMap())
+        (if (item_type == "discount") mapOf("discount_percent" to (pct ?: 0.0)) else emptyMap()) +
+        (tax_override?.let { mapOf("tax_override" to it) } ?: emptyMap())
     companion object {
         fun from(li: LineItem): EditItem {
             val q = if (li.quantity == li.quantity.toLong().toDouble()) li.quantity.toLong().toString() else li.quantity.toString()
             return EditItem(li.name, q, "%.2f".format(li.unit_price), li.description, li.item_type,
                 li.taxable, li.tax_rate, li.image_url, li.pricebook_id, li.price_overridden, sku = li.sku,
-                pct = com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent))
+                pct = com.ultimatepro.ui.estimates.DiscountMath.percentOf(li.item_type, li.name, li.discount_percent),
+                tax_override = li.tax_override)
         }
     }
 }
