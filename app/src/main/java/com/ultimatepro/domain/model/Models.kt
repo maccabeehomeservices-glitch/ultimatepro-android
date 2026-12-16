@@ -258,6 +258,8 @@ data class RosterTech(
     val map_color: String? = null,
     // David's item 97: tax in the split for this tech: company | off | in.
     val split_tax: String? = "company",
+    // David's answer 3: with a fixed tech $ on a job, add his commission on top (default on).
+    val fixed_add_commission: Boolean? = true,
 ) : Parcelable
 
 // ─── Job ──────────────────────────────────────────────────────────────────

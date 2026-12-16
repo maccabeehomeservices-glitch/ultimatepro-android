@@ -181,7 +181,7 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Who supplies parts?", fontWeight = FontWeight.Bold)
-                    Text("The choices on Add Part. Parts a tech buys are paid back to him before the split. The office can also mark a part as bought by the job source on jobs with a source.",
+                    Text("The choices on Add Part. Parts a tech buys are paid back to him before the split. Anyone whose own \"See job source\" switch is on can also mark a part as bought by the job source, on jobs with a source.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("company" to "Company only", "tech" to "Tech only", "both" to "Both").forEach { (v, l) ->

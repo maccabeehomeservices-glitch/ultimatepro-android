@@ -2649,6 +2649,8 @@ fun JobDetailScreen(
                             OutlinedTextField(customL, { customL = it }, label = { Text("Other fee name") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(customT, { customT = it.filter { c -> c.isDigit() || c == '.' }; preview = null }, label = { Text("Other fee $") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
                         }
+                        Text("Parts \$ is the parts amount for this job: it comes off before the split and goes back to whoever bought the parts. A fixed tech \$ gets commission or hourly pay on top unless the tech's profile turns that off.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (over) Text("Source + Tech = ${"%.2f".format(sum)}% (over 100%)", style = MaterialTheme.typography.bodySmall, color = AppColors.Red)
                         AppButton(onClick = { vm.previewSplit(jobId, body()) { preview = it } }, label = "Preview the split", fillMaxWidth = true)
                         preview?.let { b ->
@@ -2663,7 +2665,9 @@ fun JobDetailScreen(
                                 if (d("custom_fee") > 0) row("- ${customL.trim().ifBlank { "Other fee" }}", formatMoney(d("custom_fee")))
                                 row("Net", formatMoney(d("net_profit")), bold = true)
                                 if (b.containsKey("source_cost")) row("Source", formatMoney(d("source_cost")) + if (d("parts_source") > 0) " + ${formatMoney(d("parts_source"))} parts back" else "")
-                                row("Tech", formatMoney(d("tech_profit")) + if (d("tech_reimbursement") > 0) " + ${formatMoney(d("tech_reimbursement"))} parts back" else "")
+                                row("Tech" + if (b["tech_amount_fixed"] == true) " (fixed ${formatMoney(d("tech_fixed_amount"))}" + (if (d("tech_profit") > d("tech_fixed_amount")) " + pay on top)" else ")") else "",
+                                    formatMoney(d("tech_profit")) + if (d("tech_reimbursement") > 0) " + ${formatMoney(d("tech_reimbursement"))} parts back" else "")
+                                if (b["parts_override_mixed"] == true) Text("More than one side bought parts on this job, so the paybacks still follow the parts list.", style = MaterialTheme.typography.bodySmall, color = AppColors.Red)
                                 row("Company keeps", formatMoney(d("company_profit")), bold = true)
                             }
                         }

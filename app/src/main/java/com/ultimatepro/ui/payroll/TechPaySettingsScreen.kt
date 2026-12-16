@@ -42,7 +42,9 @@ data class TechProfileState(
     val preferredPay:String="check", val reimbNote:String="", val internalNotes:String="",
     // David's 93: team member pay setup (roster techs and partners stay percentage only).
     val payType:String="commission", val baseSalary:String="", val payPeriod:String="monthly",
-    val deductParts:Boolean=true, val deductFees:Boolean=true, val splitTax:String="company"
+    val deductParts:Boolean=true, val deductFees:Boolean=true, val splitTax:String="company",
+    // David's answer 3 (2026-12-16): with a fixed tech $ on a job, add commission / hourly on top.
+    val fixedAddCommission:Boolean=true, val fixedAddHourly:Boolean=true
 )
 
 @HiltViewModel
@@ -74,7 +76,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             is Result.Error->onDone(r.message)
         }
     }}
-    private fun payMap(s:TechProfileState)=mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+    private fun payMap(s:TechProfileState)=mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
 
     private suspend fun readPay(userId:String){
         // QA#44: GET /users/:id doesn't return the pay fields; read them from the pay route.
@@ -90,7 +92,8 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
             payType=m["pay_type"]?.toString() ?: when(m["pay_model"]?.toString()){"combination"->"hourly_commission";"hourly"->"hourly";else->if((m["hourly_rate"].asDouble()?:0.0)>0 && (m["commission_pct"].asDouble()?:0.0)==0.0)"hourly" else "commission"},
             baseSalary=m["base_salary"].asDouble()?.let{v->fmtPct(v)}?:"",
             payPeriod=m["pay_period"]?.toString()?:"monthly",
-            deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false, splitTax=m["split_tax"]?.toString()?:"company")}}
+            deductParts=m["deduct_parts"]!=false, deductFees=m["deduct_fees"]!=false, splitTax=m["split_tax"]?.toString()?:"company",
+            fixedAddCommission=m["fixed_add_commission"]!=false, fixedAddHourly=m["fixed_add_hourly"]!=false)}}
     }
 
     // 37.5 -> "37.5", 40.0 -> "40"
@@ -102,7 +105,7 @@ class TechSettingsViewModel @Inject constructor(private val repo:CrmRepository):
         // QA#44: PUT /users/:id silently dropped worker_type, material_policy, sub_pct and the
         // other pay fields while saying "Profile saved". Profile -> /users/:id, pay -> the
         // registered /payroll/tech-settings/:id; report success only when both saved.
-        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
+        val pay = mapOf("worker_type" to s.workerType,"pay_type" to s.payType,"base_salary" to s.baseSalary.toDoubleOrNull(),"pay_period" to s.payPeriod,"deduct_parts" to s.deductParts,"deduct_fees" to s.deductFees,"split_tax" to s.splitTax,"fixed_add_commission" to s.fixedAddCommission,"fixed_add_hourly" to s.fixedAddHourly,"commission_pct" to s.commissionPct.toDoubleOrNull(),"hourly_rate" to s.hourlyRate.toDoubleOrNull(),"sub_pct" to s.subPct.toDoubleOrNull(),"reimbursement_note" to s.reimbNote.ifBlank{null})
         val profileOk = repo.saveUserProfile(userId,data) is Result.Success
         val payOk = profileOk && repo.updateTechPaySettings(userId,pay) is Result.Success
         if(profileOk && payOk){_s.update{it.copy(saving=false,message="Profile saved")};onDone()}
@@ -236,11 +239,19 @@ fun PayFields(s:TechProfileState,vm:TechSettingsViewModel){
                         labelColor=if(s.splitTax==v)AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18))
                 }
             }
+            // David's answer 3 (2026-12-16): a fixed tech $ on a job adds these on top unless turned off here.
+            val hasHourlyPay = s.payType in listOf("hourly","hourly_commission")
+            if(hasCommission || hasHourlyPay){
+                Text("When a job has a fixed tech \$, also pay",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
+                if(hasCommission) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Commission on top",Modifier.weight(1f));AppSwitch(checked=s.fixedAddCommission,onCheckedChange={v->vm.update{copy(fixedAddCommission=v)}})}
+                if(hasHourlyPay) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Hourly pay on top",Modifier.weight(1f));AppSwitch(checked=s.fixedAddHourly,onCheckedChange={v->vm.update{copy(fixedAddHourly=v)}})}
+            }
         } else {
             SectionLabel("SUBCONTRACTOR RATE")
-            OutlinedTextField(s.subPct,{vm.update{copy(subPct=it)}},label={Text("% of Gross Job Total")},leadingIcon={Icon(Icons.Default.Percent,null)},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            OutlinedTextField(s.subPct,{vm.update{copy(subPct=it)}},label={Text("% of the job after parts and fees")},leadingIcon={Icon(Icons.Default.Percent,null)},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
             val p=s.subPct.toDoubleOrNull()?:0.0
-            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(.07f))){Text("On a \$1,000 job: sub gets ${formatMoney(1000.0*p/100)}, company keeps ${formatMoney(1000.0*(1-p/100))}",style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(12.dp))}
+            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(.07f))){Text("On a \$1,000 job with no parts or fees: sub gets ${formatMoney(1000.0*p/100)}, company keeps ${formatMoney(1000.0*(1-p/100))}. Parts and fees come off first.",style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(12.dp))}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("With a fixed \$ on a job, add his % on top",Modifier.weight(1f));AppSwitch(checked=s.fixedAddCommission,onCheckedChange={v->vm.update{copy(fixedAddCommission=v)}})}
         }
     }
 }
