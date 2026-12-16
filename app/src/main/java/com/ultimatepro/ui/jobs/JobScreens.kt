@@ -2649,7 +2649,7 @@ fun JobDetailScreen(
                             OutlinedTextField(customL, { customL = it }, label = { Text("Other fee name") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(customT, { customT = it.filter { c -> c.isDigit() || c == '.' }; preview = null }, label = { Text("Other fee $") }, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = dec)
                         }
-                        Text("Parts \$ is the parts amount for this job: it comes off before the split and goes back to whoever bought the parts. A fixed tech \$ gets commission or hourly pay on top unless the tech's profile turns that off.",
+                        Text("Card fees come off first, then parts, then the split. Parts \$ and Card fee \$ are the amounts used; whoever bought the parts or paid the fee gets it back on top (when more than one side did, each gets back what they reported and the company takes any difference). A fixed tech \$ gets commission or hourly pay on top unless the tech's profile turns that off.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (over) Text("Source + Tech = ${"%.2f".format(sum)}% (over 100%)", style = MaterialTheme.typography.bodySmall, color = AppColors.Red)
                         AppButton(onClick = { vm.previewSplit(jobId, body()) { preview = it } }, label = "Preview the split", fillMaxWidth = true)
@@ -2664,10 +2664,9 @@ fun JobDetailScreen(
                                 row("- Card fee", formatMoney(d("fees")))
                                 if (d("custom_fee") > 0) row("- ${customL.trim().ifBlank { "Other fee" }}", formatMoney(d("custom_fee")))
                                 row("Net", formatMoney(d("net_profit")), bold = true)
-                                if (b.containsKey("source_cost")) row("Source", formatMoney(d("source_cost")) + if (d("parts_source") > 0) " + ${formatMoney(d("parts_source"))} parts back" else "")
+                                if (b.containsKey("source_cost")) row("Source", formatMoney(d("source_cost")) + if (d("source_reimbursement") > 0) " + ${formatMoney(d("source_reimbursement"))} back" else "")
                                 row("Tech" + if (b["tech_amount_fixed"] == true) " (fixed ${formatMoney(d("tech_fixed_amount"))}" + (if (d("tech_profit") > d("tech_fixed_amount")) " + pay on top)" else ")") else "",
-                                    formatMoney(d("tech_profit")) + if (d("tech_reimbursement") > 0) " + ${formatMoney(d("tech_reimbursement"))} parts back" else "")
-                                if (b["parts_override_mixed"] == true) Text("More than one side bought parts on this job, so the paybacks still follow the parts list.", style = MaterialTheme.typography.bodySmall, color = AppColors.Red)
+                                    formatMoney(d("tech_profit")) + if (d("tech_reimbursement") > 0) " + ${formatMoney(d("tech_reimbursement"))} back" else "")
                                 row("Company keeps", formatMoney(d("company_profit")), bold = true)
                             }
                         }
@@ -3277,7 +3276,7 @@ private fun CompletionDetailsSheet(
                             row("Parts (${completion.parts_paid_by ?: "—"})", "-${formatMoney(completion.parts_amount)}")
                         }
                         if (completion.cc_fee_amount > 0) {
-                            row("CC Fee (${completion.cc_fee_paid_by ?: "—"})", "-${formatMoney(completion.cc_fee_amount)}")
+                            row("CC Fee (" + (if ((completion.fee_sender ?: 0.0) > 0) "sending company, paid back" else if ((completion.fee_receiver ?: 0.0) > 0) "partner, paid back" else (completion.cc_fee_paid_by ?: "-")) + ")", "-${formatMoney(completion.cc_fee_amount)}")
                         }
                         HorizontalDivider()
                         row("Net after deductions", formatMoney(completion.net_after_deductions))
@@ -3385,7 +3384,6 @@ fun CompleteJobScreen(
     var paymentCollectedBy by remember { mutableStateOf("sender") }      // sender|receiver
     var hasCcFee           by remember { mutableStateOf(false) }
     var ccFeeAmount        by remember { mutableStateOf("") }
-    var ccFeePaidBy        by remember { mutableStateOf("split") }       // sender|receiver|split
     var completionNotes    by remember { mutableStateOf("") }
 
     // Live calculation
@@ -3403,14 +3401,13 @@ fun CompleteJobScreen(
     val net       = invoiceTotal - partsAmt - ccAmt
     val senderPct = job?.sender_keeps_pct   ?: 0.0
     val receiverPct = job?.receiver_keeps_pct ?: 0.0
-    val base = invoiceTotal - partsAmt - (if (hasCcFee) 0.0 else ccAmt)
-    var senderEarns   = base * (senderPct   / 100) + partsS
-    var receiverEarns = base * (receiverPct / 100) + partsR
-    if (hasCcFee) when (ccFeePaidBy) {
-        "split"    -> { senderEarns -= ccAmt / 2; receiverEarns -= ccAmt / 2 }
-        "sender"   -> senderEarns   -= ccAmt
-        "receiver" -> receiverEarns -= ccAmt
-    }
+    // David's split rule (2026-12-16), same as the server: card fee off first, then parts, then the %;
+    // parts go back to the side that bought them, the card fee to the side that collected (made the charge).
+    val base = invoiceTotal - ccAmt - partsAmt
+    val feeS = if (paymentCollectedBy == "sender") ccAmt else 0.0
+    val feeR = ccAmt - feeS
+    val senderEarns   = base * (senderPct   / 100) + partsS + feeS
+    val receiverEarns = base * (receiverPct / 100) + partsR + feeR
 
     Scaffold(
         topBar = {
@@ -3519,13 +3516,8 @@ fun CompleteJobScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp)
                             )
-                            Text("Absorbed by:", style = MaterialTheme.typography.bodySmall,
+                            Text("The fee comes off the total first and goes back to the side that collected the payment (made the card charge).", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("sender" to "Sender", "receiver" to "Receiver", "split" to "Split 50/50").forEach { (key, label) ->
-                                    FilterChip(selected = ccFeePaidBy == key, onClick = { ccFeePaidBy = key }, label = { Text(label) })
-                                }
-                            }
                         }
                     }
                 }
@@ -3550,10 +3542,10 @@ fun CompleteJobScreen(
                             }
                         }
                         calcRow("Job Total", formatMoney(invoiceTotal))
+                        if (ccAmt > 0) calcRow("- Card fee (" + (if (paymentCollectedBy == "sender") "sending company" else "partner") + ", paid back)", "-${formatMoney(ccAmt)}")
                         if (partsS > 0) calcRow("- Parts (sending company, paid back)", "-${formatMoney(partsS)}")
                         if (partsR > 0) calcRow("- Parts (partner, paid back)", "-${formatMoney(partsR)}")
                         if (partsAmt > 0 && partsS + partsR == 0.0) calcRow("- Parts", "-${formatMoney(partsAmt)}")
-                        if (ccAmt > 0) calcRow("- CC Fee (${ccFeePaidBy})", "-${formatMoney(ccAmt)}")
                         HorizontalDivider()
                         calcRow("Net", formatMoney(net), bold = true)
                         Spacer(Modifier.height(4.dp))
@@ -3590,7 +3582,7 @@ fun CompleteJobScreen(
                             put("parts_amount", partsAmt)
                             put("payment_collected_by", paymentCollectedBy)
                             put("cc_fee_amount", ccAmt)
-                            put("cc_fee_paid_by", ccFeePaidBy)
+                            put("cc_fee_paid_by", paymentCollectedBy)   // the card fee goes back to the side that charged
                         }
                         if (completionNotes.isNotBlank()) put("notes", completionNotes)
                     }

@@ -1141,6 +1141,8 @@ data class JobCompletionDetails(
     val payment_collected_by: String? = null,
     val cc_fee_amount: Double = 0.0,
     val cc_fee_paid_by: String? = null,
+    val fee_sender: Double? = null,      // David's split rule: card fee paid back to the side that charged
+    val fee_receiver: Double? = null,
     val net_after_deductions: Double = 0.0,
     val sender_earns: Double = 0.0,
     val receiver_earns: Double = 0.0,

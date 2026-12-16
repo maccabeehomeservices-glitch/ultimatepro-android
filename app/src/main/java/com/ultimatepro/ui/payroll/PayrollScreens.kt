@@ -1559,7 +1559,7 @@ private fun SourceJobRow(j: Map<String, Any?>, selected: Boolean, onSelect: ((Bo
                     MiniStat("Collected", formatMoney(numD(j["source_collected"])), AppColors.Slate)
                 }
                 // David's 102 item 20: parts the source paid are owed back to them.
-                if (numD(j["source_parts"]) > 0) Text("+ ${formatMoney(numD(j["source_parts"]))} their parts back", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (numD(j["source_parts"]) > 0) Text("+ ${formatMoney(numD(j["source_parts"]))} their parts / card fees back", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 val c = when { kotlin.math.abs(bal) < 0.005 -> AppColors.Slate; bal > 0 -> Color(0xFFB4342B); else -> Color(0xFF2C6E4A) }
                 Text(when { kotlin.math.abs(bal) < 0.005 -> "Balance $0.00"; bal > 0 -> "We owe ${formatMoney(bal)}"; else -> "They owe ${formatMoney(-bal)}" },

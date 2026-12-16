@@ -57,7 +57,6 @@ class PartnerClosingViewModel @Inject constructor(private val repo: CrmRepositor
 private fun dnum(v: Any?): Double? = when (v) { is Number -> v.toDouble(); is String -> v.toDoubleOrNull(); else -> null }
 private fun fmtN(v: Double?): String = v?.let { if (it == Math.floor(it)) it.toLong().toString() else it.toString() } ?: ""
 
-private val PAID_BY = listOf("" to "Shared by the split", "sender" to "Sending company", "receiver" to "Partner", "split" to "Half each")
 private val COLLECTED = listOf("" to "Not set", "sender" to "Sending company", "receiver" to "Partner")
 
 @Composable
@@ -83,7 +82,6 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
 
     var parts by remember(d) { mutableStateOf(fmtN(dnum(d["parts_amount"]))) }
     var fee by remember(d) { mutableStateOf(fmtN(dnum(d["cc_fee_amount"]))) }
-    var feeBy by remember(d) { mutableStateOf(d["cc_fee_paid_by"]?.toString() ?: "") }
     var collected by remember(d) { mutableStateOf(d["payment_collected_by"]?.toString() ?: "") }
     var sPct by remember(split) { mutableStateOf(fmtN(dnum(split?.get("sender")))) }
     var rPct by remember(split) { mutableStateOf(fmtN(dnum(split?.get("receiver")))) }
@@ -100,7 +98,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
         dnum(d["parts_amount"])?.let { pa ->
             val ps = dnum(d["parts_sender"]); val pr = dnum(d["parts_receiver"])
             line(if (ps != null || pr != null) "Parts (sending co. " + formatMoney(ps ?: 0.0) + ", partner " + formatMoney(pr ?: 0.0) + ", paid back)" else "Parts", formatMoney(pa)) }
-        dnum(d["cc_fee_amount"])?.takeIf { it > 0 }?.let { line("Card fee", formatMoney(it)) }
+        dnum(d["cc_fee_amount"])?.takeIf { it > 0 }?.let { line("Card fee" + when { (dnum(d["fee_sender"]) ?: 0.0) > 0 -> " (sending co., paid back)"; (dnum(d["fee_receiver"]) ?: 0.0) > 0 -> " (partner, paid back)"; else -> "" }, formatMoney(it)) }
         dnum(d["sender_earns"])?.let { line("Sending company gets", formatMoney(it)) }
         dnum(d["receiver_earns"])?.let { line("Partner gets", formatMoney(it)) }
         if (p != null) {
@@ -126,10 +124,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
                 numField(parts, "Parts $", Modifier.weight(1f)) { parts = it }
                 numField(fee, "Card fee $", Modifier.weight(1f)) { fee = it }
             }
-            Text("Card fee paid by", style = MaterialTheme.typography.labelMedium)
-            PAID_BY.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { (v, l) -> AppButton(onClick = { feeBy = v }, label = (if (feeBy == v) "✓ " else "") + l, modifier = Modifier.weight(1f),
-                    labelColor = if (feeBy == v) AppColors.Blue else Color(0xFF1D1C18)) } } }
+            Text("The card fee comes off first and goes back to the side that collected the money.", style = MaterialTheme.typography.bodySmall)
             Text("Who collected the money", style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 COLLECTED.forEach { (v, l) -> AppButton(onClick = { collected = v }, label = (if (collected == v) "✓ " else "") + l, modifier = Modifier.weight(1f),
@@ -147,7 +142,6 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
                     val out = mutableMapOf<String, Any?>()
                     parts.toDoubleOrNull()?.let { if (it != (dnum(d["parts_amount"]) ?: 0.0)) out["parts_amount"] = it }
                     fee.toDoubleOrNull()?.let { if (it != (dnum(d["cc_fee_amount"]) ?: 0.0)) out["cc_fee_amount"] = it }
-                    if (feeBy.isNotEmpty() && feeBy != (d["cc_fee_paid_by"]?.toString() ?: "")) out["cc_fee_paid_by"] = feeBy
                     if (collected.isNotEmpty() && collected != (d["payment_collected_by"]?.toString() ?: "")) out["payment_collected_by"] = collected
                     val sp = sPct.toDoubleOrNull(); val rp = rPct.toDoubleOrNull()
                     if (sp != null && rp != null && (sp != dnum(split?.get("sender")) || rp != dnum(split?.get("receiver")))) { out["sender_keeps_pct"] = sp; out["receiver_keeps_pct"] = rp }
