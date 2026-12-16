@@ -838,6 +838,13 @@ interface ApiService {
     suspend fun getActorReportPartner(@Path("connectionId") connectionId: String, @QueryMap params: Map<String, String>): Response<Map<String, Any>>
     @GET("reports/self")
     suspend fun getActorReportSelf(@QueryMap params: Map<String, String>): Response<Map<String, Any>>
+    // David's 102 (B/D): per-actor report export (format=pdf|csv), send by email or text, and source paid marks.
+    @GET("reports/{actorType}/{id}")
+    suspend fun exportActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @QueryMap params: Map<String, String>): Response<okhttp3.ResponseBody>
+    @POST("reports/{actorType}/{id}/send")
+    suspend fun sendActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+    @POST("reports/source/{id}/settle")
+    suspend fun settleSource(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 
     @GET("payroll/profit-by-source")
     suspend fun getProfitBySource(@QueryMap params: Map<String, String>): Response<Map<String, Any>>

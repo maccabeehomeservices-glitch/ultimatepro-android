@@ -170,6 +170,10 @@ data class PayrollState(
     // David's 92: all-time unpaid balance per person (any date) + who may mark jobs paid.
     val unpaid: Map<String, Double> = emptyMap(),
     val canPayOut: Boolean = false,
+    // David's 102 (B/D): Send / Export and source paid marks follow the same keys as web.
+    val canReportsView: Boolean = false,
+    val canSettleSources: Boolean = false,
+    val canSeeSourceRates: Boolean = false,
 )
 
 @HiltViewModel
@@ -187,7 +191,10 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             loadSummary("month")   // P2.20: match web Payroll month-to-date default
             val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
             _state.update { it.copy(canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
-                com.ultimatepro.domain.model.canDo(perms, "approve_payout")) }
+                com.ultimatepro.domain.model.canDo(perms, "approve_payout"),
+                canReportsView = com.ultimatepro.domain.model.canPermission(perms, "reports", "view"),
+                canSettleSources = com.ultimatepro.domain.model.canDo(perms, "settle_sources"),
+                canSeeSourceRates = com.ultimatepro.domain.model.canDo(perms, "see_source_rates")) }
             loadUnpaid()
         }
     }
@@ -987,7 +994,35 @@ fun ActorReportScreen(
     val periodEarnings = if (isSource) sumSourceEarned else sumTechProfit
     val netPay = periodEarnings + bonusTotal - deductTotal
 
-    Scaffold(topBar = {
+    val snack = remember { SnackbarHostState() }
+    val toolsVm: ReportToolsViewModel = hiltViewModel()
+    // toolsVm is the same instance ActorReportTools uses; its messages show through that panel.
+    val scope = rememberCoroutineScope()
+    @Suppress("UNCHECKED_CAST")
+    val periodMap = (report["period"] as? Map<String, Any?>) ?: emptyMap()
+    val shownFrom = periodMap["from"]?.toString()?.take(10).orEmpty()
+    val shownTo = periodMap["to"]?.toString()?.take(10).orEmpty()
+    var customFrom by remember { mutableStateOf("") }
+    var customTo by remember { mutableStateOf("") }
+    var pickWhich by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    val canMarkSource = isSource && state.canSettleSources && state.canSeeSourceRates
+    val reload: () -> Unit = { picked = emptySet(); vm.loadActorReport(actorType, id, period, customFrom, customTo) }
+    pickWhich?.let { which ->
+        val ps = rememberMondayDatePickerState()
+        DatePickerDialog(onDismissRequest = { pickWhich = null },
+            confirmButton = { AppButton(onClick = {
+                ps.selectedDateMillis?.let { ms ->
+                    val d = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
+                    if (which == "from") customFrom = d else customTo = d
+                }
+                pickWhich = null
+                if (customFrom.isNotBlank() && customTo.isNotBlank()) vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
+            }, label = "OK") },
+            dismissButton = { AppButton(onClick = { pickWhich = null }, label = "Cancel") }) { MondayDatePicker(state = ps) }
+    }
+
+    Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
         Column {
         TopAppBar(
             title = {
@@ -998,18 +1033,6 @@ fun ActorReportScreen(
                 }
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
-            actions = {
-                listOf("today" to "Day", "week" to "Wk", "month" to "Mo").forEach { (key, label) ->
-                    FilterChip(selected = period == key, onClick = {
-                        period = key
-                        vm.loadActorReport(actorType, id, key)
-                        if (actorType == "tech") {
-                            val (start, end) = payrollPeriodToDates(key)
-                            tsVm.loadReport(start, end, id)
-                        }
-                    }, label = { Text(label, fontSize = 12.sp) })
-                }
-            }
         )
         ShineHairline()
         }
@@ -1020,106 +1043,77 @@ fun ActorReportScreen(
         LazyColumn(Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
-            // ── (source only) all-time settlement headline — the Tech Balance Sheet
-            //    (tech/roster) drops the top headline per David's spec (bottom carries it). ──
-            if (isSource) item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (allTimeOwed > 0) AppColors.Green.copy(0.1f) else AppColors.Slate.copy(0.1f)
-                    )) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AccountBalanceWallet, null,
-                            tint = if (allTimeOwed > 0) AppColors.Green else AppColors.Slate,
-                            modifier = Modifier.size(32.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (isSource) "Settlement Owed (All Time)" else "Report Balance Owed (All Time)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(formatMoney(allTimeOwed), fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                                color = if (allTimeOwed > 0) AppColors.Green else AppColors.Slate)
-                        }
-                        if (allTimePaid > 0) {
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Paid", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatMoney(allTimePaid), fontWeight = FontWeight.SemiBold, color = AppColors.Slate)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── (source only) settlement summary ─────────────────────────
-            if (isSource) item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(if (isSource) "Settlement Summary" else "Compensation Summary",
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(12.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            FinStat("Jobs", "${jobs.size}", AppColors.Blue)
-                            FinStat("Total Sales", formatMoney(sumTotal), AppColors.Blue)
-                            FinStat(if (isSource) "Rate" else "Comm %",
-                                if (commPct > 0) "${commPct.toInt()}%" else "—", AppColors.Slate)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider()
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            FinStat(if (isSource) "Source Earned" else "Earnings", formatMoney(periodEarnings), AppColors.Purple)
-                            if (!isSource) FinStat("+ Bonuses", "+${formatMoney(bonusTotal)}", AppColors.Green)
-                            if (!isSource) FinStat("- Deductions", "-${formatMoney(deductTotal)}", AppColors.Red)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isSource) "Settlement This Period" else "Net Pay This Period", fontWeight = FontWeight.Bold)
-                            Text(formatMoney(netPay), fontWeight = FontWeight.Bold, fontSize = 20.sp, color = AppColors.Green)
-                        }
-                        // Timesheet hours (user techs only)
-                        val tsTotalMins = tsReport?.summary?.firstOrNull()?.totalMinutes ?: 0
-                        if (actorType == "tech" && tsTotalMins > 0) {
-                            Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.AccessTime, null, tint = AppColors.Blue, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Hours Worked", style = MaterialTheme.typography.bodySmall)
+            // ── Period (David's 102: any period, incl. a custom range) + Export / Send ──
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("today" to "Day", "week" to "Week", "month" to "Month", "custom" to "Custom").forEach { (key, label) ->
+                            FilterChip(selected = period == key, onClick = {
+                                period = key
+                                if (key == "custom") {
+                                    if (customFrom.isBlank()) { customFrom = shownFrom; customTo = shownTo }
+                                    vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
+                                } else vm.loadActorReport(actorType, id, key)
+                                if (actorType == "tech" && key != "custom") {
+                                    val (start, end) = payrollPeriodToDates(key)
+                                    tsVm.loadReport(start, end, id)
                                 }
-                                Text("${tsTotalMins / 60}h ${tsTotalMins % 60}m", fontWeight = FontWeight.SemiBold,
-                                    color = AppColors.Blue, style = MaterialTheme.typography.bodySmall)
-                            }
+                            }, label = { Text(label, fontSize = 12.sp) })
                         }
                     }
+                    if (period == "custom") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppButton(onClick = { pickWhich = "from" }, label = customFrom.ifBlank { "From" },
+                            modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
+                        AppButton(onClick = { pickWhich = "to" }, label = customTo.ifBlank { "To" },
+                            modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
+                    }
+                    if (shownFrom.isNotBlank()) Text("$shownFrom to $shownTo", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (actorType in listOf("tech", "roster", "source")) ActorReportTools(
+                        actorType = actorType, id = id, from = shownFrom, to = shownTo, actorName = actorName,
+                        defaultEmail = actor["email"]?.toString(), defaultPhone = actor["phone"]?.toString(),
+                        canSend = if (isSource) state.canSettleSources else state.canReportsView,
+                        onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
                 }
             }
 
-            // ── (source only) reference summary boxes ────────────────────
+            // ── (source only) David's 102: who owes whom, this period and all time (not settled).
+            //    + = we owe the source, - = the source owes us. Same as web SourceReport. ──
             if (isSource) item {
-                val boxes = if (isSource)
-                    listOf("Total" to sumTotal, "Parts" to sumSourceParts, "Source Earned" to sumSourceEarned)
-                else
-                    listOf("Total" to sumTotal, "Cash" to sumCash, "Card" to sumCard,
-                           "Check" to sumCheck, "Venmo" to sumVenmo, "ScanPay" to sumScan,
-                           "Fees" to sumFees, "T.Parts" to sumTParts, "C.Parts" to sumCParts,
-                           "Tip" to sumTip)
+                val periodBal = numD(summary["total_balance"])
+                val allBal = numD(allTime["unpaid"])
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SourceBalanceCard("This period", periodBal,
+                        "Their share, minus what they collected, minus jobs already marked paid.")
+                    SourceBalanceCard("All time, not settled", allBal,
+                        "${numD(allTime["unsettled_jobs"]).toInt()} open jobs · ${formatMoney(kotlin.math.abs(numD(allTime["paid"])))} settled so far")
+                }
+            }
+            if (isSource) item {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = AppColors.Blue.copy(alpha = 0.06f))) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("Payment Breakdown", style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(10.dp))
-                        boxes.chunked(3).forEach { rowBoxes ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rowBoxes.forEach { (label, value) ->
-                                    Box(Modifier.weight(1f)) { MiniStat(label, formatMoney(value), AppColors.Slate) }
+                        listOf(listOf("Jobs" to "${jobs.size}", "Revenue" to formatMoney(sumTotal), "Fees" to formatMoney(sumFees)),
+                               listOf("Their Share" to formatMoney(sumSourceEarned), "They Collected" to formatMoney(numD(summary["total_source_collected"])), "Rate" to (if (commPct > 0) "${commPct.toInt()}%" else "-")))
+                            .forEach { rowBoxes ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowBoxes.forEach { (label, value) -> Box(Modifier.weight(1f)) { MiniStat(label, value, AppColors.Slate) } }
                                 }
-                                repeat(3 - rowBoxes.size) { Spacer(Modifier.weight(1f)) }
                             }
-                        }
+                    }
+                }
+            }
+            if (canMarkSource && jobs.isNotEmpty()) item {
+                val unpaid = jobs.count { it["source_paid"] != true }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (picked.isNotEmpty()) {
+                        AppButton(onClick = { toolsVm.settleSource(id, picked.toList(), shownFrom, shownTo, true, reload) },
+                            label = "Mark ${picked.size} paid", modifier = Modifier.weight(1f))
+                        AppButton(onClick = { toolsVm.settleSource(id, picked.toList(), shownFrom, shownTo, false, reload) },
+                            label = "Mark not paid", modifier = Modifier.weight(1f))
+                    } else if (unpaid > 0) {
+                        AppButton(onClick = { toolsVm.settleSource(id, null, shownFrom, shownTo, true, reload) },
+                            label = "Mark all $unpaid paid", fillMaxWidth = true)
                     }
                 }
             }
@@ -1132,7 +1126,8 @@ fun ActorReportScreen(
             if (jobs.isEmpty()) {
                 item { EmptyView("No completed jobs in this period", Icons.Default.Work) }
             } else {
-                items(jobs) { j -> if (isSource) ActorJobRow(j, true) else TechBalanceRow(j,
+                items(jobs) { j -> if (isSource) SourceJobRow(j, selected = j["job_id"]?.toString() in picked,
+                    onSelect = if (canMarkSource) { on -> val jid = j["job_id"].toString(); picked = if (on) picked + jid else picked - jid } else null) else TechBalanceRow(j,
                     onTogglePaid = if (state.canPayOut) { paid -> vm.setJobPaid(j["job_id"].toString(), paid) { vm.loadActorReport(actorType, id, period) } } else null) }
             }
             // ── Bottom TOTAL + REPORT BALANCE (settlement) — Tech Balance Sheet only ──
@@ -1479,3 +1474,63 @@ data class PayAdjustment(
     val amount: Double,
     val refunded_at: String?,
 )
+
+
+// David's 102: source balance with direction (+ we owe the source, - the source owes us).
+@Composable
+private fun SourceBalanceCard(label: String, amount: Double, note: String) {
+    val settled = kotlin.math.abs(amount) < 0.005
+    val color = when { settled -> AppColors.Slate; amount > 0 -> Color(0xFFB4342B); else -> Color(0xFF2C6E4A) }
+    val words = when { settled -> "Settled up"; amount > 0 -> "We owe the source"; else -> "The source owes us" }
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.08f))) {
+        Column(Modifier.padding(16.dp)) {
+            Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(formatMoney(kotlin.math.abs(amount)), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = color)
+            Text(words, color = color, style = MaterialTheme.typography.bodyMedium)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+// David's 102: one source job: their ticket, each payment and who collected it, fees, share,
+// what they collected, balance and the paid mark. No tech anywhere (same as web + PDF).
+@Composable
+private fun SourceJobRow(j: Map<String, Any?>, selected: Boolean, onSelect: ((Boolean) -> Unit)?) {
+    val bal = numD(j["balance"])
+    val paid = j["source_paid"] == true
+    @Suppress("UNCHECKED_CAST")
+    val pays = (j["payments"] as? List<Map<String, Any?>>) ?: emptyList()
+    val payLabel = mapOf("card" to "Card", "credit_card" to "Card", "cash" to "Cash", "check" to "Check", "zelle" to "Zelle",
+        "venmo" to "Venmo", "ach" to "ACH", "scanpay" to "Card", "payment_link" to "Card", "other" to "Other")
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(12.dp)) {
+            if (onSelect != null) Checkbox(checked = selected, onCheckedChange = { onSelect(it) })
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(listOfNotNull(j["ticket"]?.toString(), j["source_ticket"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let { "Their # $it" }).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (paid) StatusBadge("Paid", Color(0xFF2C6E4A), small = true)
+                    else Text(fmtReportDate(j["date"]?.toString()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(j["customer_name"]?.toString() ?: "", fontWeight = FontWeight.SemiBold)
+                if (pays.isEmpty()) Text("Not paid yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                pays.forEach { p ->
+                    Text("${payLabel[p["method"]?.toString()] ?: p["method"]} ${formatMoney(numD(p["amount"]))} (${if (p["collected_by"] == "source") "Source" else "Us"})",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MiniStat("Total", formatMoney(numD(j["total_sale"])), AppColors.Blue)
+                    MiniStat("Fees", formatMoney(numD(j["fees"])), AppColors.Slate)
+                    MiniStat("Share ${numD(j["rate"]).toInt()}%", formatMoney(numD(j["source_earned"])), AppColors.Purple)
+                    MiniStat("Collected", formatMoney(numD(j["source_collected"])), AppColors.Slate)
+                }
+                Spacer(Modifier.height(4.dp))
+                val c = when { kotlin.math.abs(bal) < 0.005 -> AppColors.Slate; bal > 0 -> Color(0xFFB4342B); else -> Color(0xFF2C6E4A) }
+                Text(when { kotlin.math.abs(bal) < 0.005 -> "Balance $0.00"; bal > 0 -> "We owe ${formatMoney(bal)}"; else -> "They owe ${formatMoney(-bal)}" },
+                    fontWeight = FontWeight.Bold, color = c)
+            }
+        }
+    }
+}
