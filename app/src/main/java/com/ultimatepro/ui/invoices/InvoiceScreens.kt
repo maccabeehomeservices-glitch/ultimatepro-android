@@ -618,6 +618,8 @@ fun InvoiceDetailScreen(
                             onAdd = { draft.add(EditItem("", "1", "0.00", null, "service", false, 0.0, null, null, false)) },
                             onRemove = { idx -> if (idx in draft.indices) { draft.removeAt(idx); fillPercentRows(draft) } },
                             onChange = { idx, item -> if (idx in draft.indices) { draft[idx] = item; fillPercentRows(draft) } },
+                            // QA#149 (David 2026-12-16): up/down arrows reorder the lines (web ▲▼)
+                            onMove = { idx, up -> val j = if (up) idx - 1 else idx + 1; if (idx in draft.indices && j in draft.indices) { val t = draft[idx]; draft[idx] = draft[j]; draft[j] = t } },
                             onCancel = { editing = false; draft.clear(); voicePending = null },
                             onSave = {
                                 val needs = draft.firstOrNull { it.check && it.priceText.isBlank() }
@@ -939,8 +941,10 @@ private fun fillPercentRows(draft: MutableList<EditItem>) {
 private fun EditableInvoiceItemsCard(
     draft: List<EditItem>, amountPaid: Double,
     onAdd: () -> Unit, onRemove: (Int) -> Unit, onChange: (Int, EditItem) -> Unit,
-    onCancel: () -> Unit, onSave: () -> Unit, onSpeak: (() -> Unit)? = null
+    onCancel: () -> Unit, onSave: () -> Unit, onSpeak: (() -> Unit)? = null,
+    onMove: (Int, Boolean) -> Unit = { _, _ -> }
 ) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     CRMCard {
         SectionLabel("LINE ITEMS")
         draft.forEachIndexed { idx, it ->
@@ -948,6 +952,12 @@ private fun EditableInvoiceItemsCard(
                 Column(Modifier.weight(1f)) {
                     OutlinedTextField(it.name, { v -> onChange(idx, it.copy(name = v)) },
                         label = { Text(if (it.item_type == "discount") "Discount" else "Item") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
+                    // QA#149 (David 2026-12-16): description editable in place, SKU shown (discounts have neither)
+                    if (it.item_type != "discount") {
+                        OutlinedTextField(it.description ?: "", { v -> onChange(idx, it.copy(description = v.ifBlank { null })) },
+                            label = { Text("Description") }, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), shape = RoundedCornerShape(8.dp))
+                        it.sku?.takeIf { s -> s.isNotBlank() }?.let { s -> Text("SKU: $s", style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 2.dp)) }
+                    }
                     if (it.check) Box(Modifier.padding(top = 4.dp)) { com.ultimatepro.ui.common.CheckThisChip() }
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(it.qtyText, { v -> onChange(idx, it.copy(qtyText = v)) },
@@ -962,7 +972,13 @@ private fun EditableInvoiceItemsCard(
                         Text(formatMoney(it.lineTotal), fontWeight = FontWeight.SemiBold)
                     }
                 }
-                IconButton(onClick = { onRemove(idx) }) { Icon(Icons.Default.Close, "Remove", tint = AppColors.Red) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = { onRemove(idx) }) { Icon(Icons.Default.Close, "Remove", tint = AppColors.Red) }
+                    IconButton(onClick = { onMove(idx, true) }, enabled = idx > 0, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.KeyboardArrowUp, "Move up", tint = if (idx > 0) muted else muted.copy(alpha = 0.3f)) }
+                    IconButton(onClick = { onMove(idx, false) }, enabled = idx < draft.lastIndex, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Move down", tint = if (idx < draft.lastIndex) muted else muted.copy(alpha = 0.3f)) }
+                }
             }
             HorizontalDivider()
         }

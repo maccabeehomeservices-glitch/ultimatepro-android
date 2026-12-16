@@ -340,6 +340,18 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
     }
 
     fun addLineItem(li: EditableLineItem) { _s.update { it.copy(lineItems = it.lineItems + li) } }
+    // QA#149 (David 2026-12-16): up/down arrows move a line within its own section (Labor or
+    // Materials). Sections are filtered views of one list, so swap with the nearest line of the same type.
+    private fun sectionOf(t: String) = if (t == "service" || t == "labor") "labor" else t
+    private fun moveIn(list: List<EditableLineItem>, id: String, up: Boolean): List<EditableLineItem> {
+        val i = list.indexOfFirst { it.id == id }; if (i < 0) return list
+        val sec = sectionOf(list[i].item_type)
+        val range = if (up) (i - 1 downTo 0) else (i + 1 until list.size)
+        val j = range.firstOrNull { sectionOf(list[it].item_type) == sec } ?: return list
+        return list.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t }
+    }
+    fun moveLineItem(id: String, up: Boolean) { _s.update { it.copy(lineItems = moveIn(it.lineItems, id, up)) } }
+    fun moveTierLineItem(tierIdx: Int, id: String, up: Boolean) { _s.update { st -> st.copy(tiers = st.tiers.mapIndexed { i, t -> if (i == tierIdx) t.copy(lineItems = moveIn(t.lineItems, id, up)) else t }) } }
     fun removeLineItem(id: String) { _s.update { it.copy(lineItems = it.lineItems.filter { l -> l.id != id }) } }
     fun updateLineItem(li: EditableLineItem) { val v = uncheck(li); _s.update { it.copy(lineItems = it.lineItems.map { l -> if (l.id == v.id) v else l }) } }
     private fun uncheck(li: EditableLineItem) = if (li.check && li.unit_price > 0) li.copy(check = false) else li
@@ -451,7 +463,9 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
     val grandTotal    get() = subtotal - discountTotal + taxTotal
 
     fun save(jobId: String, estimateId: String? = null, onDone: (String) -> Unit) {
-        val st = _s.value
+        // QA#149: a quick blank row left without a name is dropped, not saved (same as web handleSave).
+        val st = _s.value.let { s -> s.copy(lineItems = s.lineItems.filter { it.name.isNotBlank() },
+            tiers = s.tiers.map { t -> t.copy(lineItems = t.lineItems.filter { it.name.isNotBlank() }) }) }
         val customerId = st.customer?.id ?: st.job?.customer_id
         if (customerId.isNullOrBlank()) {   // QA#58: say why instead of doing nothing
             _s.update { it.copy(error = "Customer not loaded yet. Please try again.") }
@@ -1501,11 +1515,15 @@ fun EstimateBuildScreen(
                 LineItemSection("LABOR", tierServices,   // P2.22: Services→Labor
                     onAdd = { onAddFromPricebook("labor") },
                     onRemove = { vm.removeTierLineItem(tIdx, it) },
-                    onUpdate = { vm.updateTierLineItem(tIdx, it) })
+                    onUpdate = { vm.updateTierLineItem(tIdx, it) },
+                    onAddBlank = { vm.addTierLineItem(tIdx, EditableLineItem(item_type = "labor")) },
+                    onMove = { id, up -> vm.moveTierLineItem(tIdx, id, up) })
                 LineItemSection("MATERIALS", tierMaterials,
                     onAdd = { onAddFromPricebook("material") },
                     onRemove = { vm.removeTierLineItem(tIdx, it) },
-                    onUpdate = { vm.updateTierLineItem(tIdx, it) })
+                    onUpdate = { vm.updateTierLineItem(tIdx, it) },
+                    onAddBlank = { vm.addTierLineItem(tIdx, EditableLineItem(item_type = "material")) },
+                    onMove = { id, up -> vm.moveTierLineItem(tIdx, id, up) })
                 CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         SectionLabel("DISCOUNTS")
@@ -1535,9 +1553,11 @@ fun EstimateBuildScreen(
                 // Standard mode
                 if (canSpeak) AppButton(onClick = { showVoice = true }, label = "Speak items", leadingIcon = Icons.Default.Mic, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                 // Services
-                LineItemSection("LABOR", vm.services, onAdd = { onAddFromPricebook("labor") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) })  // P2.22: Services→Labor
+                LineItemSection("LABOR", vm.services, onAdd = { onAddFromPricebook("labor") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) },
+                    onAddBlank = { vm.addLineItem(EditableLineItem(item_type = "labor")) }, onMove = { id, up -> vm.moveLineItem(id, up) })  // P2.22: Services→Labor
                 // Materials
-                LineItemSection("MATERIALS", vm.materials, onAdd = { onAddFromPricebook("material") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) })
+                LineItemSection("MATERIALS", vm.materials, onAdd = { onAddFromPricebook("material") }, onRemove = { vm.removeLineItem(it) }, onUpdate = { vm.updateLineItem(it) },
+                    onAddBlank = { vm.addLineItem(EditableLineItem(item_type = "material")) }, onMove = { id, up -> vm.moveLineItem(id, up) })
                 // Discounts
                 CRMCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { SectionLabel("DISCOUNTS"); AppButton(onClick = { showDiscount = true }, label = "Add Discount") }
@@ -1733,23 +1753,39 @@ private fun TierDetailItemRow(li: LineItem, isDiscount: Boolean = false) {
 }
 
 @Composable
-private fun LineItemSection(label: String, items: List<EditableLineItem>, onAdd: () -> Unit, onRemove: (String) -> Unit, onUpdate: (EditableLineItem) -> Unit) {
+private fun LineItemSection(
+    label: String, items: List<EditableLineItem>, onAdd: () -> Unit, onRemove: (String) -> Unit, onUpdate: (EditableLineItem) -> Unit,
+    onAddBlank: () -> Unit = {}, onMove: (String, Boolean) -> Unit = { _, _ -> }
+) {
     CRMCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SectionLabel(label)
-            AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // QA#149 (David 2026-12-16): quick blank row for an item that is not in the price book (web + Add).
+                AppButton(onClick = onAddBlank, label = "Add", leadingIcon = Icons.Default.Add, ghost = true)
+                AppButton(onClick = onAdd, label = "Add from Price Book", leadingIcon = Icons.Default.Add)
+            }
         }
         if (items.isEmpty()) Text("No items added", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-        items.forEach { li -> EditableLineItemRow(li, onRemove, onUpdate); HorizontalDivider() }
+        items.forEachIndexed { i, li ->
+            // keyed by line id so a moved line keeps its own edit state
+            key(li.id) { EditableLineItemRow(li, i == 0, i == items.lastIndex, onRemove, onUpdate, onMove) }
+            HorizontalDivider()
+        }
         if (items.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal", fontWeight = FontWeight.SemiBold); Text(formatMoney(items.sumOf { it.total }), fontWeight = FontWeight.SemiBold) }
     }
 }
 
 @Composable
-private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit, onUpdate: (EditableLineItem) -> Unit) {
-    var editing   by remember { mutableStateOf(false) }
-    var priceText by remember(li.id) { mutableStateOf("%.2f".format(li.unit_price)) }
+private fun EditableLineItemRow(
+    li: EditableLineItem, isFirst: Boolean, isLast: Boolean,
+    onRemove: (String) -> Unit, onUpdate: (EditableLineItem) -> Unit, onMove: (String, Boolean) -> Unit
+) {
+    // A new blank row opens ready to type.
+    var editing   by remember { mutableStateOf(li.name.isBlank()) }
+    var priceText by remember(li.id) { mutableStateOf(if (li.name.isBlank() && li.unit_price == 0.0) "" else "%.2f".format(li.unit_price)) }
     var qtyInt    by remember(li.id) { mutableIntStateOf(li.quantity.toInt().coerceAtLeast(1)) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!li.image_url.isNullOrBlank()) {
@@ -1763,30 +1799,55 @@ private fun EditableLineItemRow(li: EditableLineItem, onRemove: (String) -> Unit
             }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(li.name, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                    Text(li.name.ifBlank { "New item" }, fontWeight = FontWeight.Medium, maxLines = 1,
+                        color = if (li.name.isBlank()) muted else androidx.compose.ui.graphics.Color.Unspecified,
+                        modifier = Modifier.weight(1f, fill = false))
                     if (li.check) { Spacer(Modifier.width(6.dp)); com.ultimatepro.ui.common.CheckThisChip() }
                     if (li.price_overridden) { Spacer(Modifier.width(4.dp)); Icon(Icons.Default.Warning, null, tint = AppColors.Orange, modifier = Modifier.size(12.dp)) }
                 }
-                if (editing) {
-                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        QtyStepperRow(qty = qtyInt, onDecrement = { qtyInt = (qtyInt - 1).coerceAtLeast(1) }, onIncrement = { qtyInt++ }, minQty = 1)
-                        // Same rule as web: a typed price counts at once (no need to tap the check
-                        // first) and clears "Check this", so Save is never blocked by a priced line.
-                        OutlinedTextField(priceText, { v -> priceText = v; v.toDoubleOrNull()?.let { p -> onUpdate(li.copy(unit_price = p, price_overridden = true, check = false)) } }, label = { Text("Price") }, prefix = { Text("$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(110.dp), shape = RoundedCornerShape(8.dp))
-                    }
-                } else {
-                    Text("${formatQty(li.quantity)} × ${formatMoney(li.unit_price)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!editing) {
+                    // QA#149 (David 2026-12-16): show the description and SKU on each line.
+                    li.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+                    li.sku?.takeIf { it.isNotBlank() }?.let { Text("SKU: $it", style = MaterialTheme.typography.labelSmall, color = muted) }
+                    Text("${formatQty(li.quantity)} × ${formatMoney(li.unit_price)}", style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             }
             Text(formatMoney(li.total), fontWeight = FontWeight.SemiBold)
+            // QA#149: move the line up or down within its section (web ▲▼).
+            Column {
+                IconButton(onClick = { onMove(li.id, true) }, enabled = !isFirst, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.KeyboardArrowUp, "Move up", Modifier.size(18.dp), tint = if (isFirst) muted.copy(alpha = 0.3f) else muted)
+                }
+                IconButton(onClick = { onMove(li.id, false) }, enabled = !isLast, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Move down", Modifier.size(18.dp), tint = if (isLast) muted.copy(alpha = 0.3f) else muted)
+                }
+            }
             IconButton(onClick = {
                 if (editing) {
                     val p = priceText.toDoubleOrNull() ?: li.unit_price
-                    onUpdate(li.copy(unit_price = p, quantity = qtyInt.toDouble(), price_overridden = p != li.unit_price || li.price_overridden))
+                    onUpdate(li.copy(unit_price = p, quantity = qtyInt.toDouble(), price_overridden = (li.pricebook_id != null && p != li.unit_price) || li.price_overridden))
                 }
                 editing = !editing
-            }, modifier = Modifier.size(32.dp)) { Icon(if (editing) Icons.Default.Check else Icons.Default.Edit, null, Modifier.size(16.dp), tint = if (editing) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant) }
-            IconButton(onClick = { onRemove(li.id) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, null, Modifier.size(16.dp), tint = AppColors.Red) }
+            }, modifier = Modifier.size(32.dp)) { Icon(if (editing) Icons.Default.Check else Icons.Default.Edit, if (editing) "Done" else "Edit", Modifier.size(16.dp), tint = if (editing) AppColors.Green else muted) }
+            IconButton(onClick = { onRemove(li.id) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Remove", Modifier.size(16.dp), tint = AppColors.Red) }
+        }
+        if (editing) {
+            // QA#149 (David 2026-12-16): edit in place: name, description, quantity and price.
+            Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(li.name, { v -> onUpdate(li.copy(name = v)) }, label = { Text("Item name") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
+                OutlinedTextField(li.description ?: "", { v -> onUpdate(li.copy(description = v.ifBlank { null })) }, label = { Text("Description") },
+                    maxLines = 4, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
+                li.sku?.takeIf { it.isNotBlank() }?.let { Text("SKU: $it", style = MaterialTheme.typography.labelSmall, color = muted) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QtyStepperRow(qty = qtyInt,
+                        onDecrement = { qtyInt = (qtyInt - 1).coerceAtLeast(1); onUpdate(li.copy(quantity = qtyInt.toDouble())) },
+                        onIncrement = { qtyInt++; onUpdate(li.copy(quantity = qtyInt.toDouble())) }, minQty = 1)
+                    // Same rule as web: a typed price counts at once (no need to tap the check
+                    // first) and clears "Check this", so Save is never blocked by a priced line.
+                    OutlinedTextField(priceText, { v -> priceText = v; v.toDoubleOrNull()?.let { p -> onUpdate(li.copy(unit_price = p, price_overridden = li.pricebook_id != null || li.price_overridden, check = false)) } }, label = { Text("Price") }, prefix = { Text("$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(120.dp), shape = RoundedCornerShape(8.dp))
+                }
+            }
         }
     }
 }
