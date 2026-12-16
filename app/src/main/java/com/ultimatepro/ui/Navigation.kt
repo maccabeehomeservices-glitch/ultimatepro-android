@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -233,7 +237,10 @@ fun App(
         }
 
         // David's 81b: one app-wide layer for the small top save toasts.
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+        // QA#150: the app draws edge to edge, so adjustResize no longer shrinks the screen for the
+        // keyboard and it covered fields near the bottom (estimate / invoice / job notes). Pad every
+        // screen by the keyboard here, once; a focused field then scrolls up above the keyboard.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().imePadding()) {
         NavHost(
             navController    = navController,
             startDestination = if (loggedIn) Route.DASHBOARD else Route.LOGIN,
@@ -872,13 +879,16 @@ fun App(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScaffoldWithNav(navController: NavHostController, current: String,
     content: @Composable () -> Unit) {
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    // QA#150: with the keyboard open the bottom tabs would ride on top of it; hide them meanwhile.
+    val imeOpen = WindowInsets.isImeVisible
     Scaffold(bottomBar = {
-        NavigationBar {
+        if (!imeOpen) NavigationBar {
             bottomTabs.forEach { tab ->
                 NavigationBarItem(selected = route == tab.route,
                     onClick = {
