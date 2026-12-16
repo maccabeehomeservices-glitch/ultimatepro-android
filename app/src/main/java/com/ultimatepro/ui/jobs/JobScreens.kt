@@ -1788,7 +1788,7 @@ fun JobDetailScreen(
                 }
             }
             // Source badge
-            if (job.source_type != null) {
+            if (job.source_type != null && com.ultimatepro.domain.model.canDo(perms, "see_job_source")) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
@@ -1903,7 +1903,8 @@ fun JobDetailScreen(
                         Text(
                             // P2.1c: mirror web (JobDetail.jsx) — own-company jobs have no
                             // job_source_name/ad_channel_name; show "My Company", never blank.
-                            job.job_source_name ?: job.ad_channel_name ?: "My Company",
+                            // David's 102: techs and partner companies see "My Company" (the server strips the source too).
+                            (if (com.ultimatepro.domain.model.canDo(perms, "see_job_source")) job.job_source_name ?: job.ad_channel_name else null) ?: "My Company",
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )

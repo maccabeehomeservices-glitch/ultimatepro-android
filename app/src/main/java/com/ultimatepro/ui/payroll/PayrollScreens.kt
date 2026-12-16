@@ -488,7 +488,7 @@ fun PayrollScreen(
 
             when (tab) {
                 0 -> OverviewTab(state, onActorDetail, onTechSettings, vm)
-                1 -> JobReportTab(state, vm, period)
+                1 -> JobReportTab(state, vm, period, role == "owner" && perms.isNullOrEmpty() || com.ultimatepro.domain.model.canDo(perms, "see_source_rates"))
                 2 -> ByTechTab(state, onActorDetail, onTechSettings, vm, period)
             }
         }
@@ -699,7 +699,8 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
 // ── Job Report Tab ─────────────────────────────────────────────────────────
 
 @Composable
-private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: String) {
+// David's 102: the job source and Source Cost show only with "See source rates" (the server strips them too).
+private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: String, seeSource: Boolean) {
     LaunchedEffect(Unit) { vm.loadJobReport(period) }
     if (state.jobReportLoading) { LoadingView(); return }
 
@@ -718,7 +719,7 @@ private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: Stri
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         MiniStat("Sales",    formatMoney(numD(totals["total_sales"])), AppColors.Blue)
                         MiniStat("Material", formatMoney(numD(totals["total_material"])), AppColors.Slate)
-                        MiniStat("Source",   formatMoney(numD(totals["total_source_cost"])), AppColors.Orange)
+                        if (seeSource) MiniStat("Source",   formatMoney(numD(totals["total_source_cost"])), AppColors.Orange)
                         MiniStat("Tech",     formatMoney(numD(totals["total_tech_profit"])), AppColors.Purple)
                         MiniStat("Company",  formatMoney(numD(totals["total_company_profit"])), AppColors.Green)
                     }
@@ -730,7 +731,7 @@ private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: Stri
             item { EmptyView("No completed jobs in this period", Icons.Default.Work) }
         } else {
             items(state.jobReport, key = { it.job_id }) { job ->
-                JobReportCard(job)
+                JobReportCard(job, seeSource)
             }
         }
 
@@ -739,7 +740,7 @@ private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: Stri
 }
 
 @Composable
-private fun JobReportCard(job: JobReportRow) {
+private fun JobReportCard(job: JobReportRow, seeSource: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     val techColor = try { job.tech_color?.let { Color(android.graphics.Color.parseColor(it)) } ?: AppColors.Blue }
                    catch (e: Exception) { AppColors.Blue }
@@ -754,7 +755,7 @@ private fun JobReportCard(job: JobReportRow) {
                 Text(job.job_number, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    job.job_source?.let { StatusBadge(it, AppColors.Accent, small = true) }
+                    if (seeSource) job.job_source?.let { StatusBadge(it, AppColors.Accent, small = true) }
                     if (job.earning_paid) StatusBadge("Paid", AppColors.Green, small = true)
                     Text(fmtReportDate(job.job_date), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -794,11 +795,11 @@ private fun JobReportCard(job: JobReportRow) {
                 Column(Modifier.padding(top = 10.dp)) {
                     HorizontalDivider()
                     Spacer(Modifier.height(8.dp))
-                    listOf(
+                    listOfNotNull(
                         "Gross Sale"     to job.total_sale,
                         "Material Cost"  to -job.material_cost,
                         "Net Profit"     to job.net_profit,
-                        "Source Cost"    to -job.source_cost,
+                        if (seeSource) "Source Cost" to -job.source_cost else null,
                         "Tech Profit"    to job.tech_profit,
                         "Company Profit" to job.company_profit
                     ).forEach { (label, value) ->
