@@ -344,6 +344,11 @@ class NetworkViewModel @Inject constructor(
                     "completed_at"  to (row["closed"]?.toString() ?: row["date"]?.toString() ?: ""),
                     "invoice_total" to (row["total_sale"].asDouble() ?: 0.0),
                     "your_split"    to (row["our_profit"].asDouble() ?: 0.0),
+                    // David's 102 C: parts and card fee per job, and who paid each (Us / Partner).
+                    "parts"         to (row["parts"].asDouble() ?: 0.0),
+                    "parts_paid_by" to (row["parts_paid_by"]?.toString() ?: ""),
+                    "fees"          to (row["fees"].asDouble() ?: 0.0),
+                    "fees_paid_by"  to (row["fees_paid_by"]?.toString() ?: ""),
                 )
             },
         )
@@ -1268,6 +1273,15 @@ fun PartnerReportScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                val partsAmt = job["parts"].asDouble() ?: 0.0
+                                val feeAmt = job["fees"].asDouble() ?: 0.0
+                                if (partsAmt > 0 || feeAmt > 0) Text(
+                                    listOfNotNull(
+                                        if (partsAmt > 0) "Parts " + com.ultimatepro.ui.common.formatMoney(partsAmt) + (job["parts_paid_by"]?.toString()?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") else null,
+                                        if (feeAmt > 0) "Card fee " + com.ultimatepro.ui.common.formatMoney(feeAmt) + (job["fees_paid_by"]?.toString()?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") else null,
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Invoice: $${"%.2f".format(job["invoice_total"].asDouble() ?: 0.0)}",
                                         style = MaterialTheme.typography.bodySmall)
