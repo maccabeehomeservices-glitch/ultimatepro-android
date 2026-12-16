@@ -367,8 +367,8 @@ class CrmRepository @Inject constructor(
     suspend fun updateJob(id: String, data: Map<String, Any?>)       = call { api.updateJob(id, data) }
     suspend fun deleteJob(id: String)                                = call { api.deleteJob(id) }
 
-    suspend fun updateJobStatus(id: String, status: String, notes: String? = null) =
-        call { api.updateJobStatus(id, buildMap { put("status", status); if (notes != null) put("notes", notes) }) }
+    suspend fun updateJobStatus(id: String, status: String, notes: String? = null, reason: String? = null) =
+        call { api.updateJobStatus(id, buildMap { put("status", status); if (notes != null) put("notes", notes); if (reason != null) put("reason", reason) }) }
 
     suspend fun completeJob(id: String, body: Map<String, Any?>)  = call { api.completeJob(id, body) }
     suspend fun approveEarnings(id: String)                       = call { api.approveEarnings(id) }
@@ -539,6 +539,9 @@ class CrmRepository @Inject constructor(
     suspend fun getMyOffers()                            = call { api.getMyOffers() }
     suspend fun respondOffer(offerId: String, action: String) = call { api.respondOffer(offerId, mapOf("action" to action)) }
     suspend fun getClosing(jobId: String)                = call { api.getClosing(jobId) }
+    suspend fun getSourceNotice(jobId: String, event: String? = null) = call { api.getSourceNotice(jobId, event) }
+    suspend fun sendSourceNotice(jobId: String, event: String, text: String, via: List<String>) =
+        call { api.sendSourceNotice(jobId, mapOf("event" to event, "text" to text, "via" to via)) }
     suspend fun closingAction(jobId: String, action: String, body: Map<String, Any?> = emptyMap()) = call { api.closingAction(jobId, action, body) }
     suspend fun setJobPaid(jobId: String, paid: Boolean) = call { api.setJobPaid(jobId, mapOf("paid" to paid)) }
     suspend fun getUnpaid()                              = call { api.getUnpaid() }
@@ -912,7 +915,8 @@ class CrmRepository @Inject constructor(
         leadPhones          = (m["lead_phones"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
         payMethod           = m["pay_method"] as? String,
         payDetails          = m["pay_details"] as? String,
-        autoDispatch        = m["auto_dispatch"] as? Boolean ?: false
+        autoDispatch        = m["auto_dispatch"] as? Boolean ?: false,
+        notify              = com.ultimatepro.domain.model.SOURCE_NOTIFY_EVENTS.associate { (e, _) -> e to ((m["notify_$e"] as? String) ?: "manual") }
     )
 
     // { pay_methods: [...], can_see_rates: bool } for the job source profile form.

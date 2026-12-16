@@ -522,8 +522,7 @@ private fun AddEditContactDialog(
     var phone        by remember(initial) { mutableStateOf(initial?.phone ?: "") }
     var email        by remember(initial) { mutableStateOf(initial?.email ?: "") }
     var profitPct    by remember(initial) { mutableStateOf(initial?.profitAllocationPct?.let { jsPct(it) } ?: "0") }
-    var sendUpdates  by remember(initial) { mutableStateOf(initial?.sendUpdates ?: true) }
-    var sendClosings by remember(initial) { mutableStateOf(initial?.sendClosings ?: true) }
+    var notify       by remember(initial) { mutableStateOf(com.ultimatepro.domain.model.SOURCE_NOTIFY_EVENTS.associate { (e, _) -> e to (initial?.notify?.get(e) ?: "manual") }) }
     var notes        by remember(initial) { mutableStateOf(initial?.notes ?: "") }
     var contactName  by remember(initial) { mutableStateOf(initial?.contactName ?: "") }
     var leadPhones   by remember(initial) { mutableStateOf(initial?.leadPhones?.joinToString("\n") { fmtLeadPhone(it) } ?: "") }
@@ -612,13 +611,19 @@ private fun AddEditContactDialog(
                         supportingText = { Text("e.g. Zelle email, check address") }
                     )
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Send status updates", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    AppSwitch(checked = sendUpdates, onCheckedChange = { sendUpdates = it })
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Send job closings", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    AppSwitch(checked = sendClosings, onCheckedChange = { sendClosings = it })
+                // David's 102: per event Automatic / Manual / Off (same as web).
+                Text("Messages to this source", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Automatic sends by text and email when it happens. Manual puts a send button on the job, so you can edit it first. They never see the tech's name or pay.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                com.ultimatepro.domain.model.SOURCE_NOTIFY_EVENTS.forEach { (ev, evLabel) ->
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(evLabel, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            com.ultimatepro.domain.model.SOURCE_NOTIFY_MODES.forEach { (m, mLabel) ->
+                                FilterChip(selected = notify[ev] == m, onClick = { notify = notify + (ev to m) }, label = { Text(mLabel) })
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = notes, onValueChange = { notes = it },
@@ -636,7 +641,7 @@ private fun AddEditContactDialog(
                         "phone" to phone.trim().ifBlank { null }, "email" to email.trim().ifBlank { null },
                         "lead_phones" to leadPhones.split('\n', ',', ';').map { it.trim() }.filter { it.isNotEmpty() },
                         "auto_dispatch" to autoDispatch,
-                        "send_updates" to sendUpdates, "send_closings" to sendClosings,
+                        *notify.map { (e, m) -> "notify_$e" to m }.toTypedArray(),
                         "notes" to notes.trim().ifBlank { null }
                     )
                     if (canSeeRates) {

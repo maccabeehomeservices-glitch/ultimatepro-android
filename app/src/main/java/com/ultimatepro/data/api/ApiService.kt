@@ -184,6 +184,13 @@ interface ApiService {
     @GET("jobs/{id}/closing")
     suspend fun getClosing(@Path("id") id: String): Response<Map<String, Any?>>
 
+    // David's 102: messages to the job's outside source (manual send).
+    @GET("jobs/{id}/source-notice")
+    suspend fun getSourceNotice(@Path("id") id: String, @Query("event") event: String?): Response<Map<String, Any?>>
+
+    @POST("jobs/{id}/source-notice")
+    suspend fun sendSourceNotice(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
     @POST("jobs/{id}/closing/{action}")
     suspend fun closingAction(@Path("id") id: String, @Path("action") action: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 

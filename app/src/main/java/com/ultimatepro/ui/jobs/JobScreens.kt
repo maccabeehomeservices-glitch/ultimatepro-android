@@ -425,8 +425,8 @@ class JobViewModel @Inject constructor(
             if (list.isNotEmpty()) _s.update { it.copy(jobTypes = list) }
         }
     }
-    fun updateStatus(id: String, status: String, notes: String? = null) {
-        viewModelScope.launch { repo.updateJobStatus(id, status, notes); loadJob(id) }
+    fun updateStatus(id: String, status: String, notes: String? = null, reason: String? = null) {
+        viewModelScope.launch { repo.updateJobStatus(id, status, notes, reason); loadJob(id) }
     }
     fun createJob(data: Map<String, Any?>, onDone: (String) -> Unit) {
         viewModelScope.launch {
@@ -1473,6 +1473,7 @@ fun JobDetailScreen(
     var showProfitEdit      by remember { mutableStateOf(false) }           // QA#73
     var selectedTab         by remember { mutableStateOf(0) }
     var showStatus          by remember { mutableStateOf(false) }
+    var showCancelJob       by remember { mutableStateOf(false) }   // David's 102
     var showPaymentPrompt   by remember { mutableStateOf(false) }
     var showDeleteConfirm   by remember { mutableStateOf(false) }
     var showSendToDialog    by remember { mutableStateOf(false) }
@@ -1950,6 +1951,17 @@ fun JobDetailScreen(
                         onResend = { vm.resendJobLink(jobId) }, onRevoke = { vm.revokeJobLink(jobId) }, onRestore = { vm.restoreJobLink(jobId) })
                 }
             } }
+            // David's 102: manual messages to the outside source (closing, cancel, ...). The server
+            // answers only our own company's source jobs, so a partner never gets the card.
+            if (job.job_source_id != null && com.ultimatepro.domain.model.canDo(perms, "see_source_rates")) {
+                item { SourceNoticeCard(jobId, job.status) }
+            }
+            if (job.status == "cancelled" && !job.cancel_reason.isNullOrBlank()) {
+                item { CRMCard {
+                    Text("CANCEL REASON", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    Text(job.cancel_reason, style = MaterialTheme.typography.bodyMedium)
+                } }
+            }
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Customer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -2378,7 +2390,7 @@ fun JobDetailScreen(
                             enabled = jobInvoice != null
                         )
                         AppButton(
-                            onClick = { vm.updateStatus(jobId, "cancelled") },
+                            onClick = { showCancelJob = true },   // David's 102: asks why first
                             label = "Cancel Job",
                             modifier = Modifier.weight(1f),
                             labelColor = AppColors.Red
@@ -2487,6 +2499,21 @@ fun JobDetailScreen(
             }
         )
     }
+    // David's 102: cancel asks for the reason; saved on the job and sent with the cancel to the source.
+    if (showCancelJob) {
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCancelJob = false },
+            title = { Text("Cancel job?", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason (optional)") },
+                    placeholder = { Text("e.g. Customer called off, fixed it themselves") }, minLines = 3,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
+            },
+            confirmButton = { AppButton(onClick = { showCancelJob = false; vm.updateStatus(jobId, "cancelled", reason = reason.trim()) }, label = "Cancel job", labelColor = AppColors.Red) },
+            dismissButton = { AppButton(onClick = { showCancelJob = false }, label = "Keep job") }
+        )
+    }
     // Status bottom sheet
     if (showStatus && job != null) {
         val statuses = listOf("unscheduled", "scheduled", "en_route", "in_progress", "holding", "completed", "cancelled")
@@ -2505,6 +2532,8 @@ fun JobDetailScreen(
                         if (s == "completed") {
                             // Navigate to the complete job flow
                             onComplete()
+                        } else if (s == "cancelled") {
+                            showCancelJob = true   // David's 102: asks why first
                         } else {
                             vm.updateStatus(jobId, s)
                         }

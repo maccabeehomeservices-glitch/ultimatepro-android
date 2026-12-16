@@ -377,6 +377,7 @@ data class Job(
     val sender_keeps_pct: Double? = null,
     val receiver_keeps_pct: Double? = null,
     // Source tracking
+    val cancel_reason: String? = null,   // David's 102
     val source_type: String? = null,
     val job_source_id: String? = null,
     val job_source_name: String? = null,
@@ -1266,8 +1267,15 @@ data class JobSource(
     val leadPhones:          List<String> = emptyList(),
     val payMethod:           String? = null,
     val payDetails:          String? = null,
-    val autoDispatch:        Boolean = false
+    val autoDispatch:        Boolean = false,
+    // David's 102: per event "auto" / "manual" / "off" (scheduled, en_route, arrived, completed, cancelled).
+    val notify:              Map<String, String> = emptyMap()
 )
+
+// David's 102: what we tell a source, per event. Same list and words as web JobSources.jsx.
+val SOURCE_NOTIFY_EVENTS = listOf("scheduled" to "Scheduled", "en_route" to "On the way", "arrived" to "Arrived",
+    "completed" to "Job closing", "cancelled" to "Cancelled")
+val SOURCE_NOTIFY_MODES = listOf("auto" to "Automatic", "manual" to "Manual", "off" to "Off")
 
 data class AdChannel(
     val id:           String,
