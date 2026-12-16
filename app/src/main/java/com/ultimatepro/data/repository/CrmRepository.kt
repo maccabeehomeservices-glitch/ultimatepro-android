@@ -1357,8 +1357,8 @@ class CrmRepository @Inject constructor(
     /** QA#80: the thread endpoint also returns the conversation (name, phone). */
     suspend fun getConversationThread(conversationId: String): Result<ThreadResponse> =
         call { api.getConversationMessages(conversationId) }
-    suspend fun sendSmsReply(conversationId: String, message: String): Result<SmsMessage> =
-        call { api.sendSmsReply(conversationId, mapOf("message" to message)) }
+    suspend fun sendSmsReply(conversationId: String, message: String, jobId: String? = null): Result<SmsMessage> =
+        call { api.sendSmsReply(conversationId, buildMap { put("message", message); if (!jobId.isNullOrBlank()) put("job_id", jobId) }) }
     suspend fun getCustomerMessages(customerId: String): Result<List<SmsMessage>> = call { api.getCustomerMessages(customerId) }
     suspend fun getJobMessages(jobId: String): Result<List<SmsMessage>>   = call { api.getJobMessages(jobId) }
 

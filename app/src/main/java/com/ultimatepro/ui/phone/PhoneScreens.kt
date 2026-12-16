@@ -167,9 +167,9 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
         }
     }
 
-    fun sendReply(conversationId: String, message: String, onError: (String) -> Unit = {}, onSent: () -> Unit) {
+    fun sendReply(conversationId: String, message: String, jobId: String? = null, onError: (String) -> Unit = {}, onSent: () -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.sendSmsReply(conversationId, message)) {
+            when (val r = repo.sendSmsReply(conversationId, message, jobId)) {
                 is Result.Success -> {
                     _state.update { it.copy(threadMessages = it.threadMessages + r.data) }
                     onSent()
@@ -713,6 +713,7 @@ private fun SmsConversationsTab(
 @Composable
 fun SmsThreadScreen(
     conversationId: String,
+    jobId: String? = null,
     onBack: () -> Unit,
     vm: PhoneViewModel = hiltViewModel()
 ) {
@@ -775,7 +776,7 @@ fun SmsThreadScreen(
                     onClick  = {
                         val msg = replyText.trim()
                         if (msg.isNotBlank()) {
-                            vm.sendReply(conversationId, msg, onError = { err ->
+                            vm.sendReply(conversationId, msg, jobId = jobId, onError = { err ->
                                 android.widget.Toast.makeText(sendCtx, err, android.widget.Toast.LENGTH_LONG).show()
                             }) { replyText = "" }
                         }

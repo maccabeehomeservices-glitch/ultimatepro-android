@@ -149,7 +149,7 @@ object Route {
     const val INTEGRATIONS       = "settings/integrations"
     const val COMPANY_PROFILE    = "settings/company-profile"
     const val TIMESHEET_REPORT   = "reports/timesheets"
-    const val SMS_THREAD         = "phone/sms/{conversationId}"
+    const val SMS_THREAD         = "phone/sms/{conversationId}?jobId={jobId}"   // QA#143: jobId optional
     const val NOTIFICATIONS      = "notifications"
 }
 
@@ -447,7 +447,7 @@ fun App(
                     onViewEstimate    = { id -> navController.navigate("estimates/$id") },
                     onViewInvoice     = { id -> navController.navigate("invoices/$id") },
                     onLinkedJob       = { id -> navController.navigate("jobs/$id") },
-                    onSmsThread       = { convId -> navController.navigate("phone/sms/$convId") })
+                    onSmsThread       = { convId -> navController.navigate("phone/sms/$convId?jobId=$jobId") })
             }
             composable(Route.JOB_COMPLETE, listOf(navArgument("jobId") { type = NavType.StringType })) {
                 val jobId = it.arguments?.getString("jobId") ?: ""
@@ -718,9 +718,13 @@ fun App(
                     onCustomer = { navController.navigate("customers/$it") })
             }
             composable(Route.CALL_QUEUE)  { LiveQueueScreen(onBack = { navController.popBackStack() }) }
-            composable(Route.SMS_THREAD, listOf(navArgument("conversationId") { type = NavType.StringType })) {
+            composable(Route.SMS_THREAD, listOf(
+                navArgument("conversationId") { type = NavType.StringType },
+                navArgument("jobId") { type = NavType.StringType; nullable = true; defaultValue = null })) {
                 val convId = it.arguments?.getString("conversationId") ?: ""
-                SmsThreadScreen(conversationId = convId, onBack = { navController.popBackStack() })
+                // QA#143: opened from a job's Messages tab, replies are saved on that job.
+                SmsThreadScreen(conversationId = convId, jobId = it.arguments?.getString("jobId")?.takeIf { j -> j.isNotBlank() },
+                    onBack = { navController.popBackStack() })
             }
             composable(Route.LIVE_MAP) {
                 LiveMapScreen(onBack = { navController.popBackStack() },
