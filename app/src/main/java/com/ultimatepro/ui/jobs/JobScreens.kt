@@ -2610,14 +2610,15 @@ fun JobDetailScreen(
         var preview by remember { mutableStateOf<Map<String, Any?>?>(null) }
         val sum = (if (srcAmt) 0.0 else srcT.toDoubleOrNull() ?: 0.0) + (if (techAmt) 0.0 else techT.toDoubleOrNull() ?: 0.0)
         val over = on && !srcAmt && !techAmt && sum > 100
+        // Gson drops nulls, so a cleared field is sent as "" (the server reads "" as clear).
         fun body(): Map<String, Any?> = mapOf(
-            "override_source_pct" to (if (srcAmt) null else srcT.toDoubleOrNull()),
-            "override_source_amount" to (if (srcAmt) srcT.toDoubleOrNull() else null),
-            "override_tech_pct" to (if (techAmt) null else techT.toDoubleOrNull()),
-            "override_tech_amount" to (if (techAmt) techT.toDoubleOrNull() else null),
-            "override_parts" to partsT.toDoubleOrNull(), "override_fees" to feesT.toDoubleOrNull(),
-            "override_custom_fee" to customT.toDoubleOrNull(), "override_custom_fee_label" to customL.trim().ifBlank { null })
-        val empty = on && body().filterKeys { it != "override_custom_fee_label" }.values.all { it == null }
+            "override_source_pct" to ((if (srcAmt) null else srcT.toDoubleOrNull()) ?: ""),
+            "override_source_amount" to ((if (srcAmt) srcT.toDoubleOrNull() else null) ?: ""),
+            "override_tech_pct" to ((if (techAmt) null else techT.toDoubleOrNull()) ?: ""),
+            "override_tech_amount" to ((if (techAmt) techT.toDoubleOrNull() else null) ?: ""),
+            "override_parts" to (partsT.toDoubleOrNull() ?: ""), "override_fees" to (feesT.toDoubleOrNull() ?: ""),
+            "override_custom_fee" to (customT.toDoubleOrNull() ?: ""), "override_custom_fee_label" to customL.trim())
+        val empty = on && body().filterKeys { it != "override_custom_fee_label" }.values.all { it == "" }
         val dec = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
         AlertDialog(
             onDismissRequest = { showProfitEdit = false },
