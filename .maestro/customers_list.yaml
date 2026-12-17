@@ -6,4 +6,4 @@ appId: com.ultimatepro.staging
     text: "Customers"   # bottom-nav destination
 - assertVisible: "Import"
 - assertVisible: "Search…"
-- assertVisible: "Residential"   # a customer row's type badge — proves rows render
+- assertVisible: "Personal"   # a customer row's type badge (David 2026-12-17 name) — proves rows render

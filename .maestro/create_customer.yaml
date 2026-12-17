@@ -7,8 +7,7 @@ appId: com.ultimatepro.staging
 - tapOn:
     text: "Customers"
 - assertVisible: "Import"
-- tapOn:
-    point: 90%, 80%        # add-customer FAB (bottom-right, no text label)
+- tapOn: "Add customer"   # top-bar add icon (contentDescription)
 - assertVisible: "New Customer"
 - tapOn: "First.*"      # label is "First *"; Maestro anchors the regex
 - inputText: ${output.custName}

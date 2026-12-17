@@ -1,12 +1,34 @@
 # Regression (P2.1b item 1): assigning a tech in the edit form makes the Job Detail
 # "Assigned" row show the tech's NAME (was blank for roster techs before the roster_tech_name
 # fix). Assigns roster tech "Tina Tech" and asserts it on the detail.
+# Works on its own new TEST job (name-only customer), so no existing staging job is changed.
 appId: com.ultimatepro.staging
 ---
 - runFlow: login.yaml
+- evalScript: ${output.an = 'TEST M8Asg' + Math.floor(Math.random() * 100000)}
 - tapOn:
     text: "Jobs"
-- tapOn: "DEMO-J-.*"
+- tapOn:
+    text: "New Job"
+- assertVisible: "New Job"
+- tapOn: "Customer Name"
+- inputText: ${output.an}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: "Save Job"
+    direction: DOWN
+- tapOn: "Save Job"
+# Find the new job by its customer name and open it.
+- extendedWaitUntil:
+    visible: "Search…"
+    timeout: 20000
+- tapOn: "Search…"
+- inputText: ${output.an}
+- hideKeyboard
+- tapOn:
+    text: ${output.an}
+    index: 1                   # index 0 is the search box holding the same text
 - assertVisible: "Job Details"
 - tapOn: "Edit job"
 - extendedWaitUntil:

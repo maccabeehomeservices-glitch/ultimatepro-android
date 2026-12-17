@@ -6,7 +6,7 @@ appId: com.ultimatepro.staging
 - tapOn:
     text: "Jobs"
 - tapOn:
-    point: 80%, 80%          # "+ New Job" FAB (Compose FAB label not in the a11y tree)
+    text: "New Job"          # "+ New Job" FAB (Compose FAB label not in the a11y tree)
 - assertVisible: "New Job"   # form title
 - assertVisible: "SOURCE"
 - assertVisible: "JOB TYPE"

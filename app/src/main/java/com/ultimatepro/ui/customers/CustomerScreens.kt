@@ -265,7 +265,7 @@ fun CustomerListScreen(
                 title = { Text("Customers", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = onImport) { Icon(Icons.Default.Upload, "Import") }
-                    IconButton(onClick = onNewCustomer) { Icon(Icons.Default.PersonAdd, null) }
+                    IconButton(onClick = onNewCustomer) { Icon(Icons.Default.PersonAdd, "Add customer") }
                 }
             )
             SearchField(

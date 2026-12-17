@@ -8,7 +8,7 @@ appId: com.ultimatepro.staging
 - tapOn:
     text: "Jobs"
 - tapOn:
-    point: 80%, 80%              # "+ New Job" FAB
+    text: "New Job"              # "+ New Job" FAB
 - assertVisible: "New Job"
 - tapOn: "Customer Name"
 - inputText: ${output.sn}         # name-only customer → own_company default source, no channel

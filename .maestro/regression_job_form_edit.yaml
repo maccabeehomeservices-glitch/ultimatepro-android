@@ -6,7 +6,9 @@ appId: com.ultimatepro.staging
 - runFlow: login.yaml
 - tapOn:
     text: "Jobs"
-- tapOn: "DEMO-J-.*"        # open a seeded job's detail
+- tapOn:
+    text: "JOB-.*"          # open a job's detail (read-only check, nothing is saved)
+    index: 0
 - assertVisible: "Job Details"
 - tapOn: "Edit job"         # top-bar pencil (contentDescription)
 - assertVisible: "Edit Job"

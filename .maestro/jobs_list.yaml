@@ -7,4 +7,4 @@ appId: com.ultimatepro.staging
 - assertVisible: "Filters"
 - assertVisible: "Search…"
 - assertVisible:
-    text: "DEMO-J-.*"   # a seeded job number (regex)
+    text: "JOB-.*"      # a job number (regex); the list opens on recent jobs
