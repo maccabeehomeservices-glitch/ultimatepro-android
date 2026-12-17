@@ -334,7 +334,7 @@ private fun TechFormDialog(
                 // David 2026-12-16: card fee per person. Blank = the company fee (shown as the hint).
                 if (methods.isNotEmpty()) {
                     Text("Card fee for this tech (blank uses the company fee, or the CC Fee % on cards when the company fee is 0)", style = MaterialTheme.typography.labelMedium)
-                    methods.forEach { m ->
+                    methods.filter { it["fee_allowed"] != false }.forEach { m ->
                         val key = m["key"]?.toString() ?: return@forEach
                         val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
                         OutlinedTextField(

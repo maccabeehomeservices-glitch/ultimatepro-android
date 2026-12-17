@@ -695,7 +695,7 @@ private fun TeamMemberFormDialog(
                                 Text("Card fee for this person", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                 Text("Leave blank to use the company fee. A number here replaces the company fee for this person only.",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                payMethods.forEach { m ->
+                                payMethods.filter { it["fee_allowed"] != false }.forEach { m ->
                                     val key = m["key"]?.toString() ?: return@forEach
                                     val f = (m["fee_pct"] as? Number)?.toDouble() ?: m["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0
                                     val companyPct = if (f == Math.floor(f)) f.toLong().toString() else f.toString()

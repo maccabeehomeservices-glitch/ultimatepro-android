@@ -37,7 +37,8 @@ import javax.inject.Inject
 // ones. "Who collected the money" (Tech / Company) is asked on manual payments. Same as web
 // (web/src/hooks/usePaymentMethods.js, components/CollectedBy.jsx, pages/settings/PaymentMethods.jsx).
 
-data class PayMethodDef(val key: String, val label: String, val enabled: Boolean, val feePct: Double, val builtin: Boolean)
+// feeAllowed: false = no card fee on this method (David 2026-12-16: fees only on card charges; the server decides).
+data class PayMethodDef(val key: String, val label: String, val enabled: Boolean, val feePct: Double, val builtin: Boolean, val feeAllowed: Boolean = true)
 
 val FALLBACK_METHODS = listOf(
     PayMethodDef("cash", "Cash", true, 0.0, true), PayMethodDef("check", "Check", true, 0.0, true),
@@ -46,7 +47,8 @@ val FALLBACK_METHODS = listOf(
 
 private fun parseMethods(list: List<Map<String, Any?>>): List<PayMethodDef> = list.map {
     PayMethodDef(it["key"].toString(), it["label"]?.toString() ?: it["key"].toString(), it["enabled"] == true,
-        (it["fee_pct"] as? Number)?.toDouble() ?: it["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0, it["builtin"] != false)
+        (it["fee_pct"] as? Number)?.toDouble() ?: it["fee_pct"]?.toString()?.toDoubleOrNull() ?: 0.0, it["builtin"] != false,
+        it["fee_allowed"] != false)
 }
 
 @HiltViewModel
@@ -226,7 +228,7 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
                             Text(m.label, fontWeight = FontWeight.Medium)
                             if (!m.builtin) Text("Custom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        OutlinedTextField(
+                        if (m.feeAllowed) OutlinedTextField(
                             value = if (m.feePct == 0.0) "" else m.feePct.toString().removeSuffix(".0"),
                             onValueChange = { v -> val d = v.filter { c -> c.isDigit() || c == '.' }.toDoubleOrNull() ?: 0.0
                                 vm.set(methods.map { if (it.key == m.key) it.copy(feePct = d) else it }) },
