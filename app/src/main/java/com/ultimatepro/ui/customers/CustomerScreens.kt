@@ -274,7 +274,7 @@ fun CustomerListScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "All", "residential" to "Private", "commercial" to "Business accounts").forEach { (t, label) ->
+                listOf(null to "All", "residential" to "Personal", "commercial" to "Business").forEach { (t, label) ->
                     FilterChip(selected = typeFilter == t, onClick = { typeFilter = t; vm.load(search.ifBlank { null }, t) }, label = { Text(label) })
                 }
             }
@@ -323,7 +323,7 @@ fun CustomerListScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StatusBadge(
-                                        if (c.type == "commercial") "Business" else "Private",
+                                        if (c.type == "commercial") "Business" else "Personal",
                                         if (c.type == "commercial") AppColors.Orange else AppColors.Blue,
                                         small = true
                                     )
@@ -456,7 +456,7 @@ fun CustomerDetailScreen(
                     ) {
                         Text("Contact", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         StatusBadge(
-                            if (c.type == "commercial") "Business account" else "Private",
+                            if (c.type == "commercial") "Business" else "Personal",
                             if (c.type == "commercial") AppColors.Orange else AppColors.Blue,
                             small = true
                         )
@@ -778,7 +778,7 @@ fun CustomerFormScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionLabel("TYPE")
-            ModeToggle(listOf("residential" to "Private", "commercial" to "Company"), type) { type = it }
+            ModeToggle(listOf("residential" to "Personal", "commercial" to "Business"), type) { type = it }
             SectionLabel("CONTACT INFO")
             if (type == "commercial") {
                 // David's 112: company name lives in first_name
@@ -941,7 +941,7 @@ fun CustomerEditScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionLabel("TYPE")
-            ModeToggle(listOf("residential" to "Private", "commercial" to "Company"), type) { type = it }
+            ModeToggle(listOf("residential" to "Personal", "commercial" to "Business"), type) { type = it }
             SectionLabel("CONTACT INFO")
             if (type == "commercial") {
                 // David's 112: company name lives in first_name

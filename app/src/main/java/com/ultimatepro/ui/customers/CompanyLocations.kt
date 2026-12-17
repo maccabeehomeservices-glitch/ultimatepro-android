@@ -2,6 +2,7 @@
 
 package com.ultimatepro.ui.customers
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -109,16 +110,32 @@ class CompanyLocationsViewModel @Inject constructor(private val repo: CrmReposit
 @Composable
 fun ModeToggle(options: List<Pair<String, String>>, value: String, onChange: (String) -> Unit) {
     // Same look as the web's tabs: a soft track, the picked option a white pill with blue text.
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
-        Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            options.forEach { (k, label) ->
-                val on = value == k
+    // Each option is 48dp tall to tap (Android minimum); the track is drawn 4dp in from the top
+    // and bottom, so what you see stays the same size (about 40dp).
+    val track = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    Row(
+        Modifier.height(IntrinsicSize.Min).heightIn(min = 48.dp)
+            .drawBehind {
+                val inset = 4.dp.toPx()
+                drawRoundRect(track, topLeft = androidx.compose.ui.geometry.Offset(0f, inset),
+                    size = androidx.compose.ui.geometry.Size(size.width, size.height - 2 * inset),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()))
+            }
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEach { (k, label) ->
+            val on = value == k
+            Box(
+                Modifier.fillMaxHeight().heightIn(min = 48.dp)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onChange(k) }
+                    .semantics { role = androidx.compose.ui.semantics.Role.Tab; selected = on },
+                contentAlignment = Alignment.Center,
+            ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (on) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
                     shadowElevation = if (on) 1.dp else 0.dp,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onChange(k) }
-                        .semantics { role = androidx.compose.ui.semantics.Role.Tab; selected = on },
                 ) {
                     Text(label, Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelLarge,
@@ -130,10 +147,10 @@ fun ModeToggle(options: List<Pair<String, String>>, value: String, onChange: (St
     }
 }
 
-/** Private / Company toggle at the top of the New Job customer section. */
+/** Personal / Business toggle at the top of the New Job customer section. */
 @Composable
 fun CustomerModePicker(mode: String, onMode: (String) -> Unit) =
-    ModeToggle(listOf("private" to "Private", "company" to "Company"), mode, onMode)
+    ModeToggle(listOf("private" to "Personal", "company" to "Business"), mode, onMode)
 
 /** Search existing business accounts; tap one to pick it. */
 @Composable
