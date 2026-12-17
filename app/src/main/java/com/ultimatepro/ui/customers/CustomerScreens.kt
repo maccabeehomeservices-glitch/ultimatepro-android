@@ -778,10 +778,7 @@ fun CustomerFormScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionLabel("TYPE")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Private") }, modifier = Modifier.weight(1f))
-                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Company")  }, modifier = Modifier.weight(1f))
-            }
+            ModeToggle(listOf("residential" to "Private", "commercial" to "Company"), type) { type = it }
             SectionLabel("CONTACT INFO")
             if (type == "commercial") {
                 // David's 112: company name lives in first_name
@@ -944,10 +941,7 @@ fun CustomerEditScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionLabel("TYPE")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = type == "residential", onClick = { type = "residential" }, label = { Text("Private") }, modifier = Modifier.weight(1f))
-                FilterChip(selected = type == "commercial",  onClick = { type = "commercial"  }, label = { Text("Company")  }, modifier = Modifier.weight(1f))
-            }
+            ModeToggle(listOf("residential" to "Private", "commercial" to "Company"), type) { type = it }
             SectionLabel("CONTACT INFO")
             if (type == "commercial") {
                 // David's 112: company name lives in first_name

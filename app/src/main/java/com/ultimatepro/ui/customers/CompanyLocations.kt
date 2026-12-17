@@ -2,6 +2,10 @@
 
 package com.ultimatepro.ui.customers
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -97,26 +101,39 @@ class CompanyLocationsViewModel @Inject constructor(private val repo: CrmReposit
     fun clearMsg() { _msg.value = null }
 }
 
-/** Private / Company chips at the top of the New Job customer section. */
+/**
+ * David's 112 (2026-12-17 review): a small two-option toggle in the app's style, sized to its
+ * labels (not full-width buttons). Each option keeps a 44dp tap area; the visible pill is
+ * smaller. Web twin: web/src/components/ModeToggle.jsx.
+ */
 @Composable
-fun CustomerModePicker(mode: String, onMode: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("private" to "Private", "company" to "Company").forEach { (k, label) ->
-            val on = mode == k
-            Surface(
-                onClick = { onMode(k) },
-                shape = RoundedCornerShape(50),
-                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-            ) {
-                Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(label, fontWeight = FontWeight.Medium, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+fun ModeToggle(options: List<Pair<String, String>>, value: String, onChange: (String) -> Unit) {
+    // Same look as the web's tabs: a soft track, the picked option a white pill with blue text.
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
+        Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            options.forEach { (k, label) ->
+                val on = value == k
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (on) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                    shadowElevation = if (on) 1.dp else 0.dp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onChange(k) }
+                        .semantics { role = androidx.compose.ui.semantics.Role.Tab; selected = on },
+                ) {
+                    Text(label, Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
+
+/** Private / Company toggle at the top of the New Job customer section. */
+@Composable
+fun CustomerModePicker(mode: String, onMode: (String) -> Unit) =
+    ModeToggle(listOf("private" to "Private", "company" to "Company"), mode, onMode)
 
 /** Search existing business accounts; tap one to pick it. */
 @Composable
