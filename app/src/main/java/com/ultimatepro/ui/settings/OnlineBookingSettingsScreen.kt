@@ -95,7 +95,6 @@ class OnlineBookingViewModel @Inject constructor(private val repo: CrmRepository
         reminderEnabled: Boolean,
         reminderHoursBefore: Int,
         reminderMethod: String,
-        techReminderMinutes: Int,
         followupEnabled: Boolean,
         followupDaysAfter: Int,
         followupRepeatEvery: Int,
@@ -120,7 +119,6 @@ class OnlineBookingViewModel @Inject constructor(private val repo: CrmRepository
                 reminderEnabled      = reminderEnabled,
                 reminderHoursBefore  = reminderHoursBefore,
                 reminderMethod       = reminderMethod,
-                techReminderMinutes  = techReminderMinutes,
                 followupEnabled      = followupEnabled,
                 followupDaysAfter    = followupDaysAfter,
                 followupRepeatEvery  = followupRepeatEvery,
@@ -176,7 +174,6 @@ fun OnlineBookingSettingsScreen(
     var reminderEnabled     by remember { mutableStateOf(true) }
     var reminderHours       by remember { mutableIntStateOf(24) }
     var reminderMethod      by remember { mutableStateOf("email") }
-    var techReminderMinutes by remember { mutableIntStateOf(0) }
     var followupEnabled     by remember { mutableStateOf(false) }
     var followupDaysAfter   by remember { mutableIntStateOf(3) }
     var followupRepeatEvery by remember { mutableIntStateOf(7) }
@@ -203,7 +200,6 @@ fun OnlineBookingSettingsScreen(
             reminderEnabled      = s.reminderEnabled
             reminderHours        = s.reminderHoursBefore
             reminderMethod       = s.reminderMethod
-            techReminderMinutes  = s.techReminderMinutes
             followupEnabled      = s.followupEnabled
             followupDaysAfter    = s.followupDaysAfter
             followupRepeatEvery  = s.followupRepeatEvery
@@ -526,21 +522,6 @@ fun OnlineBookingSettingsScreen(
                         }
                     }
                 }
-                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Remind the tech", fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 120 to "2 hours").forEach { (value, label) ->
-                            FilterChip(
-                                selected = techReminderMinutes == value,
-                                onClick  = { techReminderMinutes = value },
-                                label    = { Text(label) }
-                            )
-                        }
-                    }
-                    Text("Techs with the app get it the way they get new jobs (their Push, Email, Text choice). Roster techs get it by their \"Send jobs by\" setting.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
             }
 
             // ── Follow-up Reminders ────────────────────────────────────────
@@ -622,8 +603,7 @@ fun OnlineBookingSettingsScreen(
                         reminderEnabled      = reminderEnabled,
                         reminderHoursBefore  = reminderHours,
                         reminderMethod       = reminderMethod,
-                        techReminderMinutes  = techReminderMinutes,
-                        followupEnabled      = followupEnabled,
+                                followupEnabled      = followupEnabled,
                         followupDaysAfter    = followupDaysAfter,
                         followupRepeatEvery  = followupRepeatEvery,
                         followupMaxReminders = followupMaxReminders,

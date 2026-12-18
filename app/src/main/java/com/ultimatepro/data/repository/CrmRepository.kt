@@ -264,6 +264,16 @@ class CrmRepository @Inject constructor(
     // QA#147: one alert type, one channel (push / email / text)
     suspend fun setNotificationChannel(type: String, channel: String, on: Boolean) =
         call { api.updateNotificationPrefs(mapOf("channels" to mapOf(type to mapOf(channel to on)))) }
+    // Company-wide tech reminder minutes (GET needs team_settings view, PUT needs full)
+    suspend fun getTechReminderMinutes(): Result<Int> = when (val r = call { api.getTechReminder() }) {
+        is Result.Success -> Result.Success((r.data["tech_reminder_minutes"] as? Number)?.toInt() ?: 0)
+        is Result.Error -> r
+    }
+    suspend fun setTechReminderMinutes(minutes: Int): Result<Int> =
+        when (val r = call { api.updateTechReminder(mapOf("tech_reminder_minutes" to minutes)) }) {
+            is Result.Success -> Result.Success((r.data["tech_reminder_minutes"] as? Number)?.toInt() ?: minutes)
+            is Result.Error -> r
+        }
     suspend fun setOnTeam(onTeam: Boolean)                           = call { api.setMyTeam(mapOf("on_team" to onTeam)) }
     suspend fun getTechnicians()                                     = call { api.getTechnicians() }
     suspend fun createUser(data: Map<String, Any?>)                 = call { api.createUser(data) }

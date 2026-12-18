@@ -13,6 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -50,7 +53,8 @@ data class RosterTechsState(
     val loading: Boolean           = true,
     val error:   String?           = null,
     val saving:  Boolean           = false,
-    val methods: List<Map<String, Any?>> = emptyList()
+    val methods: List<Map<String, Any?>> = emptyList(),
+    val techReminderMinutes: Int? = null   // company-wide reminder time; null = not loaded
 )
 
 @HiltViewModel
@@ -75,6 +79,9 @@ class RosterTechsViewModel @Inject constructor(
 
     // David 2026-12-16: card fee per person needs the company's payment methods.
     init { viewModelScope.launch { _s.update { it.copy(methods = repo.getPaymentMethods().filter { m -> m["enabled"] != false }) } } }
+
+    // Read-only line in the editor: the company-wide reminder time, sent by this tech's Send jobs by choice.
+    init { viewModelScope.launch { (repo.getTechReminderMinutes() as? Result.Success)?.data?.let { m -> _s.update { it.copy(techReminderMinutes = m) } } } }
 
     fun save(id: String?, f: RosterTechForm, onDone: () -> Unit) {
         viewModelScope.launch {
@@ -206,7 +213,7 @@ fun RosterTechsScreen(
                             }
                             if (state.canEdit) Row {
                                 IconButton(onClick = { editingTech = tech; showForm = true }) {
-                                    Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Default.Edit, "Edit ${tech.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { confirmDelete = tech }) {
                                     Icon(Icons.Default.Delete, null, tint = AppColors.Red)
@@ -232,6 +239,7 @@ fun RosterTechsScreen(
         TechFormDialog(
             tech    = editingTech,
             methods = state.methods,
+            reminderMinutes = state.techReminderMinutes,
             saving  = state.saving,
             onSave  = { f -> vm.save(editingTech?.id, f) { showForm = false } },
             onDismiss = { showForm = false }
@@ -256,6 +264,7 @@ fun RosterTechsScreen(
 private fun TechFormDialog(
     tech:      RosterTech?,
     methods:   List<Map<String, Any?>>,
+    reminderMinutes: Int?,
     saving:    Boolean,
     onSave:    (RosterTechForm) -> Unit,
     onDismiss: () -> Unit
@@ -282,7 +291,8 @@ private fun TechFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (tech == null) "Add Technician" else "Edit Technician") },
         text = {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value          = name,
                     onValueChange  = { name = it; nameError = false },
@@ -372,6 +382,12 @@ private fun TechFormDialog(
                         AppButton(onClick = { notifyMethod = v }, label = (if (notifyMethod == v) "✓ " else "") + l,
                             labelColor = if (notifyMethod == v) AppColors.Blue else androidx.compose.ui.graphics.Color(0xFF1D1C18), modifier = Modifier.weight(1f))
                     }
+                }
+                reminderMinutes?.let { mins ->
+                    val by = mapOf("sms" to "Text", "email" to "Email", "both" to "Text and Email")[notifyMethod] ?: "Text"
+                    Text("Reminder before each job: " + (if (mins <= 0) "Off" else "${techReminderLabel(mins)}, by $by"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("roster-reminder-line"))
                 }
                 Text("New jobs", style = MaterialTheme.typography.labelMedium)
                 listOf("accept_first" to "Jobs need Accept/Reject first", "auto_accept" to "Auto-accept jobs").forEach { (v, l) ->

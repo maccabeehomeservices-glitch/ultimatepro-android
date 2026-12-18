@@ -1,0 +1,97 @@
+# Remind the tech before each job (David 2026-12-18): moved out of Online Booking into
+# More > Notification settings (company-wide card, team_settings full only). Staging, demo owner.
+# Needs GET/PUT /api/settings/tech-reminder on the staging backend; without it the card hides.
+# Ends by setting it back to Off (the staging default).
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+# Online Booking no longer has the setting.
+- scrollUntilVisible:
+    element: "Online Booking"
+- tapOn: "Online Booking"
+- extendedWaitUntil:
+    visible: "Save Settings"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "FOLLOW-UP REMINDERS"
+    timeout: 20000
+- assertNotVisible: "Remind the tech"
+- back
+# The company-wide card on Notifications.
+- scrollUntilVisible:
+    element: "Notification settings"
+- tapOn: "Notification settings"
+- extendedWaitUntil:
+    visible:
+      id: "tech-reminder-card"
+    timeout: 20000
+- assertVisible: "Remind the tech before each job"
+- assertVisible: "One time for the whole company.*"
+# Tap 1 hour first so 30 min is always a change (a tap on the chip already picked does nothing).
+- tapOn: "1 hour"
+- extendedWaitUntil:
+    visible:
+      containsChild: "1 hour"
+      checked: true
+    timeout: 15000
+- tapOn: "30 min"
+- extendedWaitUntil:
+    visible:
+      containsChild: "30 min"
+      checked: true
+    timeout: 15000
+- assertVisible: "Saved"
+- tapOn: "Done"
+# Team member editor: read-only line with the time.
+- scrollUntilVisible:
+    element: "Team Members"
+- tapOn: "Team Members"
+- extendedWaitUntil:
+    visible: "Alex Admin"
+    timeout: 20000
+- tapOn:
+    text: "Edit"
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: "reminder-line"
+    timeout: 20000
+- assertVisible: "Reminder before each job: 30 min.*"
+- scrollUntilVisible:
+    element: "Change the time in Settings . Notifications.*"
+    timeout: 15000
+- tapOn: "Cancel"
+- back
+# Roster tech editor: the same time, by their Send jobs by choice.
+- scrollUntilVisible:
+    element: "Technicians"
+- tapOn: "Technicians"
+- extendedWaitUntil:
+    visible: "Edit .*"
+    timeout: 20000
+- tapOn:
+    text: "Edit .*"
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: "roster-reminder-line"
+    timeout: 20000
+- assertVisible: "Reminder before each job: 30 min, by (Text|Email|Text and Email)"
+- tapOn: "Cancel"
+- back
+# Put the company setting back to Off.
+- scrollUntilVisible:
+    element: "Notification settings"
+- tapOn: "Notification settings"
+- extendedWaitUntil:
+    visible:
+      id: "tech-reminder-card"
+    timeout: 20000
+- tapOn: "Off"
+- extendedWaitUntil:
+    visible:
+      containsChild: "Off"
+      checked: true
+    timeout: 15000
+- tapOn: "Done"

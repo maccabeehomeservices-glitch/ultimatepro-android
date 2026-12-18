@@ -38,6 +38,11 @@ interface ApiService {
     suspend fun getNotificationPrefs(): Response<Map<String, Any>>
     @PUT("settings/notifications")
     suspend fun updateNotificationPrefs(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+    // Company-wide "remind the tech before each job" time (0, 15, 30, 60, 120 minutes)
+    @GET("settings/tech-reminder")
+    suspend fun getTechReminder(): Response<Map<String, Any?>>
+    @PUT("settings/tech-reminder")
+    suspend fun updateTechReminder(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
     // QA#126: leave or rejoin the team (login unchanged)
     @PUT("auth/me/team")

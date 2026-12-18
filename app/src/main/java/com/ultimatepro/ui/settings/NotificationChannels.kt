@@ -9,6 +9,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,7 +37,12 @@ data class NotifChannelsState(
     val hasPhone: Boolean = false,
     val saving: String? = null,
     val message: String? = null,
+    // Company-wide tech reminder (null = hidden: no team_settings full, or the server does not have it yet)
+    val techReminderMinutes: Int? = null,
+    val techReminderSaving: Boolean = false,
 )
+
+val TECH_REMINDER_CHOICES = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 120 to "2 hours")
 
 val NOTIF_CHANNELS = listOf("push" to "Push", "email" to "Email", "text" to "Text")
 private val GROUP_ORDER = listOf("Messages", "Jobs", "Partners", "Money")
@@ -61,6 +68,28 @@ class NotifChannelsViewModel @Inject constructor(private val repo: CrmRepository
         when (val r = repo.getNotificationPrefs()) {
             is Result.Success -> apply(r.data)
             is Result.Error -> _s.update { it.copy(loading = false, message = r.message) }
+        }
+        loadTechReminder()
+    }
+
+    /** Only people with full Team settings see the company-wide card. Any error (404 before deploy) hides it quietly. */
+    private suspend fun loadTechReminder() {
+        if (!com.ultimatepro.domain.model.canUi(repo.getStoredRole(), repo.getStoredPermissions(), "team_settings", "full")) {
+            _s.update { it.copy(techReminderMinutes = null) }; return
+        }
+        val mins = (repo.getTechReminderMinutes() as? Result.Success)?.data
+        _s.update { it.copy(techReminderMinutes = mins) }
+    }
+
+    fun setTechReminder(minutes: Int) = viewModelScope.launch {
+        val before = _s.value.techReminderMinutes
+        _s.update { it.copy(techReminderSaving = true, techReminderMinutes = minutes) }
+        when (val r = repo.setTechReminderMinutes(minutes)) {
+            is Result.Success -> {
+                _s.update { it.copy(techReminderSaving = false, message = "Saved") }
+                loadTechReminder()
+            }
+            is Result.Error -> _s.update { it.copy(techReminderSaving = false, techReminderMinutes = before, message = r.message) }
         }
     }
 
@@ -101,8 +130,14 @@ fun NotificationChannelsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Notifications") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            // Dialogs are their own window, so test tags need this here for Maestro to see them.
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState())) {
                 if (s.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                s.techReminderMinutes?.let { mins ->
+                    TechReminderCard(mins, s.techReminderSaving) { vm.setTechReminder(it) }
+                    Spacer(Modifier.height(12.dp))
+                }
                 Text("Choose how each alert reaches you. These are your own choices; other people set theirs.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!s.loading && !s.hasPhone) {
@@ -152,3 +187,29 @@ fun NotificationChannelsDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TechReminderCard(minutes: Int, saving: Boolean, onPick: (Int) -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth().testTag("tech-reminder-card")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Remind the tech before each job", fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TECH_REMINDER_CHOICES.forEach { (value, label) ->
+                    FilterChip(
+                        selected = minutes == value,
+                        enabled  = !saving,
+                        onClick  = { if (value != minutes) onPick(value) },
+                        label    = { Text(label) },
+                    )
+                }
+            }
+            Text("One time for the whole company. Techs with the app get it the way they get new jobs (Push, Email, Text below). Roster techs get it by their Send jobs by setting.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** "30 min" / "1 hour" etc. for a saved tech reminder time; "Off" for 0. */
+fun techReminderLabel(minutes: Int): String =
+    TECH_REMINDER_CHOICES.firstOrNull { it.first == minutes }?.second ?: if (minutes <= 0) "Off" else "$minutes min"

@@ -16,6 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +57,7 @@ data class TeamMembersState(
     val meId:       String?       = null,   // QA#126: the signed-in user's own row
     val canInvite:  Boolean       = false,  // invite_team switch
     val canPay:     Boolean       = false,  // accounting full + adjust_pay: pay setup on the profile
+    val techReminderMinutes: Int? = null,   // company-wide reminder time; null = not loaded (no access or no route yet)
 )
 
 data class TeamMemberForm(
@@ -94,6 +98,7 @@ class TeamMembersViewModel @Inject constructor(
             val canPay = com.ultimatepro.domain.model.canUi(repo.getCurrentUser()?.role, perms, "accounting_earnings", "full") &&
                 com.ultimatepro.domain.model.canDo(perms, "adjust_pay")
             _s.update { it.copy(canPay = canPay) }
+            (repo.getTechReminderMinutes() as? Result.Success)?.data?.let { m -> _s.update { it.copy(techReminderMinutes = m) } }
             // QA#126: include people who left the team so they show (marked) and can rejoin.
             when (val r = repo.getUsers(includeOffTeam = true)) {
                 is Result.Success -> _s.update { it.copy(loading = false, users = r.data, meId = me, canInvite = canInvite) }
@@ -425,6 +430,7 @@ fun TeamMembersScreen(
             isOwner = user.role == "owner",
             payUserId = if (s.canPay) user.id else null,
             reminderChannels = user.reminder_channels,
+            reminderMinutes = s.techReminderMinutes,
             schema  = s.permSchema,
             labels  = labels,
             onDismiss = { editTarget = null },
@@ -591,6 +597,7 @@ private fun TeamMemberFormDialog(
     isOwner: Boolean = false,
     payUserId: String? = null,
     reminderChannels: Map<String, Any?>? = null,
+    reminderMinutes: Int? = null,
     schema: PermSchema? = null,
     labels: Map<String, String> = FALLBACK_ROLE_LABELS,
     onDismiss: () -> Unit,
@@ -646,7 +653,8 @@ private fun TeamMemberFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (newRoleMode) {
                     field(form.roleName, "Role name *") { form = form.copy(roleName = it) }
                     roleDropdown()
@@ -715,11 +723,17 @@ private fun TeamMemberFormDialog(
                         field(form.commissionPct, "Commission %", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(commissionPct = it) }
                         field(form.hourlyRate, "Hourly rate $", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(hourlyRate = it) }
                     }
-                    if (!isNew && reminderChannels != null) {
-                        val on = listOf("push" to "Push", "email" to "Email", "text" to "Text").filter { reminderChannels[it.first] == true }.joinToString(", ") { it.second }
-                        Column {
-                            Text("Job reminders: ${on.ifEmpty { "Off" }}", style = MaterialTheme.typography.bodyMedium)
-                            Text("Each person picks these in their own Notifications settings.",
+                    if (!isNew && (reminderChannels != null || reminderMinutes != null)) {
+                        val on = listOf("push" to "Push", "email" to "Email", "text" to "Text").filter { reminderChannels?.get(it.first) == true }.joinToString(", ") { it.second }
+                        val line = when {
+                            reminderMinutes == 0 -> "Off"
+                            reminderMinutes == null -> if (on.isEmpty()) "Off" else "by $on"
+                            on.isEmpty() -> "${techReminderLabel(reminderMinutes)}, no Push, Email or Text picked"
+                            else -> "${techReminderLabel(reminderMinutes)}, by $on"
+                        }
+                        Column(Modifier.testTag("reminder-line")) {
+                            Text("Reminder before each job: $line", style = MaterialTheme.typography.bodyMedium)
+                            Text("Change the time in Settings > Notifications. Each person picks Push, Email or Text in their own Notifications.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
