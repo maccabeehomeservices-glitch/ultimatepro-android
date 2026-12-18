@@ -55,7 +55,10 @@ fun InventoryScreen(
     val invAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
     val perms by invAuthVm.permissions.collectAsState()
     val role by invAuthVm.role.collectAsState()
-    val manager = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "full")
+    // David 2026-12-18: turning inventory on = "change warehouse"; managing trucks = "change other techs' trucks"
+    // (both were price book Full, which a tech with "Can edit price book" also has). Server enforced.
+    val manager = com.ultimatepro.domain.model.canDo(perms, "inv_warehouse_edit")
+    val fleetManager = com.ultimatepro.domain.model.canDo(perms, "inv_trucks_edit")
     val canWarehouseEdit = com.ultimatepro.domain.model.canDo(perms, "inv_warehouse_edit")
     // (key, label): 0 = warehouse, 1 = trucks, 2 = my truck
     val visibleTabs = listOfNotNull(
@@ -133,7 +136,7 @@ fun InventoryScreen(
                 }
                 when (visibleTabs[tabIndex].first) {
                     0 -> WarehouseTab(vm, canEdit = canWarehouseEdit)
-                    1 -> TrucksTab(vm, onTruckStock, canManage = manager)
+                    1 -> TrucksTab(vm, onTruckStock, canManage = fleetManager)
                     2 -> MyTruckTab(vm)
                 }
             }
@@ -809,6 +812,10 @@ fun RestockRequestDetailScreen(
 ) {
     val requests by vm.restockRequests.collectAsState()
     val request = requests.find { it.id == requestId }
+    // David 2026-12-18: fulfilling takes warehouse stock = "change warehouse" (server enforced).
+    val rrAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val rrPerms by rrAuthVm.permissions.collectAsState()
+    val canFulfill = com.ultimatepro.domain.model.canDo(rrPerms, "inv_warehouse_edit")
 
     // Fulfilled quantity state per item (QtyStepperRow, default = qty requested, same as web)
     val fulfilledQtys = remember { mutableStateMapOf<String, Int>() }
@@ -886,7 +893,7 @@ fun RestockRequestDetailScreen(
                 }
             }
 
-            if (request.status == "pending") {
+            if (request.status == "pending" && canFulfill) {
                 fulfillError?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
