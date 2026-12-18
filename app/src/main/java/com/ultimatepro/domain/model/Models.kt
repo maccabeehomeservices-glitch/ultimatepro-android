@@ -863,7 +863,7 @@ data class PricebookItem(
     val description: String? = null,
     val image_url: String? = null,
     val unit_price: Double = 0.0,
-    val cost_price: Double = 0.0,
+    val cost_price: Double? = null,   // null when the server hides it (the person's "see item cost" switch is off)
     val item_type: String = "service",
     val taxable: Boolean = false,
     val is_active: Boolean = true,

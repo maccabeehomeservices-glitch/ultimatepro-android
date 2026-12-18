@@ -39,6 +39,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -716,7 +717,15 @@ private fun PricebookItemRow(
                 item.sku?.let {
                     Text("SKU: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(formatMoney(item.unit_price), color = AppColors.Blue, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatMoney(item.unit_price), color = AppColors.Blue, fontWeight = FontWeight.Bold)
+                    // Item cost for the team (David 2026-12-18); null when the person's "see item cost" switch is off.
+                    item.cost_price?.let {
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cost ${formatMoney(it)}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("picker_item_cost"))
+                    }
+                }
             }
             if (entry != null) {
                 // Qty stepper
@@ -806,6 +815,7 @@ fun PricebookItemDetailScreen(
                             Text(item.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             item.sku?.let { Text("SKU: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             item.category_name?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            item.cost_price?.let { Text("Cost ${formatMoney(it)} · Price ${formatMoney(item.unit_price)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
                     item.description?.let {
