@@ -95,11 +95,13 @@ data class CompanyProfileState(
     val phoneStatus:     String  = "none",  // none | subaccount | number_selected | active
     val phoneNumber:     String? = null,    // the active, purchased number
     val phoneSelected:   String? = null,    // a prepared (pending) selection
-    val phonePriceUsd:   Double? = null,    // monthly price (from search/select)
     val phoneAreaCode:   String  = "",      // 3-digit search box
     val phoneSearching:  Boolean = false,   // search in flight
     val phoneSearched:   Boolean = false,   // a search has completed (show results/empty)
     val phoneResults:    List<PhoneNumberOption> = emptyList(),
+    val phoneNearby:     List<PhoneNumberOption> = emptyList(),  // closest numbers when the area code is sold out
+    val phoneNearbyBasis: String? = null,
+    val phoneSearchMsg:  String? = null,
     val phoneBusy:       Boolean = false,   // select / reset in progress
     val phoneSelecting:  String? = null,    // phoneNumber whose Select button is spinning
     val phoneUsage:      PhoneUsage? = null,// this-month usage (active state)
@@ -431,13 +433,15 @@ class CompanyProfileViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            _s.update { it.copy(phoneSearching = true, phoneSearched = false, phoneResults = emptyList()) }
+            _s.update { it.copy(phoneSearching = true, phoneSearched = false, phoneResults = emptyList(), phoneNearby = emptyList(), phoneSearchMsg = null) }
             when (val r = repo.searchPhoneNumbers(ac)) {
                 is Result.Success -> _s.update { it.copy(
                     phoneSearching = false,
                     phoneSearched  = true,
                     phoneResults   = r.data.numbers,
-                    phonePriceUsd  = r.data.monthly_price_usd ?: it.phonePriceUsd,
+                    phoneNearby    = r.data.nearby,
+                    phoneNearbyBasis = r.data.nearby_basis,
+                    phoneSearchMsg = r.data.message,
                 )}
                 is Result.Error -> _s.update { it.copy(
                     phoneSearching = false,
@@ -470,8 +474,8 @@ class CompanyProfileViewModel @Inject constructor(
                     phoneSelecting = null,
                     phoneStatus    = r.data.status ?: "number_selected",
                     phoneSelected  = r.data.selected_number ?: number,
-                    phonePriceUsd  = r.data.monthly_price_usd ?: it.phonePriceUsd,
                     phoneResults   = emptyList(),
+                    phoneNearby    = emptyList(),
                     phoneSearched  = false,
                     phoneAreaCode  = "",
                     snack          = r.data.message ?: "Number requested — pending activation.",
@@ -1111,7 +1115,7 @@ fun CompanyProfileScreen(
                     }
                     s.phoneUsage?.let { u ->
                         Text(
-                            "This month: ${u.sms} texts · ${u.calls} calls · ${usdLabel(u.cost_usd)}",
+                            "This month: ${u.sms} texts · ${u.calls} calls",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1142,12 +1146,8 @@ fun CompanyProfileScreen(
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
-                            val priceStr = priceLabel(s.phonePriceUsd)
                             Text(
-                                if (priceStr != null)
-                                    "Requested · $priceStr. Pending activation by the UltimatePro team."
-                                else
-                                    "Requested. Pending activation by the UltimatePro team.",
+                                "Requested. Pending activation by the UltimatePro team. The number is included in your plan.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1194,29 +1194,31 @@ fun CompanyProfileScreen(
                     }
 
                     if (s.phoneSearched) {
-                        if (s.phoneResults.isEmpty()) {
+                        s.phoneSearchMsg?.let { m ->
+                            Text(
+                                m,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (s.phoneResults.isEmpty() && s.phoneNearby.isEmpty() && s.phoneSearchMsg == null) {
                             Text(
                                 "No numbers found for that area code. Try another.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            priceLabel(s.phonePriceUsd)?.let { p ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                            val nearbyStart = s.phoneResults.size
+                            (s.phoneResults + s.phoneNearby).forEachIndexed { i, n ->
+                                if (i == nearbyStart && s.phoneNearby.isNotEmpty()) {
                                     Text(
-                                        p,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        " + usage",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        "Near your business" + (s.phoneNearbyBasis?.let { " ($it)" } ?: "") + ", other area codes",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                            s.phoneResults.forEach { n ->
+                                val isNearby = i >= nearbyStart
                                 Card(
                                     Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -1234,10 +1236,13 @@ fun CompanyProfileScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
-                                            val place = listOfNotNull(
+                                            val town = listOfNotNull(
                                                 n.locality?.takeIf { it.isNotBlank() },
                                                 n.region?.takeIf { it.isNotBlank() }
                                             ).joinToString(", ")
+                                            val place = if (isNearby)
+                                                listOfNotNull("Area code ${n.areaCode ?: ""}", town.takeIf { it.isNotBlank() }, n.miles?.let { "$it mi away" }).joinToString(" · ")
+                                            else town
                                             if (place.isNotBlank()) {
                                                 Text(
                                                     place,
@@ -1353,9 +1358,6 @@ private fun phoneErrorText(code: Int, reason: String?, fallback: String): String
     else                                      -> fallback
 }
 
-// P3.5: USD money label (e.g. "$1.15"); `priceLabel` appends "/mo" for the monthly rate.
-private fun usdLabel(v: Double?): String = "\$%.2f".format(v ?: 0.0)
-private fun priceLabel(v: Double?): String? = v?.let { "${usdLabel(it)}/mo" }
 
 @Composable
 private fun SectionLabel(text: String) {

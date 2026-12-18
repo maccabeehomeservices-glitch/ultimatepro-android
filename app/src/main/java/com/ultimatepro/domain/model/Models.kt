@@ -1079,19 +1079,23 @@ data class PhoneNumberOption(
     val phoneNumber:  String? = null,
     val friendlyName: String? = null,
     val locality:     String? = null,
-    val region:       String? = null
+    val region:       String? = null,
+    val areaCode:     String? = null,
+    val miles:        Int?    = null      // nearby (other area code) results only
 )
 
-// Area-code search result: candidate numbers + the recurring monthly price.
+// Area-code search result. David 2026-12-18: no price (the number is part of the package);
+// when the area code is sold out, `nearby` holds the closest numbers to the business.
 data class PhoneSearch(
-    val numbers:           List<PhoneNumberOption> = emptyList(),
-    val monthly_price_usd: Double? = null
+    val numbers:      List<PhoneNumberOption> = emptyList(),
+    val nearby:       List<PhoneNumberOption> = emptyList(),
+    val nearby_basis: String? = null,
+    val message:      String? = null
 )
 
 // SELECT (prepare purchase) result — records the choice; spends nothing.
 data class PhoneSelect(
     val selected_number:   String? = null,
-    val monthly_price_usd: Double? = null,
     val status:            String? = null,
     val message:           String? = null
 )
@@ -1100,8 +1104,7 @@ data class PhoneSelect(
 data class PhoneUsage(
     val subaccount: Boolean = false,
     val sms:        Int     = 0,
-    val calls:      Int     = 0,
-    val cost_usd:   Double  = 0.0
+    val calls:      Int     = 0
 )
 
 // ─── Contractor Network ───────────────────────────────────────────────────
