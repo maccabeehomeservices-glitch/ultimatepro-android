@@ -103,7 +103,7 @@ class TextingRegistrationViewModel @Inject constructor(private val repo: CrmRepo
     fun save(send: Boolean) {
         viewModelScope.launch {
             _s.update { it.copy(busy = true, note = null) }
-            val body = REG_FIELDS.associate { f -> f.key to (_s.value.fields[f.key] ?: "") }.filterValues { it.isNotBlank() }
+            val body = REG_FIELDS.associate { f -> f.key to (_s.value.fields[f.key] ?: "").trim() }   // blanks sent too, so a field can be cleared
             when (val r = repo.saveTextingRegistration(body)) {
                 is Result.Error -> { load(r.message, true); return@launch }
                 is Result.Success -> if (!send) { load("Saved"); return@launch }
