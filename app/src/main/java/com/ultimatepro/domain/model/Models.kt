@@ -392,6 +392,7 @@ data class Job(
     val source_type: String? = null,
     val job_source_id: String? = null,
     val job_source_name: String? = null,
+    val job_company_name: String? = null,   // David 2026-12-17: source fallback = the job company name
     val ad_channel_id: String? = null,
     val ad_channel_name: String? = null,
     val ad_channel_custom: String? = null,

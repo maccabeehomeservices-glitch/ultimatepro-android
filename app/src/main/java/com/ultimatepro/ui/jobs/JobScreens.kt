@@ -555,7 +555,8 @@ class JobViewModel @Inject constructor(
         viewModelScope.launch {
             val user = repo.getCurrentUser()
             if (user != null) _s.update { it.copy(currentUser = user, currentUserRole = user.role) }
-            _s.update { it.copy(jobsPermission = repo.getMyPermissions()["jobs"]) }
+            val p = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
+            _s.update { it.copy(jobsPermission = p["jobs"], perms = if (it.perms.isEmpty()) p else it.perms) }
         }
     }
 
@@ -1874,6 +1875,7 @@ fun JobDetailScreen(
                             Box {
                                 OutlinedButton(
                                     onClick = { reminderDropdownExpanded = true },
+                                    enabled = com.ultimatepro.domain.model.canDo(perms, "customer_alerts"),   // David 2026-12-17
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
@@ -1935,7 +1937,7 @@ fun JobDetailScreen(
                             // P2.1c: mirror web (JobDetail.jsx) — own-company jobs have no
                             // job_source_name/ad_channel_name; show "My Company", never blank.
                             // David's 102: techs and partner companies see "My Company" (the server strips the source too).
-                            (if (com.ultimatepro.domain.model.canDo(perms, "see_job_source")) job.job_source_name ?: job.ad_channel_name else null) ?: "My Company",
+                            (if (com.ultimatepro.domain.model.canDo(perms, "see_job_source")) job.job_source_name ?: job.ad_channel_name else null) ?: job.job_company_name ?: "My Company", // David 2026-12-17: real company name
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
@@ -1973,7 +1975,7 @@ fun JobDetailScreen(
                     }
                 }
                 job.dispatch?.let { d ->
-                    DispatchLine(d, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full"),
+                    DispatchLine(d, canManage = com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "full") && com.ultimatepro.domain.model.canDo(state.perms, "assign_techs"),
                         onStart = { vm.dispatchAction(jobId, start = true) }, onStop = { vm.dispatchAction(jobId, start = false) })
                 }
                 job.latest_offer?.let { offer ->
@@ -4120,8 +4122,11 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 assignedTo != null -> state.techs.find { it.id == assignedTo }?.fullName ?: "Team Member"
                 else -> "Unassigned — tap to assign"
             }
+            // David 2026-12-17: picking the tech is the "Can assign techs" switch (server enforced).
+            val canAssign = com.ultimatepro.domain.model.canDo(state.perms, "assign_techs")
             OutlinedButton(
                 onClick = { showAssignDialog = true },
+                enabled = canAssign,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {

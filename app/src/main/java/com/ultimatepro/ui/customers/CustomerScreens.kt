@@ -406,7 +406,9 @@ fun CustomerDetailScreen(
                 title = { Text(c?.fullName ?: "Customer", fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
-                    IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit") }
+                    // David 2026-12-17: edit customer = the customers permission (Edit own or Full).
+                    if (com.ultimatepro.domain.model.canPermission(detailPerms, "customers", "edit_self"))
+                        IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit") }
                     if (com.ultimatepro.domain.model.canDo(detailPerms, "create_jobs"))
                         IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, "New Job") }
                     // P2.1l Part A: customers are permanent — no delete/archive overflow menu.
@@ -488,10 +490,11 @@ fun CustomerDetailScreen(
                             label = contact.label?.replaceFirstChar { it.uppercase() },
                             actionIcon = Icons.Default.Email,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${contact.value}"))) },
-                            onDelete = { vm.deleteContact(contact.id, customerId) }
+                            onDelete = if (com.ultimatepro.domain.model.canPermission(detailPerms, "customers", "edit_self")) ({ vm.deleteContact(contact.id, customerId) }) else null
                         )
                     }
-                    AppButton(onClick = { showAddEmail = true }, label = "Add email", leadingIcon = Icons.Default.Add)
+                    if (com.ultimatepro.domain.model.canPermission(detailPerms, "customers", "edit_self"))
+                        AppButton(onClick = { showAddEmail = true }, label = "Add email", leadingIcon = Icons.Default.Add)
 
                     Spacer(Modifier.height(4.dp))
 
@@ -511,10 +514,11 @@ fun CustomerDetailScreen(
                             label = contact.label?.replaceFirstChar { it.uppercase() },
                             actionIcon = Icons.Default.Phone,
                             onAction = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.value}"))) },
-                            onDelete = { vm.deleteContact(contact.id, customerId) }
+                            onDelete = if (com.ultimatepro.domain.model.canPermission(detailPerms, "customers", "edit_self")) ({ vm.deleteContact(contact.id, customerId) }) else null
                         )
                     }
-                    AppButton(onClick = { showAddPhone = true }, label = "Add phone", leadingIcon = Icons.Default.Add)
+                    if (com.ultimatepro.domain.model.canPermission(detailPerms, "customers", "edit_self"))
+                        AppButton(onClick = { showAddPhone = true }, label = "Add phone", leadingIcon = Icons.Default.Add)
 
                     c.source?.let { InfoRow(Icons.Default.Source, "Source", it) }
                 }
