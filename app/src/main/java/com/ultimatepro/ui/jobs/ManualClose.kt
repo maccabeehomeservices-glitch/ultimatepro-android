@@ -176,7 +176,7 @@ fun JobSplitBlock(jobId: String, refreshKey: Any? = null, vm: ManualCloseViewMod
         add("- Card fee" to formatMoney(sNum(s["fees"]) ?: 0.0))
         sNum(s["custom_fee"])?.takeIf { it > 0 }?.let { add("- Other fee" to formatMoney(it)) }
         add("Net" to formatMoney(sNum(s["net_profit"]) ?: 0.0))
-        sNum(s["source_cost"])?.let { add("Source" + (sNum(s["source_pct_used"])?.let { p -> " (${pct(p)})" } ?: "") to formatMoney(it)) }
+        sNum(s["source_cost"])?.takeIf { it > 0 }?.let { add("Source" + (sNum(s["source_pct_used"])?.let { p -> " (${pct(p)})" } ?: "") to formatMoney(it)) }
         val tn = s["tech_name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Tech"
         add("Tech: $tn" + (sNum(s["tech_pct_used"])?.let { p -> " (${pct(p)})" } ?: "") to formatMoney(sNum(s["tech_profit"]) ?: 0.0))
         add("Company" to formatMoney(sNum(s["company_profit"]) ?: 0.0))

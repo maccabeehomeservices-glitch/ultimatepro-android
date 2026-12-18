@@ -66,7 +66,7 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
             ((repo.getPayrollSummary(mapOf("from" to f,"to" to t)) as? Result.Success)?.data?.get("techs") as? List<Map<String,Any?>>)
                 ?.filter{it["is_source"]!=true}?.map{m->TechReportRow(
                     id=m["id"]?.toString().orEmpty(),
-                    name="${m["first_name"] ?: ""} ${m["last_name"] ?: ""}".trim().ifBlank{"Tech"},
+                    name="${m["first_name"] ?: ""} ${m["last_name"]?.toString()?.takeUnless{it=="(Roster)"} ?: ""}".trim().ifBlank{"Tech"},   // the row says Roster already
                     isRoster=m["is_roster"]==true, workerType=m["worker_type"]?.toString(),
                     jobs=rNum(m["jobs_count"]).toInt(), balance=rNum(m["balance_owed"]))}
         } else null
@@ -240,7 +240,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, onActorReport:
                                 }
                                 Column(horizontalAlignment=Alignment.End){
                                     Text(formatMoney(t.balance),fontWeight=FontWeight.SemiBold,color=if(t.balance>0)AppColors.Green else AppColors.Slate)
-                                    Text("balance",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("balance owed",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.Default.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
                             }

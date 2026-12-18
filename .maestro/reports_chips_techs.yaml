@@ -1,0 +1,39 @@
+# Reports (David 2026-12-18 batch 2): the one period chip list (incl. Last Week), the Revenue
+# tiles and the Technician reports list opening that person's own statement. Staging, demo owner.
+# Needs a CTEST roster tech (TECH) with a job closed this month, for example after manual_close.yaml:
+#   maestro test -e TECH=CTEST-MCRoster reports_chips_techs.yaml
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Reports"
+- tapOn: "^Reports$"
+- extendedWaitUntil:
+    visible: "Today"
+    timeout: 20000
+- assertVisible: "This Week"
+- assertVisible: "Last Week"
+- tapOn: "Last Week"
+- assertVisible: "Period: .*"
+- assertVisible: "TOTAL REVENUE"
+- assertVisible: "CARD . ONLINE"
+- tapOn: "This Month"
+- scrollUntilVisible:
+    element: "Technician reports"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "${TECH}"
+    timeout: 30000
+- assertVisible: "Roster . .*jobs"
+- tapOn: "${TECH}"
+- extendedWaitUntil:
+    visible: "Pay Statement .Roster."
+    timeout: 20000
+- assertVisible: "Last Week"
+- assertVisible: "This Week"
+- assertVisible: "Report link"
+- scrollUntilVisible:
+    element: "REPORT BALANCE"
+    timeout: 30000
+- assertVisible: "Tech owes the company .120.00"

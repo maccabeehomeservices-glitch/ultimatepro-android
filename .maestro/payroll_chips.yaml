@@ -1,0 +1,19 @@
+# Payroll & Reports period chips (David 2026-12-18 batch 2): same list as Reports. Staging, demo owner.
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Payroll & Reports"
+- tapOn: "Payroll & Reports"
+- extendedWaitUntil:
+    visible: "This Month"
+    timeout: 20000
+- assertVisible: "Today"
+- assertVisible: "Last Week"
+- tapOn: "Last Week"
+- extendedWaitUntil:
+    visible: "${LW_FROM} to ${LW_TO}"
+    timeout: 20000
+- tapOn: "By Tech"
+- assertVisible: "Tap an actor.*"

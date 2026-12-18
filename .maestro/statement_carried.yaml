@@ -1,0 +1,27 @@
+# Pay statement "Changes after paid" card (David 2026-12-18 batch 2). Staging, demo owner.
+# Needs a CTEST roster tech (TECH) with a paid job refunded after it was paid (records only):
+#   maestro test -e TECH=CTEST-MCRoster statement_carried.yaml
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Reports"
+- tapOn: "^Reports$"
+- scrollUntilVisible:
+    element: "${TECH}"
+    timeout: 30000
+- tapOn: "${TECH}"
+- extendedWaitUntil:
+    visible: "Pay Statement .Roster."
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "carried-card"
+    timeout: 20000
+- assertVisible: "Changes after paid"
+- assertVisible: "JOB-.*, CTEST-.*"
+- assertVisible: "Refund .50.00.*"
+- scrollUntilVisible:
+    element: "Carried to the next pay"
+- assertVisible: "Company owes the tech .30.00"

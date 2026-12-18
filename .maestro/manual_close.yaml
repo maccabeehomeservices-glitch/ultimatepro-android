@@ -1,0 +1,59 @@
+# Close a job by hand (David 2026-12-18 batch 2), as the demo owner, staging only.
+# Needs an open CTEST job assigned to a CTEST roster tech (no phone, no email, so nothing is sent):
+#   maestro test -e JOB_NUMBER=JOB-00123 -e TECH=CTEST-MCRoster manual_close.yaml
+# Clean up after with the roster-pay fixture clean (wipes every CTEST row).
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn:
+    text: "Jobs"
+- scrollUntilVisible:
+    element: ".*${JOB_NUMBER}.*"
+    timeout: 30000
+- tapOn: ".*${JOB_NUMBER}.*"
+- extendedWaitUntil:
+    visible: "Job Details"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "manual-close-btn"
+    timeout: 30000
+- assertVisible:
+    id: "charge-payment-btn"
+- tapOn:
+    id: "manual-close-btn"
+- assertVisible: "Close job by hand"
+- assertVisible: "No invoice is sent.*"
+- tapOn:
+    id: "manual-close-amount"
+- inputText: "200"
+- hideKeyboard
+- tapOn: "Tech"
+- tapOn: "Save and complete"
+- extendedWaitUntil:
+    notVisible: "Close job by hand"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "Job closed"
+    timeout: 10000
+# The split posts with the close; re-open the job to read it.
+- back
+- scrollUntilVisible:
+    element: ".*${JOB_NUMBER}.*"
+    timeout: 30000
+- tapOn: ".*${JOB_NUMBER}.*"
+- extendedWaitUntil:
+    visible: "Job Details"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "job-split"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Tech share: .*"
+    timeout: 15000
+- assertVisible: "Tech: ${TECH}.*"
+- assertVisible: "Collected"
+- assertVisible: "Tech share: Not paid yet"
+- assertNotVisible:
+    id: "manual-close-btn"
