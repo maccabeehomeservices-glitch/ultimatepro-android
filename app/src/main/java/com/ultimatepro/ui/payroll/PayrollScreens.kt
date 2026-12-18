@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -162,7 +163,7 @@ data class PayrollState(
     val jobReportTotals: Map<String, Any> = emptyMap(),
     val selectedActorReport: Map<String, Any?> = emptyMap(),   // P2.27: Bundle-4 per-actor report payload
     val techs: List<User> = emptyList(),
-    val period: String = "month",   // P2.20: match web Payroll's month-to-date default (identical day-window across platforms)
+    val period: String = "this_month",   // P2.20 + David 2026-12-18 (2): REPORT_CHIPS ids, month to date by default
     val customFrom: String = "",
     val customTo: String = "",
     val error: String? = null,
@@ -193,7 +194,7 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         viewModelScope.launch {
             val techsResult = repo.getTechnicians()
             _state.update { it.copy(techs = (techsResult as? Result.Success)?.data ?: emptyList()) }
-            loadSummary("month")   // P2.20: match web Payroll month-to-date default
+            loadSummary("this_month")   // P2.20: match web Payroll month-to-date default
             val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
             _state.update { it.copy(canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
                 com.ultimatepro.domain.model.canDo(perms, "approve_payout"),
@@ -328,25 +329,8 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         }
     }
 
-    // period → explicit [from,to] range (month-to-date etc.), matching payroll/summary's windows.
-    private fun actorReportRange(period: String, from: String, to: String): Pair<String, String> {
-        if (period == "custom" && from.isNotBlank() && to.isNotBlank()) return from to to
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val cal = Calendar.getInstance()
-        val today = sdf.format(cal.time)
-        return when (period) {
-            "today" -> today to today
-            // Monday-start ISO week to mirror the backend (Luxon startOf('week') = Monday) so
-            // the Week drill reconciles with the Overview `period=week` cards to the cent.
-            "week"  -> {
-                val dow = cal.get(Calendar.DAY_OF_WEEK)            // Sun=1..Sat=7
-                val back = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
-                cal.add(Calendar.DAY_OF_MONTH, -back)
-                sdf.format(cal.time) to today
-            }
-            else    -> { cal.set(Calendar.DAY_OF_MONTH, 1); sdf.format(cal.time) to today }   // month
-        }
-    }
+    // A chip id (REPORT_CHIPS) to explicit [from,to], the same dates the Reports screen uses.
+    private fun actorReportRange(period: String, from: String, to: String): Pair<String, String> = periodDates(period, from, to)
 
     fun addBonus(userId: String, amount: Double, reason: String) {
         viewModelScope.launch {
@@ -389,12 +373,11 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         loadSummary(s.period, s.customFrom, s.customTo)
     }
 
+    // Every chip goes to the server as explicit dates (never a bare period name), so "Mark range
+    // paid" always covers exactly the dates on screen.
     private fun buildPeriodParams(period: String, from: String, to: String): Map<String, String> {
-        return if (period == "custom" && from.isNotBlank() && to.isNotBlank()) {
-            mapOf("from" to from, "to" to to)
-        } else {
-            mapOf("period" to period)
-        }
+        val (f, t) = periodDates(period, from, to)
+        return mapOf("from" to f, "to" to t)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -472,8 +455,10 @@ fun PayrollScreen(
     val perms by authVm.permissions.collectAsState()
     val role by authVm.role.collectAsState()
     var tab       by remember { mutableIntStateOf(0) }
-    var period    by remember { mutableStateOf("month") }   // P2.20: match VM + web month-to-date default
-    var showPeriod by remember { mutableStateOf(false) }
+    var period    by remember { mutableStateOf("this_month") }   // P2.20: match VM + web month-to-date default
+    var customFrom by remember { mutableStateOf("") }
+    var customTo   by remember { mutableStateOf("") }
+    var pickWhich  by remember { mutableStateOf<String?>(null) }
     var showMarkPaid by remember { mutableStateOf(false) }
     val snack     = remember { SnackbarHostState() }
 
@@ -490,14 +475,12 @@ fun PayrollScreen(
                 title = { Text("Payroll & Reports", fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
-                    // Period selector
-                    AppButton(onClick = { showPeriod = true }, label = periodLabel(period), leadingIcon = Icons.Default.ArrowDropDown)   // David's 73
                     if (com.ultimatepro.domain.model.canUi(role, perms, "accounting_earnings", "full"))
                         IconButton(onClick = { showMarkPaid = true }) { Icon(Icons.Default.Paid, "Mark range paid", tint = AppColors.Green) }
                     val exportCtx = androidx.compose.ui.platform.LocalContext.current
                     if (state.rangeFrom.isNotBlank()) com.ultimatepro.ui.common.ExportChoiceButton(
                         onExport = { f -> vm.exportEarnings(exportCtx, f) }, iconOnly = true)
-                    IconButton(onClick = { vm.loadSummary(period) }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
+                    IconButton(onClick = { vm.loadSummary(period, customFrom, customTo); if (tab == 1) vm.loadJobReport(period, customFrom, customTo) }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
                 }
             )
             ShineHairline()
@@ -515,13 +498,29 @@ fun PayrollScreen(
                     leadingIcon = Icons.Default.Receipt)
             }
 
+            // David 2026-12-18 (2): the same period chips as Reports (REPORT_CHIPS)
+            PeriodChipRow(period, onPick = { key ->
+                period = key
+                if (key == "custom") {
+                    if (customFrom.isBlank()) { val (f, t) = periodDates(state.period, state.customFrom, state.customTo); customFrom = f; customTo = t }
+                }
+                vm.loadSummary(key, customFrom, customTo)
+                if (tab == 1) vm.loadJobReport(key, customFrom, customTo)
+            }, modifier = Modifier.padding(horizontal = 16.dp))
+            if (period == "custom") Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton(onClick = { pickWhich = "from" }, label = customFrom.ifBlank { "From" }, modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
+                AppButton(onClick = { pickWhich = "to" }, label = customTo.ifBlank { "To" }, modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
+            }
+            if (state.rangeFrom.isNotBlank()) Text("${state.rangeFrom} to ${state.rangeTo}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+
             TabRow(selectedTabIndex = tab) {
                 tabs.forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = {
                         tab = i
                         when (i) {
-                            0 -> vm.loadSummary(period)
-                            1 -> vm.loadJobReport(period)
+                            0 -> vm.loadSummary(period, customFrom, customTo)
+                            1 -> vm.loadJobReport(period, customFrom, customTo)
                         }
                     }, text = { Text(t) })
                 }
@@ -548,26 +547,32 @@ fun PayrollScreen(
         )
     }
 
-    // Period picker
-    if (showPeriod) {
-        ModalBottomSheet(onDismissRequest = { showPeriod = false }) {
-            SheetHandle()
-            Text("Select Period", style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            listOf("today" to "Today", "week" to "This Week",
-                   "month" to "This Month", "custom" to "Custom Range").forEach { (key, label) ->
-                ListItem(
-                    headlineContent = { Text(label, fontWeight = if (period == key) FontWeight.Bold else FontWeight.Normal) },
-                    trailingContent = { if (period == key) Icon(Icons.Default.Check, null, tint = AppColors.Green) },
-                    modifier = Modifier.clickable {
-                        period = key
-                        showPeriod = false
-                        vm.loadSummary(key)
-                        if (tab == 1) vm.loadJobReport(key)
-                    }
-                )
-            }
-            Spacer(Modifier.height(32.dp))
+    // Custom dates (DatePickerDialog, Monday-first)
+    pickWhich?.let { which ->
+        val ps = rememberMondayDatePickerState()
+        DatePickerDialog(onDismissRequest = { pickWhich = null },
+            confirmButton = { AppButton(onClick = {
+                ps.selectedDateMillis?.let { ms ->
+                    val d = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
+                    if (which == "from") customFrom = d else customTo = d
+                }
+                pickWhich = null
+                vm.loadSummary("custom", customFrom, customTo)
+                if (tab == 1) vm.loadJobReport("custom", customFrom, customTo)
+            }, label = "OK") },
+            dismissButton = { AppButton(onClick = { pickWhich = null }, label = "Cancel") }) { MondayDatePicker(state = ps) }
+    }
+}
+
+/** One row of period chips (REPORT_CHIPS), scrolls sideways. Used by Payroll and the pay statements. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PeriodChipRow(selected: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.lazy.LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(com.ultimatepro.ui.reports.REPORT_CHIPS.size) { i ->
+            val (key, label) = com.ultimatepro.ui.reports.REPORT_CHIPS[i]
+            FilterChip(selected = selected == key, onClick = { onPick(key) }, label = { Text(label, fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AppColors.Blue, selectedLabelColor = Color.White))
         }
     }
 }
@@ -745,7 +750,7 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
 @Composable
 // David's 102: the job source and Source Cost show only with "See source rates" (the server strips them too).
 private fun JobReportTab(state: PayrollState, vm: PayrollViewModel, period: String, seeSource: Boolean) {
-    LaunchedEffect(Unit) { vm.loadJobReport(period) }
+    LaunchedEffect(Unit) { vm.loadJobReport(state.period, state.customFrom, state.customTo) }
     if (state.jobReportLoading) { LoadingView(); return }
 
     val totals = state.jobReportTotals
@@ -954,8 +959,12 @@ fun ActorReportScreen(
 ) {
     val state    by vm.state.collectAsState()
     val tsReport by tsVm.report.collectAsState()
-    var period   by remember { mutableStateOf("month") }   // match Overview month-to-date default
+    var period   by remember { mutableStateOf("this_month") }   // match Overview month-to-date default
 
+    var customFrom by remember { mutableStateOf("") }
+    var customTo by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    val reload: () -> Unit = { picked = emptySet(); vm.loadActorReport(actorType, id, period, customFrom, customTo) }
     LaunchedEffect(actorType, id) { vm.loadActorReport(actorType, id, period) }
     // QA#88: delete confirm for a bonus / deduction
     var toDelete by remember { mutableStateOf<Pair<String, Map<String, Any?>>?>(null) }
@@ -966,7 +975,7 @@ fun ActorReportScreen(
             text = { Text("${row["reason"] ?: "This entry"} (${formatMoney(numD(row["amount"]))}) will be removed. This cannot be undone.") },
             confirmButton = { AppButton(onClick = {
                 toDelete = null
-                vm.deletePayrollEntry(kind, row["id"].toString()) { vm.loadActorReport(actorType, id, period) }
+                vm.deletePayrollEntry(kind, row["id"].toString()) { reload() }
             }, label = "Delete", labelColor = AppColors.Red) },
             dismissButton = { AppButton(onClick = { toDelete = null }, label = "Cancel") },
         )
@@ -1039,12 +1048,10 @@ fun ActorReportScreen(
     val periodMap = (report["period"] as? Map<String, Any?>) ?: emptyMap()
     val shownFrom = periodMap["from"]?.toString()?.take(10).orEmpty()
     val shownTo = periodMap["to"]?.toString()?.take(10).orEmpty()
-    var customFrom by remember { mutableStateOf("") }
-    var customTo by remember { mutableStateOf("") }
     var pickWhich by remember { mutableStateOf<String?>(null) }
-    var picked by remember { mutableStateOf(setOf<String>()) }
     val canMarkSource = isSource && state.canSettleSources && state.canSeeSourceRates
-    val reload: () -> Unit = { picked = emptySet(); vm.loadActorReport(actorType, id, period, customFrom, customTo) }
+    // The Paid switch answers 409 while a job is in a Zelle payment waiting for the office: show it.
+    LaunchedEffect(state.error) { state.error?.let { snack.showSnackbar(it); vm.clearMessages() } }
     pickWhich?.let { which ->
         val ps = rememberMondayDatePickerState()
         DatePickerDialog(onDismissRequest = { pickWhich = null },
@@ -1054,7 +1061,10 @@ fun ActorReportScreen(
                     if (which == "from") customFrom = d else customTo = d
                 }
                 pickWhich = null
-                if (customFrom.isNotBlank() && customTo.isNotBlank()) vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
+                if (customFrom.isNotBlank() && customTo.isNotBlank()) {
+                    vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
+                    if (actorType == "tech") { val (start, end) = payrollPeriodToDates("custom", customFrom, customTo); tsVm.loadReport(start, end, id) }
+                }
             }, label = "OK") },
             dismissButton = { AppButton(onClick = { pickWhich = null }, label = "Cancel") }) { MondayDatePicker(state = ps) }
     }
@@ -1083,21 +1093,18 @@ fun ActorReportScreen(
             // ── Period (David's 102: any period, incl. a custom range) + Export / Send ──
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("today" to "Day", "week" to "Week", "month" to "Month", "custom" to "Custom").forEach { (key, label) ->
-                            FilterChip(selected = period == key, onClick = {
-                                period = key
-                                if (key == "custom") {
-                                    if (customFrom.isBlank()) { customFrom = shownFrom; customTo = shownTo }
-                                    vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
-                                } else vm.loadActorReport(actorType, id, key)
-                                if (actorType == "tech" && key != "custom") {
-                                    val (start, end) = payrollPeriodToDates(key)
-                                    tsVm.loadReport(start, end, id)
-                                }
-                            }, label = { Text(label, fontSize = 12.sp) })
+                    // David 2026-12-18 (2): the same period chips as Reports (REPORT_CHIPS)
+                    PeriodChipRow(period, onPick = { key ->
+                        period = key
+                        if (key == "custom") {
+                            if (customFrom.isBlank()) { customFrom = shownFrom; customTo = shownTo }
+                            vm.loadActorReport(actorType, id, "custom", customFrom, customTo)
+                        } else vm.loadActorReport(actorType, id, key)
+                        if (actorType == "tech") {
+                            val (start, end) = payrollPeriodToDates(key, customFrom, customTo)
+                            tsVm.loadReport(start, end, id)
                         }
-                    }
+                    })
                     if (period == "custom") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton(onClick = { pickWhich = "from" }, label = customFrom.ifBlank { "From" },
                             modifier = Modifier.weight(1f), leadingIcon = Icons.Default.CalendarToday)
@@ -1117,16 +1124,29 @@ fun ActorReportScreen(
                 }
             }
 
-            // ── (roster only) David 2026-12-18: the tech's own report link + his Zelle claims ──
-            if (actorType == "roster") item {
-                @Suppress("UNCHECKED_CAST")
-                val claims = (report["payment_claims"] as? List<Map<String, Any?>>) ?: emptyList()
+            // ── David 2026-12-18: the tech's own report link + his Zelle claims. Roster techs, and
+            //    (2) team members set as 1099 (worker type Subcontractor) through the team-link routes. ──
+            val linkKind = when {
+                actorType == "roster" -> "roster"
+                actorType == "tech" && actor["worker_type"] == "subcontractor" -> "team"
+                else -> null
+            }
+            @Suppress("UNCHECKED_CAST")
+            val claims = (report["payment_claims"] as? List<Map<String, Any?>>) ?: emptyList()
+            if (linkKind != null) item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RosterLinkButton(rosterId = id, name = actorName, onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
+                    RosterLinkButton(rosterId = id, name = actorName, kind = linkKind, onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
                     PendingZelleCards(claims = claims, canDecide = state.canPayOut, onChanged = reload,
                         onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
                 }
+            } else if (actorType == "tech" && claims.any { it["status"] == "pending" }) item {
+                PendingZelleCards(claims = claims, canDecide = state.canPayOut, onChanged = reload,
+                    onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
             }
+            // ── David 2026-12-18 (2): changes on jobs already paid (a refund, an edit) carry to the next pay ──
+            @Suppress("UNCHECKED_CAST")
+            val carried = (report["carried"] as? List<Map<String, Any?>>) ?: emptyList()
+            if (!isSource && carried.isNotEmpty()) item { CarriedCard(carried) }
 
             // ── (source only) David's 102: who owes whom, this period and all time (not settled).
             //    + = we owe the source, - = the source owes us. Same as web SourceReport. ──
@@ -1179,7 +1199,7 @@ fun ActorReportScreen(
             } else {
                 items(jobs) { j -> if (isSource) SourceJobRow(j, selected = j["job_id"]?.toString() in picked,
                     onSelect = if (canMarkSource) { on -> val jid = j["job_id"].toString(); picked = if (on) picked + jid else picked - jid } else null) else TechBalanceRow(j,
-                    onTogglePaid = if (state.canPayOut) { paid -> vm.setJobPaid(j["job_id"].toString(), paid) { vm.loadActorReport(actorType, id, period) } } else null) }
+                    onTogglePaid = if (state.canPayOut) { paid -> vm.setJobPaid(j["job_id"].toString(), paid) { reload() } } else null) }
             }
             // ── Bottom TOTAL + REPORT BALANCE (settlement) — Tech Balance Sheet only ──
             if (!isSource) item {
@@ -1195,11 +1215,12 @@ fun ActorReportScreen(
                         Spacer(Modifier.height(10.dp)); HorizontalDivider(); Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically) {
-                            Column {
+                            Column(Modifier.weight(1f)) {
                                 Text("REPORT BALANCE", fontWeight = FontWeight.Bold)
-                                Text(if (reportBalance < 0) "Company owes tech" else "Tech owes company",
+                                Text(balanceDirection(reportBalance),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("balance-direction"))
                             }
                             Text(fmtSignedMoney(reportBalance), fontWeight = FontWeight.Bold, fontSize = 22.sp,
                                 color = if (reportBalance < 0) AppColors.Green else AppColors.Orange)
@@ -1284,6 +1305,46 @@ fun ActorReportScreen(
 // P2.27 Tech Balance Sheet (David's spec) — signed money + method-display map (mirrors the
 // report PDF): credit_card/scanpay/venmo/cashapp/payment_link→CC, zelle/check→Check,
 // cash→Cash, other→Other. Collector: tech='Tech', else 'Co.'.
+// + = the tech owes the company, - = the company owes the tech (David 2026-12-18 (2)).
+internal fun balanceDirection(v: Double): String = when {
+    kotlin.math.abs(v) < 0.005 -> "All settled"
+    v > 0 -> "Tech owes the company ${formatMoney(v)}"
+    else -> "Company owes the tech ${formatMoney(-v)}"
+}
+
+/** "Changes after paid": jobs changed after they were marked paid; the change goes to the next pay. */
+@Composable
+private fun CarriedCard(carried: List<Map<String, Any?>>) {
+    val total = carried.sumOf { numD(it["change"]) }
+    Card(Modifier.fillMaxWidth().testTag("carried-card"), shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = AppColors.Orange.copy(alpha = 0.08f))) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Changes after paid", fontWeight = FontWeight.Bold)
+            Text("These jobs changed after they were paid (for example a refund). The change is added to the next pay.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            carried.forEach { c ->
+                val ch = numD(c["change"])
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(listOf(c["ticket"], c["customer_name"]).mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }.joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text(c["reason"]?.toString().orEmpty() + if (c["pending_payment"] == true) " (in a Zelle payment waiting)" else "",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text((if (ch >= 0) "+" else "-") + formatMoney(kotlin.math.abs(ch)), fontWeight = FontWeight.SemiBold,
+                        color = if (ch < 0) AppColors.Green else AppColors.Orange)
+                }
+            }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Carried to the next pay", fontWeight = FontWeight.SemiBold)
+                Text((if (total >= 0) "+" else "-") + formatMoney(kotlin.math.abs(total)), fontWeight = FontWeight.Bold)
+            }
+            Text(balanceDirection(total), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 private fun fmtSignedMoney(v: Double): String = (if (v < 0) "-" else "") + formatMoney(kotlin.math.abs(v))
 private val BS_METHOD = mapOf(
     "credit_card" to "CC", "card" to "CC", "scanpay" to "CC", "venmo" to "CC", "cashapp" to "CC",
@@ -1344,7 +1405,7 @@ private fun TechBalanceRow(j: Map<String, Any?>, onTogglePaid: ((Boolean) -> Uni
                 Column(horizontalAlignment = Alignment.End) {
                     Text(fmtSignedMoney(bal), fontWeight = FontWeight.Bold, fontSize = 16.sp,
                         color = if (bal < 0) AppColors.Green else AppColors.Orange)
-                    Text(if (bal < 0) "company owes tech" else "tech owes company",
+                    Text(if (kotlin.math.abs(bal) < 0.005) "even" else if (bal < 0) "company owes tech" else "tech owes company",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -1455,25 +1516,13 @@ private fun ActorJobRow(j: Map<String, Any?>, isSource: Boolean) {
 
 // ── Helper composables ────────────────────────────────────────────────────
 
-private fun payrollPeriodToDates(period: String): Pair<String, String> {
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val cal = Calendar.getInstance()
-    val today = sdf.format(cal.time)
-    return when (period) {
-        "today" -> today to today
-        "week"  -> {   // Monday-start ISO week, mirroring the backend (P2.27 reconciliation)
-            val dow = cal.get(Calendar.DAY_OF_WEEK)
-            val back = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
-            cal.add(Calendar.DAY_OF_MONTH, -back)
-            sdf.format(cal.time) to today
-        }
-        "month" -> {
-            cal.set(Calendar.DAY_OF_MONTH, 1)
-            sdf.format(cal.time) to today
-        }
-        else    -> today to today
-    }
-}
+/** Chip id to dates (com.ultimatepro.ui.reports.reportPeriod); Custom uses the picked dates. */
+internal fun periodDates(period: String, from: String = "", to: String = ""): Pair<String, String> =
+    if (period == "custom") {
+        if (from.isNotBlank() && to.isNotBlank()) from to to else com.ultimatepro.ui.reports.reportPeriod("this_month")
+    } else com.ultimatepro.ui.reports.reportPeriod(period)
+
+private fun payrollPeriodToDates(period: String, from: String = "", to: String = ""): Pair<String, String> = periodDates(period, from, to)
 
 @Composable
 private fun FinStat(label: String, value: String, color: Color) {
@@ -1533,12 +1582,7 @@ private fun AddAmountDialog(
     )
 }
 
-private fun periodLabel(period: String) = when (period) {
-    "today" -> "Today"
-    "week"  -> "This Week"
-    "month" -> "This Month"
-    else    -> "Custom"
-}
+private fun periodLabel(period: String) = com.ultimatepro.ui.reports.reportChipLabel(period)
 
 data class PayAdjustment(
     val job_id: String,

@@ -5,6 +5,7 @@ package com.ultimatepro.ui.payroll
 // claims. A claim stays Pending until someone who can approve payouts matches it to the bank and
 // taps Confirm (that period's jobs are marked paid) or Reject (they stay unpaid).
 // Same on web (components/RosterPayPanel.jsx). Backend: routes/roster-pay.js.
+// David 2026-12-18 (2): also 1099 team members (kind = "team", the team-link routes).
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,18 +38,19 @@ class RosterPayViewModel @Inject constructor(private val repo: CrmRepository) : 
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
-    fun loadLink(rosterId: String, onError: (String) -> Unit) = viewModelScope.launch {
+    // kind "roster" = a roster tech (link/:rosterId), "team" = a 1099 team member (team-link/:userId).
+    fun loadLink(rosterId: String, kind: String = "roster", onError: (String) -> Unit) = viewModelScope.launch {
         _busy.value = true
-        when (val r = repo.getRosterPayLink(rosterId)) {
+        when (val r = if (kind == "team") repo.getTeamPayLink(rosterId) else repo.getRosterPayLink(rosterId)) {
             is Result.Success -> _url.value = r.data["url"]?.toString()
             is Result.Error -> onError(r.message ?: "Could not get the link")
             else -> {}
         }
         _busy.value = false
     }
-    fun newLink(rosterId: String, onDone: (String) -> Unit) = viewModelScope.launch {
+    fun newLink(rosterId: String, kind: String = "roster", onDone: (String) -> Unit) = viewModelScope.launch {
         _busy.value = true
-        when (val r = repo.newRosterPayLink(rosterId)) {
+        when (val r = if (kind == "team") repo.newTeamPayLink(rosterId) else repo.newRosterPayLink(rosterId)) {
             is Result.Success -> { _url.value = r.data["url"]?.toString(); onDone("New link made. The old link no longer works.") }
             is Result.Error -> onDone(r.message ?: "Could not make a new link")
             else -> {}
@@ -73,7 +75,7 @@ private fun niceDay(d: Any?): String = try {
 } catch (_: Exception) { d?.toString().orEmpty() }
 
 @Composable
-fun RosterLinkButton(rosterId: String, name: String, onMessage: (String) -> Unit, vm: RosterPayViewModel = hiltViewModel()) {
+fun RosterLinkButton(rosterId: String, name: String, onMessage: (String) -> Unit, kind: String = "roster", vm: RosterPayViewModel = hiltViewModel()) {
     var open by remember { mutableStateOf(false) }
     var askNew by remember { mutableStateOf(false) }
     val url by vm.url.collectAsState()
@@ -81,7 +83,7 @@ fun RosterLinkButton(rosterId: String, name: String, onMessage: (String) -> Unit
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    AppButton(onClick = { open = true; vm.loadLink(rosterId) { onMessage(it); open = false } }, label = "Report link", fillMaxWidth = true)
+    AppButton(onClick = { open = true; vm.loadLink(rosterId, kind) { onMessage(it); open = false } }, label = "Report link", fillMaxWidth = true)
     if (open) AlertDialog(
         onDismissRequest = { open = false; askNew = false },
         title = { Text("Report link") },
@@ -95,7 +97,7 @@ fun RosterLinkButton(rosterId: String, name: String, onMessage: (String) -> Unit
                     Text("Make a new link? The old link stops working.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton(onClick = { askNew = false }, label = "Cancel")
-                        AppButton(onClick = { vm.newLink(rosterId) { m -> onMessage(m); askNew = false } }, label = "Make new link", labelColor = AppColors.Red, loading = busy)
+                        AppButton(onClick = { vm.newLink(rosterId, kind) { m -> onMessage(m); askNew = false } }, label = "Make new link", labelColor = AppColors.Red, loading = busy)
                     }
                 }
             }

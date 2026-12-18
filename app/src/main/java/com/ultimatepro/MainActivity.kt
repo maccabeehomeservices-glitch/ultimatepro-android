@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
@@ -32,10 +34,14 @@ class MainActivity : ComponentActivity() {
         requestPostNotificationsPermissionIfNeeded()
         setContent {
             val isDark by themePreference.darkTheme.collectAsState(initial = false)
-            App(
-                darkTheme    = isDark,
-                onToggleDark = { dark -> lifecycleScope.launch { themePreference.setDarkTheme(dark) } }
-            )
+            // testTags show as resource ids so the Maestro flows can find them (manual-close-btn, job-split, ...).
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.semantics { testTagsAsResourceId = true }) {
+                App(
+                    darkTheme    = isDark,
+                    onToggleDark = { dark -> lifecycleScope.launch { themePreference.setDarkTheme(dark) } }
+                )
+            }
         }
     }
 

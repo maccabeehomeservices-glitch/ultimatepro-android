@@ -111,7 +111,7 @@ object Route {
     // Network
     const val NETWORK            = "network"
     const val NETWORK_DETAIL     = "network/{connectionId}"
-    const val NETWORK_REPORT     = "network/{connectionId}/report"
+    const val NETWORK_REPORT     = "network/{connectionId}/report?from={from}&to={to}"
     // Pricebook
     const val PRICEBOOK                 = "pricebook"
     const val PRICEBOOK_ALL             = "pricebook/all"          // flat picker — bypasses categories
@@ -356,10 +356,14 @@ fun App(
                     onReport     = { navController.navigate("network/$connectionId/report") }
                 )
             }
-            composable(Route.NETWORK_REPORT, listOf(navArgument("connectionId") { type = NavType.StringType })) {
+            composable(Route.NETWORK_REPORT, listOf(navArgument("connectionId") { type = NavType.StringType },
+                navArgument("from") { type = NavType.StringType; defaultValue = "" },
+                navArgument("to") { type = NavType.StringType; defaultValue = "" })) {
                 val connectionId = it.arguments?.getString("connectionId") ?: ""
                 PartnerReportScreen(
                     connectionId = connectionId,
+                    initialFrom  = it.arguments?.getString("from").orEmpty(),
+                    initialTo    = it.arguments?.getString("to").orEmpty(),
                     onBack       = { navController.popBackStack() }
                 )
             }
@@ -733,7 +737,9 @@ fun App(
             composable(Route.REPORTS) {
                 ReportsScreen(
                     onBack             = { navController.popBackStack() },
-                    onTimesheetReport  = { navController.navigate(Route.TIMESHEET_REPORT) }
+                    onTimesheetReport  = { navController.navigate(Route.TIMESHEET_REPORT) },
+                    onActorReport      = { actorType, id -> navController.navigate("payroll/report/$actorType/$id") },
+                    onPartnerReport    = { id, f, t -> navController.navigate("network/$id/report?from=$f&to=$t") }
                 )
             }
             composable(Route.TIMESHEET_REPORT) {

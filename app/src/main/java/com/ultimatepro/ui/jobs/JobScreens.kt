@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -797,6 +798,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun clearSendToMsg() { _s.update { it.copy(sendToMsg = null) } }
+    fun say(msg: String) { _s.update { it.copy(sendToMsg = msg) } }
 
     fun loadPartnerJobs() {
         viewModelScope.launch {
@@ -1513,6 +1515,7 @@ fun JobDetailScreen(
     var showDispatchConfirm   by remember { mutableStateOf(false) }
     var showArrivedConfirm    by remember { mutableStateOf(false) }
     var showAddPartDialog     by remember { mutableStateOf(false) }
+    var showManualClose       by remember { mutableStateOf(false) }   // David 2026-12-18 (2)
     var historyViewerUrl      by remember { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(jobId) {
@@ -2272,6 +2275,8 @@ fun JobDetailScreen(
                     }
                     AppButton(onClick = { showProfitEdit = true }, label = "Edit")
                 }
+                // David 2026-12-18 (2): what was posted when the job closed (hidden on 403 / not posted)
+                if (job.status == "completed") JobSplitBlock(jobId, refreshKey = job.status)
             } }
             // Before/After photos — side by side
             item { CRMCard {
@@ -2398,6 +2403,12 @@ fun JobDetailScreen(
                     }
                 }
             } }
+            // David 2026-12-18 (2): close by hand (office: Jobs full + Payments full + "Mark completed"; not partner jobs)
+            val openJob = job.status !in listOf("deleted", "cancelled", "completed")
+            val canManualClose = openJob && job.sent_to_company_id == null &&
+                com.ultimatepro.domain.model.canPermission(perms, "jobs", "full") &&
+                com.ultimatepro.domain.model.canPermission(perms, "payments_refunds", "full") &&
+                com.ultimatepro.domain.model.canDo(perms, "mark_completed")
             // Parts + Charge Payment row
             if (job.status !in listOf("deleted", "cancelled")) {
                 item {
@@ -2412,7 +2423,15 @@ fun JobDetailScreen(
                             AppButton(
                                 onClick = { onPayment(jobInvoice.id) },
                                 label = "Charge Payment",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).testTag("charge-payment-btn"),
+                                leadingIcon = Icons.Default.Payment
+                            )
+                        } else if (canManualClose) {
+                            // No invoice (or it is paid): Charge Payment closes the job by hand.
+                            AppButton(
+                                onClick = { vm.loadPartChoices(jobId); showManualClose = true },
+                                label = "Charge Payment",
+                                modifier = Modifier.weight(1f).testTag("charge-payment-btn"),
                                 leadingIcon = Icons.Default.Payment
                             )
                         }
@@ -2421,7 +2440,7 @@ fun JobDetailScreen(
             }
             // Bottom action row
             if (job.status !in listOf("deleted", "cancelled", "completed")) {
-                item {
+                item { Column {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton(
                             onClick = { jobInvoice?.let { onViewInvoice(it.id) } },
@@ -2435,6 +2454,20 @@ fun JobDetailScreen(
                             modifier = Modifier.weight(1f),
                             labelColor = AppColors.Red
                         )
+                        if (!canManualClose) AppButton(
+                            onClick = onComplete,
+                            label = "Completed",
+                            modifier = Modifier.weight(1f),
+                            labelColor = AppColors.Green
+                        )
+                    }
+                    // Office: Close by hand next to Completed (two rows so the labels fit).
+                    if (canManualClose) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppButton(
+                            onClick = { vm.loadPartChoices(jobId); showManualClose = true },
+                            label = "Close by hand",
+                            modifier = Modifier.weight(1f).testTag("manual-close-btn")
+                        )
                         AppButton(
                             onClick = onComplete,
                             label = "Completed",
@@ -2442,7 +2475,7 @@ fun JobDetailScreen(
                             labelColor = AppColors.Green
                         )
                     }
-                }
+                } }
             }
             }   // end else -> LazyColumn (Details tab)
         }   // end when (selectedTab)
@@ -2481,6 +2514,11 @@ fun JobDetailScreen(
                 AppButton(onClick = { showArrivedConfirm = false }, label = "Cancel")
             }
         )
+    }
+    // David 2026-12-18 (2): Close job by hand
+    if (showManualClose && job != null) {
+        ManualCloseDialog(jobId = jobId, partChoices = state.partChoices, onDismiss = { showManualClose = false },
+            onClosed = { msg -> showManualClose = false; vm.loadJob(jobId); vm.say(msg) })
     }
     // Add Part dialog
     if (showAddPartDialog && job != null) {

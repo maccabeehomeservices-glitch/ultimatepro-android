@@ -1035,6 +1035,8 @@ fun FindContractorSheet(
 fun PartnerReportScreen(
     connectionId: String,
     onBack: () -> Unit,
+    initialFrom: String = "",   // opened from Reports > Partners with the Reports period
+    initialTo: String = "",
     vm: NetworkViewModel = hiltViewModel()
 ) {
     val report        by vm.report.collectAsState()
@@ -1042,15 +1044,15 @@ fun PartnerReportScreen(
     val error         by vm.error.collectAsState()
     val reportMsg     by vm.reportMsg.collectAsState()
 
-    var dateFrom by remember { mutableStateOf("") }
-    var dateTo   by remember { mutableStateOf("") }
+    var dateFrom by remember { mutableStateOf(initialFrom) }
+    var dateTo   by remember { mutableStateOf(initialTo) }
     var showSend by remember { mutableStateOf(false) }
     var showFromPicker by remember { mutableStateOf(false) }
     var showToPicker   by remember { mutableStateOf(false) }
     val fromPickerState = rememberMondayDatePickerState()
     val toPickerState   = rememberMondayDatePickerState()
 
-    LaunchedEffect(Unit) { vm.loadReport(connectionId) }
+    LaunchedEffect(Unit) { vm.loadReport(connectionId, dateFrom.ifBlank { null }, dateTo.ifBlank { null }) }
 
     val snackState = remember { SnackbarHostState() }
     // Export (PDF / CSV) of the settlement shown, same as web Reports partner tab (GET /reports/partner/:id?format=).

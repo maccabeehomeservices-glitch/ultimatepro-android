@@ -563,6 +563,10 @@ class CrmRepository @Inject constructor(
     // David 2026-12-18: roster tech report link + Zelle claims; the company's Zelle details.
     suspend fun getRosterPayLink(rosterId: String) = call { api.getRosterPayLink(rosterId) }
     suspend fun newRosterPayLink(rosterId: String) = call { api.newRosterPayLink(rosterId) }
+    suspend fun getTeamPayLink(userId: String) = call { api.getTeamPayLink(userId) }
+    suspend fun newTeamPayLink(userId: String) = call { api.newTeamPayLink(userId) }
+    suspend fun manualCloseJob(jobId: String, body: Map<String, Any?>) = call { api.manualCloseJob(jobId, body) }
+    suspend fun getJobSplit(jobId: String) = call { api.getJobSplit(jobId) }
     suspend fun decideRosterClaim(id: String, confirm: Boolean, reason: String = "") =
         call { api.decideRosterClaim(id, if (confirm) "confirm" else "reject", if (confirm) emptyMap() else mapOf("reason" to reason)) }
     suspend fun getZelle() = call { api.getZelle() }

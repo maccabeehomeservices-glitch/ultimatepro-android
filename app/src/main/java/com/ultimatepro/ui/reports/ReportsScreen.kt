@@ -1,4 +1,4 @@
-﻿package com.ultimatepro.ui.reports
+package com.ultimatepro.ui.reports
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
@@ -15,18 +15,28 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*; import kotlinx.coroutines.launch
 import javax.inject.Inject
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
 data class ReportRange(val id:String, val from:String, val to:String)
-val REPORT_CHIPS = listOf("this_week" to "This Week","this_month" to "This Month","last_month" to "Last Month","ytd" to "YTD","custom" to "Custom")
-/** Same periods as web Reports.jsx (Monday weeks, calendar months, year to date). */
+// David 2026-12-18 (2): one period chip list everywhere (Reports, Payroll, the roster report and the
+// team pay statement), Uleadz style, weeks Monday to Sunday. Same as web src/lib/reportPeriods.js.
+val REPORT_CHIPS = listOf("today" to "Today","this_week" to "This Week","last_week" to "Last Week","this_month" to "This Month","last_month" to "Last Month","ytd" to "YTD","custom" to "Custom")
+fun reportChipLabel(id:String):String = REPORT_CHIPS.firstOrNull{it.first==id}?.second ?: "Custom"
+/** Dates for a chip: This Week = this Monday to today, Last Week = last Monday to last Sunday,
+ *  This Month = the 1st to today, Last Month = all of last month, YTD = Jan 1 to today. */
 fun reportPeriod(id:String):Pair<String,String>{
     val today=java.time.LocalDate.now()
+    val monday=today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
     return when(id){
-        "this_week"->today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString() to today.toString()
+        "today"->today.toString() to today.toString()
+        "this_week"->monday.toString() to today.toString()
+        "last_week"->monday.minusDays(7).toString() to monday.minusDays(1).toString()
         "last_month"->{ val f=today.withDayOfMonth(1).minusMonths(1); f.toString() to f.withDayOfMonth(f.lengthOfMonth()).toString() }
         "ytd"->today.withDayOfYear(1).toString() to today.toString()
-        else->today.withDayOfMonth(1).toString() to today.toString()
+        else->today.withDayOfMonth(1).toString() to today.toString()   // this_month (custom keeps its own dates)
     }
 }
+data class TechReportRow(val id:String, val name:String, val isRoster:Boolean, val workerType:String?, val jobs:Int, val balance:Double)
+private fun rNum(v:Any?):Double = when(v){ is Number->v.toDouble(); is String->v.toDoubleOrNull()?:0.0; else->0.0 }
 @HiltViewModel
 class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewModel(){
     private val _r=MutableStateFlow<DashboardResponse?>(null); val report=_r.asStateFlow()
@@ -38,9 +48,31 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
     private val _range=MutableStateFlow(ReportRange("this_month", reportPeriod("this_month").first, reportPeriod("this_month").second)); val range=_range.asStateFlow()
     fun setRange(id:String, from:String?=null, to:String?=null){
         val (f,t)= if(id=="custom") (from ?: _range.value.from) to (to ?: _range.value.to) else reportPeriod(id)
-        _range.value=ReportRange(id,f,t); loadSources()
+        _range.value=ReportRange(id,f,t); loadSources(); loadPeriod()
     }
-    init{load();loadSources()}
+    init{load();loadSources();loadPeriod()}
+    // David 2026-12-18 (2): parity with web Reports. Revenue tiles for the period (Total Revenue,
+    // Payments, Cash, Card + Online, from /reports/revenue rows), every technician's own report
+    // (team and roster, the same payroll/summary Payroll > By Tech uses) and the Partners list.
+    private val _revenue=MutableStateFlow<List<Map<String,Any>>?>(null); val revenue=_revenue.asStateFlow()
+    private val _techRows=MutableStateFlow<List<TechReportRow>?>(null); val techRows=_techRows.asStateFlow()
+    private val _partners=MutableStateFlow<List<Pair<String,String>>>(emptyList()); val partners=_partners.asStateFlow()
+    fun loadPeriod(){viewModelScope.launch{
+        val perms=repo.getMyPermissions().ifEmpty{repo.getStoredPermissions()}
+        val f=_range.value.from; val t=_range.value.to
+        _revenue.value= if(com.ultimatepro.domain.model.canDo(perms,"financial_reports")) (repo.getRevenueReport(f,t) as? Result.Success)?.data else null
+        _techRows.value= if(com.ultimatepro.domain.model.canPermission(perms,"accounting_earnings","view")) {
+            @Suppress("UNCHECKED_CAST")
+            ((repo.getPayrollSummary(mapOf("from" to f,"to" to t)) as? Result.Success)?.data?.get("techs") as? List<Map<String,Any?>>)
+                ?.filter{it["is_source"]!=true}?.map{m->TechReportRow(
+                    id=m["id"]?.toString().orEmpty(),
+                    name="${m["first_name"] ?: ""} ${m["last_name"] ?: ""}".trim().ifBlank{"Tech"},
+                    isRoster=m["is_roster"]==true, workerType=m["worker_type"]?.toString(),
+                    jobs=rNum(m["jobs_count"]).toInt(), balance=rNum(m["balance_owed"]))}
+        } else null
+        if(_partners.value.isEmpty()) (repo.getConnections() as? Result.Success)?.data?.let{l->
+            _partners.value=l.filter{it["status"]=="active"}.map{(it["id"]?.toString().orEmpty()) to (it["partner_name"]?.toString() ?: "Partner")}}
+    }}
     fun load(){viewModelScope.launch{_l.value=true;when(val r=repo.getDashboardReport()){is Result.Success->_r.value=r.data;else->{}};_l.value=false}}
     // David's 102 D (item 15): the Job Sources card only with "See source rates" (web hides its Sources tab; the server refuses).
     fun loadSources(){viewModelScope.launch{if(!com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty{repo.getStoredPermissions()},"see_source_rates")){_sources.value=null;return@launch};_sourcesLoading.value=true;when(val r=repo.getSourceReport(_range.value.from, _range.value.to)){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
@@ -59,7 +91,7 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsViewModel= hiltViewModel()){
+fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, onActorReport:(String,String)->Unit={_,_->}, onPartnerReport:(String,String,String)->Unit={_,_,_->}, vm:ReportsViewModel= hiltViewModel()){
     val report by vm.report.collectAsState(); val loading by vm.loading.collectAsState()
     val sources by vm.sources.collectAsState(); val sourcesLoading by vm.sourcesLoading.collectAsState()
     val context=LocalContext.current
@@ -74,15 +106,16 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
     LaunchedEffect(Unit){vm.exportMsg.collect{msg->snackbarState.showSnackbar(msg)}}
     Scaffold(
         snackbarHost={SnackbarHost(snackbarState)},
-        topBar={Column{TopAppBar(title={Text("Reports",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null)}},actions={IconButton(onClick={vm.load();vm.loadSources()}){Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh),null)}});ShineHairline()}}
+        topBar={Column{TopAppBar(title={Text("Reports",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null)}},actions={IconButton(onClick={vm.load();vm.loadSources();vm.loadPeriod()}){Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh),null)}});ShineHairline()}}
     ){padding->
         if(loading){LoadingView();return@Scaffold}
         val r=report
         val range by vm.range.collectAsState()
+        val revenue by vm.revenue.collectAsState(); val techRows by vm.techRows.collectAsState(); val partners by vm.partners.collectAsState()
         var pickFrom by remember{mutableStateOf(false)}; var pickTo by remember{mutableStateOf(false)}
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
             // QA#94: period chips (web Reports); scope Sources + all CSV exports
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            androidx.compose.foundation.lazy.LazyRow(Modifier.testTag("report-chips"),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 items(REPORT_CHIPS.size){i-> val (id,label)=REPORT_CHIPS[i]
                     FilterChip(selected=range.id==id,onClick={vm.setRange(id)},label={Text(label)},
                         colors=FilterChipDefaults.filterChipColors(selectedContainerColor=AppColors.Blue,selectedLabelColor=androidx.compose.ui.graphics.Color.White))
@@ -92,7 +125,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                 AppButton(onClick={pickFrom=true},label=com.ultimatepro.util.formatDateOnly(range.from),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
                 AppButton(onClick={pickTo=true},label=com.ultimatepro.util.formatDateOnly(range.to),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
             }
-            Text("Sources and exports: ${com.ultimatepro.util.formatDateOnly(range.from)} to ${com.ultimatepro.util.formatDateOnly(range.to)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Period: ${com.ultimatepro.util.formatDateOnly(range.from)} to ${com.ultimatepro.util.formatDateOnly(range.to)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(pickFrom||pickTo){
                 val ps=rememberMondayDatePickerState()
                 DatePickerDialog(onDismissRequest={pickFrom=false;pickTo=false},
@@ -118,6 +151,20 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                             Text("Revenue",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                             ExportChoiceButton(onExport={f->vm.exportRevenue(context,f)},iconOnly=true)
                         }
+                        // Web parity: the tiles for the picked period (/reports/revenue rows summed)
+                        val rows=revenue.orEmpty()
+                        val cash=rows.sumOf{rNum(it["cash"])}; val card=rows.sumOf{rNum(it["card"])}; val online=rows.sumOf{rNum(it["online"])}
+                        Spacer(Modifier.height(8.dp))
+                        Column(Modifier.testTag("revenue-tiles"),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            listOf(listOf("Total Revenue" to formatMoney(rows.sumOf{rNum(it["total"])}),"Payments" to "${rows.sumOf{rNum(it["payment_count"])}.toInt()}"),
+                                   listOf("Cash" to formatMoney(cash),"Card + Online" to formatMoney(card+online))).forEach{pair->
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    pair.forEach{(l,v)-> Card(Modifier.weight(1f),shape=RoundedCornerShape(10.dp),colors=CardDefaults.cardColors(containerColor=AppColors.Blue.copy(alpha=0.06f))){
+                                        Column(Modifier.padding(10.dp)){Text(l.uppercase(),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(v,fontWeight=FontWeight.Bold,fontSize=18.sp)}
+                                    }}
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                             listOf("This Month" to formatMoney(rev.this_month),"Last Month" to formatMoney(rev.last_month),"Today" to formatMoney(rev.today)).forEach{(l,v)->
@@ -136,7 +183,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                            listOf("Total" to "${jobs.total}","Completed" to "${jobs.completed}","Cancelled" to "${jobs.cancelled}","Rate" to "${jobs.completion_rate_pct?.let{"%.0f".format(it)}?:"—"}%").forEach{(l,v)->
+                            listOf("Total" to "${jobs.total}","Completed" to "${jobs.completed}","Cancelled" to "${jobs.cancelled}","Rate" to "${jobs.completion_rate_pct?.let{"%.0f".format(it)}?:"-"}%").forEach{(l,v)->
                                 Column(horizontalAlignment=Alignment.CenterHorizontally){Text(v,fontWeight=FontWeight.Bold);Text(l,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                             }
                         }
@@ -171,6 +218,47 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                                 AvatarCircle(t.initials,c,30.dp,10.sp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(t.fullName,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            // David 2026-12-18 (2): "Every technician should have his own report there"
+            techRows?.let{rows->
+                Card(Modifier.fillMaxWidth().testTag("tech-reports"),shape=RoundedCornerShape(14.dp)){
+                    Column(Modifier.padding(16.dp)){
+                        Text("Technician reports",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                        Text("Each person's own statement for these dates",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        if(rows.isEmpty()) Text("No technicians",style=MaterialTheme.typography.bodySmall)
+                        rows.forEach{t->
+                            Row(Modifier.fillMaxWidth().clickable{onActorReport(if(t.isRoster)"roster" else "tech",t.id)}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text(t.name,fontWeight=FontWeight.Medium)
+                                    Text(listOfNotNull(if(t.isRoster)"Roster" else "Team", if(t.workerType=="subcontractor")"1099" else null, "${t.jobs} jobs").joinToString(" · "),
+                                        style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment=Alignment.End){
+                                    Text(formatMoney(t.balance),fontWeight=FontWeight.SemiBold,color=if(t.balance>0)AppColors.Green else AppColors.Slate)
+                                    Text("balance",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.Default.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+            // Web parity: Partners (each partner's settlement, with its export and send, on the partner report screen)
+            if(partners.isNotEmpty()){
+                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){
+                    Column(Modifier.padding(16.dp)){
+                        Text("Partners",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                        partners.forEach{(pid,pname)->
+                            Row(Modifier.fillMaxWidth().clickable{onPartnerReport(pid,range.from,range.to)}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text(pname,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+                                Text("View report",style=MaterialTheme.typography.labelMedium,color=AppColors.Blue)
+                                Icon(Icons.Default.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

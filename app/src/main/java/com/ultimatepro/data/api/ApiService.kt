@@ -223,6 +223,21 @@ interface ApiService {
     @POST("roster-pay/link/{rosterId}/new")
     suspend fun newRosterPayLink(@Path("rosterId") rosterId: String): Response<Map<String, Any?>>
 
+    // David 2026-12-18 (2): 1099 team members get the same link (W-2 do not: 400 with a plain message).
+    @GET("roster-pay/team-link/{userId}")
+    suspend fun getTeamPayLink(@Path("userId") userId: String): Response<Map<String, Any?>>
+
+    @POST("roster-pay/team-link/{userId}/new")
+    suspend fun newTeamPayLink(@Path("userId") userId: String): Response<Map<String, Any?>>
+
+    // David 2026-12-18 (2): the office closes a job by hand (amount, who collected, method, parts, fees).
+    @POST("jobs/{id}/manual-close")
+    suspend fun manualCloseJob(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    // David 2026-12-18 (2): the posted profit split of a closed job ({ posted:false } or the lines).
+    @GET("jobs/{id}/split")
+    suspend fun getJobSplit(@Path("id") id: String): Response<Map<String, Any?>>
+
     @POST("roster-pay/claims/{id}/{action}")
     suspend fun decideRosterClaim(@Path("id") id: String, @Path("action") action: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
