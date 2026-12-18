@@ -873,7 +873,9 @@ private fun SmsBubble(msg: SmsMessage) {
                 )
             }
             Text(
-                text  = com.ultimatepro.util.formatLocalInstant(msg.createdAt, "MMM d, h:mm a"),
+                // David 2026-12-17: a text that could not be sent is saved and marked here.
+                text  = com.ultimatepro.util.formatLocalInstant(msg.createdAt, "MMM d, h:mm a") +
+                    (if (isOutbound && msg.status in listOf("failed", "undelivered")) " · Not sent" else ""),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
