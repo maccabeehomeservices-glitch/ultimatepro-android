@@ -131,6 +131,7 @@ class PaymentMethodsViewModel @Inject constructor(private val repo: CrmRepositor
         _acctBusy.value = false
     }
     fun clearMsg() { _msg.value = null }
+    fun say(m: String) { _msg.value = m }
 }
 
 const val NO_CARD_TEXT = "Card payments are not set up for your company. An admin can add your ScanPay account in Settings, Payment Methods."
@@ -218,6 +219,8 @@ fun PaymentMethodsScreen(onBack: () -> Unit, vm: PaymentMethodsViewModel = hiltV
                     }
                 }
             }
+            // David 2026-12-18: Zelle for the roster tech report link.
+            ZelleSetupCard(canEdit = canEdit, onMessage = { m -> vm.say(m) })
             Text("Only the methods switched on show when someone takes a payment. A card fee comes off the job before the tech split.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!loaded) CircularProgressIndicator()

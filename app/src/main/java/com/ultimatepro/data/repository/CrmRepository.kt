@@ -560,6 +560,19 @@ class CrmRepository @Inject constructor(
         call { api.sendSourceNotice(jobId, mapOf("event" to event, "text" to text, "via" to via)) }
     suspend fun closingAction(jobId: String, action: String, body: Map<String, Any?> = emptyMap()) = call { api.closingAction(jobId, action, body) }
     suspend fun setJobPaid(jobId: String, paid: Boolean) = call { api.setJobPaid(jobId, mapOf("paid" to paid)) }
+    // David 2026-12-18: roster tech report link + Zelle claims; the company's Zelle details.
+    suspend fun getRosterPayLink(rosterId: String) = call { api.getRosterPayLink(rosterId) }
+    suspend fun newRosterPayLink(rosterId: String) = call { api.newRosterPayLink(rosterId) }
+    suspend fun decideRosterClaim(id: String, confirm: Boolean, reason: String = "") =
+        call { api.decideRosterClaim(id, if (confirm) "confirm" else "reject", if (confirm) emptyMap() else mapOf("reason" to reason)) }
+    suspend fun getZelle() = call { api.getZelle() }
+    suspend fun saveZelle(name: String, handle: String) = call { api.saveZelle(mapOf("name" to name, "handle" to handle)) }
+    suspend fun deleteZelleQr() = call { api.deleteZelleQr() }
+    suspend fun uploadZelleQr(file: java.io.File): Result<Map<String, Any?>> = try {
+        val part = MultipartBody.Part.createFormData("qr", file.name, file.readBytes().toRequestBody("image/*".toMediaTypeOrNull()))
+        val r = api.uploadZelleQr(part)
+        if (r.isSuccessful) Result.Success(r.body() ?: emptyMap()) else Result.Error("Upload failed: ${r.code()}")
+    } catch (e: Exception) { Result.Error(e.message ?: "Upload failed") }
     suspend fun getUnpaid()                              = call { api.getUnpaid() }
     suspend fun patchEstimateNotes(id: String, notes: String) = call { api.patchEstimateNotes(id, mapOf("notes" to notes)) } is Result.Success
     suspend fun patchInvoiceNotes(id: String, notes: String)  = call { api.patchInvoiceNotes(id, mapOf("notes" to notes)) } is Result.Success

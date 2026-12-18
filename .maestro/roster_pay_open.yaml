@@ -1,0 +1,15 @@
+# Opens the CTEST-ZelleRoster pay statement from More > Payroll & Reports > By Tech.
+appId: com.ultimatepro.staging
+---
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Payroll & Reports"
+- tapOn: "Payroll & Reports"
+- tapOn: "By Tech"
+- scrollUntilVisible:
+    element: "CTEST-ZelleRoster.*"
+    timeout: 30000
+- tapOn: "CTEST-ZelleRoster .Roster."
+- extendedWaitUntil:
+    visible: "Report link"
+    timeout: 20000

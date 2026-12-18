@@ -1,0 +1,69 @@
+# Roster tech report link + "I paid with Zelle" (David 2026-12-18), the office side, as the demo
+# owner. Staging only. Needs the fixture; the flow files the tech's claims itself (roster_pay_claim.js):
+#   cd backend && node scripts/qa/roster-pay-fixture.js seed <state.json>
+#   maestro test -e RR_TOKEN=<token from state.json> roster_pay_office.yaml
+#   cd backend && node scripts/qa/roster-pay-fixture.js clean <state.json>
+appId: com.ultimatepro.staging
+---
+- runScript:
+    file: roster_pay_claim.js
+    env:
+      RR_TOKEN: ${RR_TOKEN}
+- runFlow: login.yaml
+- runFlow:
+    file: roster_pay_open.yaml
+- assertVisible: "Zelle payment pending: .90.00"
+- assertVisible: "Pending .Zelle."
+- tapOn: "Report link"
+- extendedWaitUntil:
+    visible: ".*/rr/[a-f0-9]{64}"
+    timeout: 15000
+- assertVisible: "Copy link"
+- assertVisible: "Share"
+- tapOn: "Copy link"
+- back
+# Reject: the jobs go back to unpaid.
+- tapOn: "Reject"
+- assertVisible: "Reject this Zelle payment."
+- tapOn: "Reason.*"
+- inputText: "TEST not in the bank"
+- hideKeyboard
+- tapOn:
+    text: "Reject"
+    below: "The jobs go back to unpaid.*"
+- extendedWaitUntil:
+    notVisible: "Zelle payment pending.*"
+    timeout: 15000
+- assertNotVisible: "Pending .Zelle."
+# The tech sends it again; Confirm marks the jobs paid.
+- runScript:
+    file: roster_pay_claim.js
+    env:
+      RR_TOKEN: ${RR_TOKEN}
+- back
+- tapOn: "By Tech"
+- scrollUntilVisible:
+    element: "CTEST-ZelleRoster.*"
+    timeout: 30000
+- tapOn: "CTEST-ZelleRoster .Roster."
+- extendedWaitUntil:
+    visible: "Zelle payment pending: .90.00"
+    timeout: 20000
+- tapOn: "Confirm"
+- extendedWaitUntil:
+    notVisible: "Zelle payment pending.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "✓ Paid"
+- assertNotVisible: "Pending .Zelle."
+# Payment Methods (on More): the Zelle details the tech sees.
+- stopApp
+- launchApp
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Payment Methods"
+- tapOn: "Payment Methods"
+- scrollUntilVisible:
+    element: "Zelle .roster tech report link."
+    centerElement: true
+- assertVisible: "pay@demo.local"

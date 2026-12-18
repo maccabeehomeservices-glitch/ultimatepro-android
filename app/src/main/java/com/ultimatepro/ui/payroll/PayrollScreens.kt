@@ -1117,6 +1117,17 @@ fun ActorReportScreen(
                 }
             }
 
+            // ── (roster only) David 2026-12-18: the tech's own report link + his Zelle claims ──
+            if (actorType == "roster") item {
+                @Suppress("UNCHECKED_CAST")
+                val claims = (report["payment_claims"] as? List<Map<String, Any?>>) ?: emptyList()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RosterLinkButton(rosterId = id, name = actorName, onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
+                    PendingZelleCards(claims = claims, canDecide = state.canPayOut, onChanged = reload,
+                        onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
+                }
+            }
+
             // ── (source only) David's 102: who owes whom, this period and all time (not settled).
             //    + = we owe the source, - = the source owes us. Same as web SourceReport. ──
             if (isSource) item {
@@ -1360,7 +1371,9 @@ private fun TechBalanceRow(j: Map<String, Any?>, onTogglePaid: ((Boolean) -> Uni
             val paidLabel = if (paid) { if (numD(j["net_payout"]) != numD(j["paid_amount"] ?: j["net_payout"])) "Paid, more owed" else "✓ Paid" } else "Unpaid"
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Paid", Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (onTogglePaid != null) AppButton(onClick = { onTogglePaid(!paid) }, label = paidLabel, labelColor = if (paid) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant)
+                // David 2026-12-18: Zelle sent from the tech's link; confirm or reject it in the Zelle card above.
+                if (j["pending_payment"] == true) StatusBadge("Pending (Zelle)", AppColors.Orange, small = true)
+                else if (onTogglePaid != null) AppButton(onClick = { onTogglePaid(!paid) }, label = paidLabel, labelColor = if (paid) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant)
                 else Text(if (paid) "Paid" else "Unpaid", style = MaterialTheme.typography.bodySmall)
             }
         }

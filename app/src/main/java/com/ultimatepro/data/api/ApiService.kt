@@ -216,6 +216,29 @@ interface ApiService {
     @POST("payroll/earnings/job/{jobId}/paid")
     suspend fun setJobPaid(@Path("jobId") jobId: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
+    // David 2026-12-18: roster tech report link + "I paid with Zelle" claims (backend routes/roster-pay.js).
+    @GET("roster-pay/link/{rosterId}")
+    suspend fun getRosterPayLink(@Path("rosterId") rosterId: String): Response<Map<String, Any?>>
+
+    @POST("roster-pay/link/{rosterId}/new")
+    suspend fun newRosterPayLink(@Path("rosterId") rosterId: String): Response<Map<String, Any?>>
+
+    @POST("roster-pay/claims/{id}/{action}")
+    suspend fun decideRosterClaim(@Path("id") id: String, @Path("action") action: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @GET("company/zelle")
+    suspend fun getZelle(): Response<Map<String, Any?>>
+
+    @PUT("company/zelle")
+    suspend fun saveZelle(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+
+    @Multipart
+    @POST("company/zelle/qr")
+    suspend fun uploadZelleQr(@Part qr: MultipartBody.Part): Response<Map<String, Any?>>
+
+    @DELETE("company/zelle/qr")
+    suspend fun deleteZelleQr(): Response<Map<String, Any?>>
+
     @GET("payroll/unpaid")
     suspend fun getUnpaid(): Response<List<Map<String, Any?>>>
 
