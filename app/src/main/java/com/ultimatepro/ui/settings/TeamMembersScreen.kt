@@ -424,6 +424,7 @@ fun TeamMembersScreen(
             isNew   = false,
             isOwner = user.role == "owner",
             payUserId = if (s.canPay) user.id else null,
+            reminderChannels = user.reminder_channels,
             schema  = s.permSchema,
             labels  = labels,
             onDismiss = { editTarget = null },
@@ -589,6 +590,7 @@ private fun TeamMemberFormDialog(
     newRoleMode: Boolean = false,
     isOwner: Boolean = false,
     payUserId: String? = null,
+    reminderChannels: Map<String, Any?>? = null,
     schema: PermSchema? = null,
     labels: Map<String, String> = FALLBACK_ROLE_LABELS,
     onDismiss: () -> Unit,
@@ -712,6 +714,15 @@ private fun TeamMemberFormDialog(
                     if (isNew) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         field(form.commissionPct, "Commission %", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(commissionPct = it) }
                         field(form.hourlyRate, "Hourly rate $", KeyboardType.Decimal, Modifier.weight(1f)) { form = form.copy(hourlyRate = it) }
+                    }
+                    if (!isNew && reminderChannels != null) {
+                        val on = listOf("push" to "Push", "email" to "Email", "text" to "Text").filter { reminderChannels[it.first] == true }.joinToString(", ") { it.second }
+                        Column {
+                            Text("Job reminders: ${on.ifEmpty { "Off" }}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Each person picks these in their own Notifications settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     Text("Map color", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

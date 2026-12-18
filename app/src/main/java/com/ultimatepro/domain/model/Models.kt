@@ -133,6 +133,7 @@ data class User(
     val permission_toggles: @RawValue Map<String, Any?>? = null,   // switch overrides (sections stay in permissions)
     val custom_role_id: String? = null,       // permissions build: saved role (e.g. Senior tech)
     val custom_role_name: String? = null,
+    val reminder_channels: @RawValue Map<String, Any?>? = null,  // read-only: job reminder channels the person chose
     val invite_pending: Boolean = false,      // login invite emailed, password not set yet
     val last_login: String? = null,
     val created_at: String? = null
@@ -1104,7 +1105,8 @@ data class TextingRegistration(
     val editable:    Boolean? = null,
     val message:     String? = null,
     val missing:     List<String>? = null,
-    val options:     TextingRegOptions? = null
+    val options:     TextingRegOptions? = null,
+    val available:   Boolean = false   // on hold until UltimatePro's Twilio ISV approval (server switch)
 )
 data class TextingRegOptions(
     val business_types: List<String> = emptyList(),
@@ -1283,6 +1285,7 @@ data class BookingSettings(
     val reminderEnabled:        Boolean           = true,
     val reminderHoursBefore:    Int               = 24,
     val reminderMethod:         String            = "email",
+    val techReminderMinutes:    Int               = 0,
     val followupEnabled:        Boolean           = false,
     val followupDaysAfter:      Int               = 3,
     val followupRepeatEvery:    Int               = 7,

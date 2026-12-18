@@ -779,6 +779,7 @@ class CrmRepository @Inject constructor(
         reminderEnabled: Boolean? = null,
         reminderHoursBefore: Int? = null,
         reminderMethod: String? = null,
+        techReminderMinutes: Int? = null,
         followupEnabled: Boolean? = null,
         followupDaysAfter: Int? = null,
         followupRepeatEvery: Int? = null,
@@ -804,6 +805,7 @@ class CrmRepository @Inject constructor(
             reminderEnabled?.let { put("reminder_enabled", it) }
             reminderHoursBefore?.let { put("reminder_hours_before", it) }
             reminderMethod?.let { put("reminder_method", it) }
+            techReminderMinutes?.let { put("tech_reminder_minutes", it) }
             followupEnabled?.let { put("followup_enabled", it) }
             followupDaysAfter?.let { put("followup_days_after", it) }
             followupRepeatEvery?.let { put("followup_repeat_every", it) }
@@ -854,6 +856,7 @@ class CrmRepository @Inject constructor(
             reminderEnabled      = m["reminder_enabled"] as? Boolean ?: true,
             reminderHoursBefore  = m["reminder_hours_before"].asInt() ?: 24,
             reminderMethod       = m["reminder_method"] as? String ?: "email",
+            techReminderMinutes  = m["tech_reminder_minutes"].asInt() ?: 0,
             followupEnabled      = m["followup_enabled"] as? Boolean ?: false,
             followupDaysAfter    = m["followup_days_after"].asInt() ?: 3,
             followupRepeatEvery  = m["followup_repeat_every"].asInt() ?: 7,

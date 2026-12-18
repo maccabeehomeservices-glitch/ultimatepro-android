@@ -58,6 +58,7 @@ internal fun regOptionLabel(v: String): String =
 
 data class TextingRegState(
     val loading: Boolean = true,
+    val available: Boolean = false,
     val canEdit: Boolean = false,
     val status: String = "draft",
     val statusText: String = "Not sent yet",
@@ -84,7 +85,7 @@ class TextingRegistrationViewModel @Inject constructor(private val repo: CrmRepo
                 is Result.Success -> {
                     val d = r.data
                     _s.update { it.copy(
-                        loading = false, canEdit = canEdit, status = d.status,
+                        loading = false, available = d.available, canEdit = canEdit, status = d.status,
                         statusText = d.status_text ?: d.status, editable = d.editable ?: true,
                         lastError = d.last_error,
                         fields = d.details.mapValues { (_, v) -> v ?: "" },
@@ -120,7 +121,7 @@ class TextingRegistrationViewModel @Inject constructor(private val repo: CrmRepo
 @Composable
 fun TextingRegistrationSection(vm: TextingRegistrationViewModel = hiltViewModel()) {
     val s by vm.state.collectAsState()
-    if (s.loading) return
+    if (s.loading || !s.available) return   // on hold until UltimatePro's Twilio ISV approval
 
     Column(Modifier.fillMaxWidth().testTag("texting_registration"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("TEXTING REGISTRATION", style = MaterialTheme.typography.labelSmall, color = AppColors.Blue, fontWeight = FontWeight.Bold)
