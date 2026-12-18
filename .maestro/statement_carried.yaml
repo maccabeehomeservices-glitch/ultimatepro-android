@@ -25,3 +25,6 @@ appId: com.ultimatepro.staging
 - scrollUntilVisible:
     element: "Carried to the next pay"
 - assertVisible: "Company owes the tech .30.00"
+- scrollUntilVisible:
+    element: "Still open: company owes the tech .30.00"
+    timeout: 20000

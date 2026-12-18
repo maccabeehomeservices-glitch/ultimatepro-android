@@ -1219,9 +1219,14 @@ fun ActorReportScreen(
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("REPORT BALANCE", fontWeight = FontWeight.Bold)
-                                Text(balanceDirection(reportBalance),
+                                Text("These dates, paid and unpaid jobs",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // "Who owes whom" = what is still open: unpaid jobs + changes after paid (server open_balance).
+                                val openBal = numD((report["open_balance"] as? Map<String, Any?>)?.get("total"))
+                                Text("Still open: " + balanceDirection(openBal).replaceFirstChar { it.lowercase() },
+                                    style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                                    color = if (openBal > 0.004) AppColors.Orange else if (openBal < -0.004) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("balance-direction"))
                             }
                             Text(fmtSignedMoney(reportBalance), fontWeight = FontWeight.Bold, fontSize = 22.sp,

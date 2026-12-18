@@ -36,4 +36,4 @@ appId: com.ultimatepro.staging
 - scrollUntilVisible:
     element: "REPORT BALANCE"
     timeout: 30000
-- assertVisible: "Tech owes the company .120.00"
+- assertVisible: "Still open: tech owes the company .120.00"
