@@ -17,3 +17,15 @@ appId: com.ultimatepro.staging
     timeout: 20000
 - tapOn: "By Tech"
 - assertVisible: "Tap an actor.*"
+# Open a statement and come back: the chip and the dates still say Last Week (Mark range paid uses them).
+- scrollUntilVisible:
+    element: "Tina Tech .Roster."
+    timeout: 30000
+- tapOn: "Tina Tech .Roster."
+- extendedWaitUntil:
+    visible: "Pay Statement.*"
+    timeout: 20000
+- back
+- extendedWaitUntil:
+    visible: "${LW_FROM} to ${LW_TO}"
+    timeout: 20000

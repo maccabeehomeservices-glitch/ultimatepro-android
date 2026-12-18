@@ -1,0 +1,22 @@
+# More > My Network > a partner > Partner Reports still opens (its route gained optional dates).
+# Read only: never taps Send Report. Staging, demo owner.
+#   maestro test -e PARTNER="TEST Partner Co .p87." network_partner_report.yaml
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "My Network"
+- tapOn: "My Network"
+- scrollUntilVisible:
+    element: "${PARTNER}"
+    timeout: 20000
+- tapOn: "${PARTNER}"
+- scrollUntilVisible:
+    element: "Partner Reports"
+    timeout: 20000
+- tapOn: "Partner Reports"
+- extendedWaitUntil:
+    visible: "Report: .*"
+    timeout: 20000
+- assertVisible: "Send Report"

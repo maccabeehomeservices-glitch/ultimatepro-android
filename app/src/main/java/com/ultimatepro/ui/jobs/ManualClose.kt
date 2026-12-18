@@ -143,6 +143,8 @@ fun ManualCloseDialog(
             }
         },
         confirmButton = {
+            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+            Box(Modifier.semantics { testTagsAsResourceId = true }) {
             AppButton(onClick = {
                 error = null
                 val body = buildMap<String, Any?> {
@@ -156,6 +158,7 @@ fun ManualCloseDialog(
                 vm.save(jobId, body) { ok, msg -> if (ok) onClosed(msg) else error = msg }
             }, label = "Save and complete", enabled = canSave, loading = busy, labelColor = AppColors.Green,
                 modifier = Modifier.testTag("manual-close-save"))
+            }
         },
         dismissButton = { AppButton(onClick = onDismiss, label = "Cancel", enabled = !busy) },
     )

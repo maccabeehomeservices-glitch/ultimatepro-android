@@ -29,7 +29,19 @@ appId: com.ultimatepro.staging
 - inputText: "200"
 - hideKeyboard
 - tapOn: "Tech"
-- tapOn: "Save and complete"
+- tapOn: "Add part"
+- tapOn: "Part name"
+- inputText: "CTEST spring"
+- tapOn: "Cost"
+- inputText: "25"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Fees .optional."
+- tapOn: "Fees .optional."
+- inputText: "5"
+- hideKeyboard
+- tapOn:
+    id: "manual-close-save"
 - extendedWaitUntil:
     notVisible: "Close job by hand"
     timeout: 30000
@@ -54,6 +66,9 @@ appId: com.ultimatepro.staging
     timeout: 15000
 - assertVisible: "Tech: ${TECH}.*"
 - assertVisible: "Collected"
+- assertVisible: "- Parts"
+- assertVisible: ".25.00"
+- assertVisible: ".5.00"
 - assertVisible: "Tech share: Not paid yet"
 - assertNotVisible:
     id: "manual-close-btn"

@@ -1,0 +1,27 @@
+# Reports > Partners (David 2026-12-18 batch 2, web parity): opens the partner settlement for the
+# Reports period. Read only: never taps Send Report. Staging, demo owner.
+#   maestro test -e PARTNER="TEST Partner Co .p87." reports_partners.yaml
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Reports"
+- tapOn: "^Reports$"
+- extendedWaitUntil:
+    visible: "Last Month"
+    timeout: 20000
+- tapOn: "Last Month"
+- scrollUntilVisible:
+    element: "Partners"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "${PARTNER}"
+    timeout: 20000
+- tapOn: "${PARTNER}"
+- extendedWaitUntil:
+    visible: "Report: .*"
+    timeout: 20000
+- assertVisible: "Send Report"
+- back
+- assertVisible: "Partners"

@@ -455,9 +455,11 @@ fun PayrollScreen(
     val perms by authVm.permissions.collectAsState()
     val role by authVm.role.collectAsState()
     var tab       by remember { mutableIntStateOf(0) }
-    var period    by remember { mutableStateOf("this_month") }   // P2.20: match VM + web month-to-date default
-    var customFrom by remember { mutableStateOf("") }
-    var customTo   by remember { mutableStateOf("") }
+    // Start from the view model (it outlives this screen while a statement is open), so the chip,
+    // the dates on screen and "Mark range paid" always agree. Month to date by default (P2.20).
+    var period    by remember { mutableStateOf(vm.state.value.period) }
+    var customFrom by remember { mutableStateOf(vm.state.value.customFrom) }
+    var customTo   by remember { mutableStateOf(vm.state.value.customTo) }
     var pickWhich  by remember { mutableStateOf<String?>(null) }
     var showMarkPaid by remember { mutableStateOf(false) }
     val snack     = remember { SnackbarHostState() }
@@ -539,7 +541,7 @@ fun PayrollScreen(
         AlertDialog(
             onDismissRequest = { showMarkPaid = false },
             title = { Text("Mark range paid?", fontWeight = FontWeight.Bold) },
-            text = { Text("Mark all earnings in ${periodLabel(period)} as paid? This records that the team was paid for this range and lowers balance owed. Earnings can still recompute if a payment or refund lands later.") },
+            text = { Text("Mark all earnings in ${periodLabel(period)} (${state.rangeFrom} to ${state.rangeTo}) as paid? This records that the team was paid for this range and lowers balance owed. Earnings can still recompute if a payment or refund lands later.") },
             confirmButton = {
                 AppButton(onClick = { showMarkPaid = false; vm.markRangePaid() }, label = "Mark Paid", labelColor = AppColors.Green)
             },
