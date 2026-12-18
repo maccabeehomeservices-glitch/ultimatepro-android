@@ -44,10 +44,18 @@ class ReportsViewModel @Inject constructor(private val repo:CrmRepository):ViewM
     fun load(){viewModelScope.launch{_l.value=true;when(val r=repo.getDashboardReport()){is Result.Success->_r.value=r.data;else->{}};_l.value=false}}
     // David's 102 D (item 15): the Job Sources card only with "See source rates" (web hides its Sources tab; the server refuses).
     fun loadSources(){viewModelScope.launch{if(!com.ultimatepro.domain.model.canDo(repo.getMyPermissions().ifEmpty{repo.getStoredPermissions()},"see_source_rates")){_sources.value=null;return@launch};_sourcesLoading.value=true;when(val r=repo.getSourceReport(_range.value.from, _range.value.to)){is Result.Success->_sources.value=r.data;else->{}};_sourcesLoading.value=false}}
-    fun exportRevenue(context:Context){viewModelScope.launch{when(val r=repo.exportRevenueCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"revenue-report.csv");_exportMsg.emit("Revenue report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
-    fun exportJobs(context:Context){viewModelScope.launch{when(val r=repo.exportJobsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"jobs-report.csv");_exportMsg.emit("Jobs report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
-    fun exportEarnings(context:Context){viewModelScope.launch{when(val r=repo.exportEarningsCsv(_range.value.from, _range.value.to)){is Result.Success->{saveCsv(context,r.data.bytes(),"earnings-report.csv");_exportMsg.emit("Earnings report saved to Downloads")};is Result.Error->_exportMsg.emit("Export failed: ${r.message}")}}}
-    private fun saveCsv(context:Context,bytes:ByteArray,filename:String){val values=ContentValues().apply{put(MediaStore.Downloads.DISPLAY_NAME,filename);put(MediaStore.Downloads.MIME_TYPE,"text/csv");put(MediaStore.Downloads.IS_PENDING,1)};val uri=context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);uri?.let{context.contentResolver.openOutputStream(it)?.use{out->out.write(bytes)};values.clear();values.put(MediaStore.Downloads.IS_PENDING,0);context.contentResolver.update(it,values,null,null)}}
+    // Every export: format "pdf" or "csv" (ExportChoiceButton), saved to Downloads with the right extension.
+    fun exportRevenue(context:Context, format:String="csv")=runExport(context,"revenue-report",format){repo.exportRevenueCsv(_range.value.from,_range.value.to,format)}
+    fun exportJobs(context:Context, format:String="csv")=runExport(context,"jobs-report",format){repo.exportJobsCsv(_range.value.from,_range.value.to,format)}
+    fun exportEarnings(context:Context, format:String="csv")=runExport(context,"earnings-report",format){repo.exportEarningsCsv(_range.value.from,_range.value.to,format)}
+    fun exportSources(context:Context, format:String="csv")=runExport(context,"sources-report",format){repo.exportSourcesReport(_range.value.from,_range.value.to,format)}
+    private fun runExport(context:Context, base:String, format:String, fetch:suspend()->Result<okhttp3.ResponseBody>){viewModelScope.launch{
+        when(val r=fetch()){
+            is Result.Success->{val f=saveExportToDownloads(context,r.data.bytes(),"$base-${_range.value.from}-to-${_range.value.to}",format);_exportMsg.emit(if(f!=null)"$f saved to Downloads" else "Could not save the file")}
+            is Result.Error->_exportMsg.emit("Export failed: ${r.message}")
+            else->{}
+        }
+    }}
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +63,10 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
     val report by vm.report.collectAsState(); val loading by vm.loading.collectAsState()
     val sources by vm.sources.collectAsState(); val sourcesLoading by vm.sourcesLoading.collectAsState()
     val context=LocalContext.current
+    // Revenue (card + its export, /reports/revenue*) needs the "financial_reports" switch; the server 403s without it.
+    val repAuthVm:com.ultimatepro.ui.auth.AuthViewModel=hiltViewModel()
+    val repPerms by repAuthVm.permissions.collectAsState()
+    val canRevenue=com.ultimatepro.domain.model.canDo(repPerms,"financial_reports")
     val snackbarState=remember{SnackbarHostState()}
     LaunchedEffect(Unit){vm.exportMsg.collect{msg->snackbarState.showSnackbar(msg)}}
     Scaffold(
@@ -77,7 +89,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                 AppButton(onClick={pickFrom=true},label=com.ultimatepro.util.formatDateOnly(range.from),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
                 AppButton(onClick={pickTo=true},label=com.ultimatepro.util.formatDateOnly(range.to),modifier=Modifier.weight(1f),leadingIcon=Icons.Default.CalendarToday)
             }
-            Text("Sources and CSV exports: ${com.ultimatepro.util.formatDateOnly(range.from)} to ${com.ultimatepro.util.formatDateOnly(range.to)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Sources and exports: ${com.ultimatepro.util.formatDateOnly(range.from)} to ${com.ultimatepro.util.formatDateOnly(range.to)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(pickFrom||pickTo){
                 val ps=rememberMondayDatePickerState()
                 DatePickerDialog(onDismissRequest={pickFrom=false;pickTo=false},
@@ -96,12 +108,12 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                     Icon(Icons.Default.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            r?.revenue?.let{rev->
+            if(canRevenue) r?.revenue?.let{rev->
                 Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){
                     Column(Modifier.padding(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Revenue",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                            IconButton(onClick={vm.exportRevenue(context)},modifier=Modifier.size(32.dp)){Icon(Icons.Default.Download,"Export CSV",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+                            ExportChoiceButton(onExport={f->vm.exportRevenue(context,f)},iconOnly=true)
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -117,7 +129,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                     Column(Modifier.padding(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Jobs",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                            IconButton(onClick={vm.exportJobs(context)},modifier=Modifier.size(32.dp)){Icon(Icons.Default.Download,"Export CSV",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+                            ExportChoiceButton(onExport={f->vm.exportJobs(context,f)},iconOnly=true)
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -146,7 +158,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                     Column(Modifier.padding(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Top Technicians",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                            IconButton(onClick={vm.exportEarnings(context)},modifier=Modifier.size(32.dp)){Icon(Icons.Default.Download,"Export CSV",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+                            ExportChoiceButton(onExport={f->vm.exportEarnings(context,f)},iconOnly=true)
                         }
                         Spacer(Modifier.height(8.dp))
                         r.top_techs?.forEachIndexed{i,t->
@@ -168,7 +180,10 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
             } else if (src != null && (src.network.isNotEmpty() || src.externalContacts.isNotEmpty() || src.ownCompany.isNotEmpty())) {
                 Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){
                     Column(Modifier.padding(16.dp)){
-                        Text("Job Sources",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("Job Sources",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                            ExportChoiceButton(onExport={f->vm.exportSources(context,f)},iconOnly=true)
+                        }
                         Spacer(Modifier.height(8.dp))
                         if(src.network.isNotEmpty()){
                             Text("Network Partners",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,color=AppColors.Green)

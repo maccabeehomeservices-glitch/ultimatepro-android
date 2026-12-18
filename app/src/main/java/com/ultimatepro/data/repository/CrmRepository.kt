@@ -670,7 +670,8 @@ class CrmRepository @Inject constructor(
     suspend fun getPermissionSchema()                                            = call { api.getPermissionSchema() }
     suspend fun getJobReport(params: Map<String, String>)                        = call { api.getJobReport(params) }
     // P2.27 (Bundle 4): new per-actor reports (reference columns, same as web + report PDFs).
-    suspend fun exportActorReport(actorType: String, id: String, params: Map<String, String>) = call { api.exportActorReport(actorType, id, params) }
+    suspend fun exportActorReport(actorType: String, id: String, params: Map<String, String>) =
+        if (actorType == "self") call { api.exportSelfReport(params) } else call { api.exportActorReport(actorType, id, params) }
     suspend fun sendActorReport(actorType: String, id: String, body: Map<String, Any?>) = call { api.sendActorReport(actorType, id, body) }
     suspend fun settleSource(id: String, body: Map<String, Any?>) = call { api.settleSource(id, body) }
     suspend fun getBalances(params: Map<String, String>) = call { api.getBalances(params) }
@@ -1383,10 +1384,12 @@ class CrmRepository @Inject constructor(
         call { api.executeImport(request) }
 
     // ── Report CSV Export ─────────────────────────────────────────────────────
-    suspend fun exportTimesheetCsv(start: String, end: String, userId: String? = null) = call { api.exportTimesheetCsv(start, end, userId) }
-    suspend fun exportRevenueCsv(from: String? = null, to: String? = null) = call { api.exportRevenueCsv(from, to) }
-    suspend fun exportJobsCsv(from: String? = null, to: String? = null)    = call { api.exportJobsCsv(from, to) }
-    suspend fun exportEarningsCsv(from: String? = null, to: String? = null) = call { api.exportEarningsCsv(from, to) }
+    // format = "pdf" | "csv" (every export offers both, same as web).
+    suspend fun exportTimesheetCsv(start: String, end: String, userId: String? = null, format: String = "csv") = call { api.exportTimesheetCsv(start, end, userId, format) }
+    suspend fun exportRevenueCsv(from: String? = null, to: String? = null, format: String = "csv") = call { api.exportRevenueCsv(from, to, format) }
+    suspend fun exportJobsCsv(from: String? = null, to: String? = null, format: String = "csv")    = call { api.exportJobsCsv(from, to, format) }
+    suspend fun exportEarningsCsv(from: String? = null, to: String? = null, format: String = "csv") = call { api.exportEarningsCsv(from, to, null, format) }
+    suspend fun exportSourcesReport(from: String? = null, to: String? = null, format: String = "csv") = call { api.exportSourcesReport(from, to, format) }
 
     // ── QuickBooks Online ─────────────────────────────────────────────────────
     suspend fun getQboStatus()      = call { api.getQboStatus() }

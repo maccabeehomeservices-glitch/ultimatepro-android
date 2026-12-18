@@ -954,6 +954,10 @@ private fun humanizeScheduled(iso: String?): String {
 @Composable
 fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
+    // "Can create new jobs" switch: no New Job entry without it (the server refuses it too).
+    val authVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val listPerms by authVm.permissions.collectAsState()
+    val canCreateJob = com.ultimatepro.domain.model.canDo(listPerms, "create_jobs")
     var search       by remember { mutableStateOf("") }
     var dateRange    by remember { mutableStateOf("today") }
     var customFrom   by remember { mutableStateOf<String?>(null) }
@@ -1021,7 +1025,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
             Column {
                 TopAppBar(
                     title   = { Text("Jobs", fontWeight = FontWeight.Bold) },
-                    actions = { IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, null) } }
+                    actions = { if (canCreateJob) IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, null) } }
                 )
 
                 // Date chip row + filter dropdown trigger
@@ -1087,7 +1091,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
             }
         },
         floatingActionButton = {
-            AppButton(onClick = onNewJob, label = "New Job", leadingIcon = Icons.Default.Add)
+            if (canCreateJob) AppButton(onClick = onNewJob, label = "New Job", leadingIcon = Icons.Default.Add)
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pullState.nestedScrollConnection)) {
@@ -1149,6 +1153,7 @@ fun JobListScreen(onJob: (String) -> Unit, onNewJob: () -> Unit, vm: JobViewMode
             initialTechIds   = selectedTechIds,
             initialTypes     = selectedTypes,
             initialPartnerView = partnerView,
+            showTechs        = com.ultimatepro.domain.model.seesAllJobs(listPerms),
             onApply = { ss, st, ty, pv ->
                 selectedStatuses = ss; selectedTechIds = st; selectedTypes = ty; partnerView = pv
                 showFilterDialog = false
@@ -1362,6 +1367,7 @@ private fun StatusTechFilterDialog(
     initialTechIds: Set<String>,
     initialTypes: Set<String>,
     initialPartnerView: Boolean,
+    showTechs: Boolean = true,   // own-jobs people: no company-wide technician filter
     onApply: (Set<String>, Set<String>, Set<String>, Boolean) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit
@@ -1410,6 +1416,7 @@ private fun StatusTechFilterDialog(
                     Spacer(Modifier.width(6.dp))
                     Text("Received (from partners)")
                 }
+                if (showTechs) {
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("TECHNICIAN")
                 if (techs.isEmpty() && rosterTechs.isEmpty()) {
@@ -1441,6 +1448,7 @@ private fun StatusTechFilterDialog(
                             Text(rt.name.ifBlank { rt.id.take(8) })
                         }
                     }
+                }
                 }
                 if (jobTypes.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))

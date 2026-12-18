@@ -49,6 +49,13 @@ fun canUi(role: String?, perms: Map<String, String>?, section: String, level: St
 
 // On/off switches live in the flat map as "toggle:<key>" -> "true"/"false".
 fun canDo(perms: Map<String, String>?, key: String): Boolean = perms?.get("toggle:$key") == "true"
+// All jobs (calendar, map, alerts, leads): a jobs level above own-only, or an own-only person with
+// "See all jobs" on. Mirrors web useAuth seesAllJobs().
+fun seesAllJobs(perms: Map<String, String>?): Boolean {
+    val lvl = perms?.get("jobs")
+    if (lvl.isNullOrEmpty() || lvl == "none") return false
+    return lvl != "edit_self" || canDo(perms, "see_all_jobs")
+}
 fun canPartners(perms: Map<String, String>?): Boolean =
     listOf("partners_send", "partners_manage", "partners_settle").any { canDo(perms, it) }
 
@@ -767,6 +774,8 @@ data class DashboardResponse(
     val top_techs: List<User>? = emptyList(),
     // Permissions build: true when the viewer's Money reports switch is off (revenue comes back null).
     val money_hidden: Boolean = false,
+    // "own" = the viewer's own numbers and jobs (no "Company numbers on Home" switch), else "company".
+    val scope: String? = null,
 )
 
 // ─── GPS ─────────────────────────────────────────────────────────────────

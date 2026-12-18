@@ -372,6 +372,9 @@ fun CustomerDetailScreen(
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val smsState by smsVm.state.collectAsState()
+    // "Can create new jobs" switch gates the add-job button (the server refuses it too).
+    val detailAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val detailPerms by detailAuthVm.permissions.collectAsState()
     var showAddPhone by remember { mutableStateOf(false) }
     var showAddEmail by remember { mutableStateOf(false) }
     var showAddMembership by remember { mutableStateOf(false) }
@@ -404,7 +407,8 @@ fun CustomerDetailScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
                     IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit") }
-                    IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, "New Job") }
+                    if (com.ultimatepro.domain.model.canDo(detailPerms, "create_jobs"))
+                        IconButton(onClick = onNewJob) { Icon(Icons.Default.Add, "New Job") }
                     // P2.1l Part A: customers are permanent — no delete/archive overflow menu.
                 }
             )

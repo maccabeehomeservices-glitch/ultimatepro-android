@@ -188,7 +188,8 @@ fun SettingsScreen(
                     description = "Choose push, email or text for each alert")
             }
 
-            if (canUi(role, perms, "jobs", "view")) Section("Sales") {
+            // Leads list is company-wide: only for people who see all jobs (same as web).
+            if ((role == "owner" && perms.isEmpty()) || com.ultimatepro.domain.model.seesAllJobs(perms)) Section("Sales") {
                 Item("Leads", Icons.Default.TrendingUp, onLeads)   // QA#84: same as web /leads
             }
 

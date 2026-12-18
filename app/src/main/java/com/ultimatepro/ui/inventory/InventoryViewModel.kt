@@ -291,6 +291,8 @@ class InventoryViewModel @Inject constructor(
     }
 
     /** Resolves the current logged-in user's ID then loads their truck. */
+    suspend fun currentUserId(): String? = repo.getCurrentUser()?.id
+
     fun loadTechTruckForCurrentUser() = viewModelScope.launch {
         val userId = repo.getCurrentUser()?.id
         if (!userId.isNullOrBlank()) loadTechTruck(userId) else _techTruckLoaded.value = true

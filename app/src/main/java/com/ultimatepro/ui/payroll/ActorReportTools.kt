@@ -68,9 +68,8 @@ class ReportToolsViewModel @Inject constructor(private val repo: CrmRepository) 
             when (val r = repo.exportActorReport(actorType, id, mapOf("from" to from, "to" to to, "format" to format))) {
                 is Result.Success -> {
                     val safe = name.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').ifBlank { actorType }
-                    val file = "$safe-$from-to-$to.$format"
-                    val ok = runCatching { saveToDownloads(context, r.data.bytes(), file, if (format == "pdf") "application/pdf" else "text/csv") }.isSuccess
-                    _msg.emit(if (ok) "$file saved to Downloads" else "Could not save the file")
+                    val file = com.ultimatepro.ui.common.saveExportToDownloads(context, r.data.bytes(), "$safe-$from-to-$to", format)
+                    _msg.emit(if (file != null) "$file saved to Downloads" else "Could not save the file")
                 }
                 is Result.Error -> _msg.emit(r.message ?: "Export failed")
                 else -> {}
@@ -96,16 +95,6 @@ class ReportToolsViewModel @Inject constructor(private val repo: CrmRepository) 
         }
     }
 
-    private fun saveToDownloads(context: Context, bytes: ByteArray, filename: String, mime: String) {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, filename); put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("no uri")
-        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-        values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
-        context.contentResolver.update(uri, values, null, null)
-    }
 }
 
 /** Export (PDF / CSV) and Send buttons for a per-actor statement. canSend gates Send. */
@@ -118,19 +107,14 @@ fun ActorReportTools(
 ) {
     val ctx = LocalContext.current
     val busy by vm.busy.collectAsState()
-    var menu by remember { mutableStateOf(false) }
     var sendOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.msg.collect { onMessage(it) } }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) {
-            AppButton(onClick = { menu = true }, label = "Export", leadingIcon = Icons.Default.Download,
-                enabled = from.isNotBlank() && !busy, fillMaxWidth = true)
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("PDF") }, onClick = { menu = false; vm.export(ctx, actorType, id, from, to, "pdf", actorName) })
-                DropdownMenuItem(text = { Text("CSV") }, onClick = { menu = false; vm.export(ctx, actorType, id, from, to, "csv", actorName) })
-            }
-        }
+        // Hidden without the "Export (PDF / CSV)" switch (inside ExportChoiceButton).
+        com.ultimatepro.ui.common.ExportChoiceButton(
+            onExport = { f -> vm.export(ctx, actorType, id, from, to, f, actorName) },
+            enabled = from.isNotBlank() && !busy, fillMaxWidth = true, modifier = Modifier.weight(1f))
         if (canSend) Box(Modifier.weight(1f)) {
             AppButton(onClick = { sendOpen = true }, label = "Send", leadingIcon = Icons.Default.Send,
                 enabled = from.isNotBlank() && !busy, fillMaxWidth = true)

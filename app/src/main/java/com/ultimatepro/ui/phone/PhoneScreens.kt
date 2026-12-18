@@ -215,12 +215,18 @@ fun PhoneScreen(
     val state   by vm.state.collectAsState()
     val context = LocalContext.current
     var tab     by remember { mutableIntStateOf(0) }
-    val tabs    = listOf("Call Log", "Messages", "CSR Stats", "Numbers")
+    // Without "See all messages and calls" a person sees only calls and texts on his own job
+    // tickets (server-side); the company-wide CSR Stats, Numbers and Live Queue are hidden (same as web).
+    val phoneAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val phonePerms by phoneAuthVm.permissions.collectAsState()
+    val allComms = com.ultimatepro.domain.model.canDo(phonePerms, "all_messages")
+    val tabs    = if (allComms) listOf("Call Log", "Messages", "CSR Stats", "Numbers") else listOf("Call Log", "Messages")
+    LaunchedEffect(allComms) { if (tab >= tabs.size) tab = 0 }
 
     LaunchedEffect(tab) {
         when (tab) {
             1 -> vm.loadConversations()
-            2 -> vm.loadCsrStats()
+            2 -> if (allComms) vm.loadCsrStats()
         }
     }
     // QA#83: opening a thread marks it read on the server; reload the list on resume so the
@@ -239,7 +245,7 @@ fun PhoneScreen(
         TopAppBar(
             title = { Text("Phone System", fontWeight = FontWeight.Bold) },
             actions = {
-                IconButton(onClick = onQueue) {
+                if (allComms) IconButton(onClick = onQueue) {
                     BadgedBox(badge = {}) { Icon(Icons.Default.LiveTv, "Live Queue") }
                 }
                 IconButton(onClick = { vm.load() }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
@@ -273,7 +279,7 @@ fun PhoneScreen(
                 }
             }
 
-            TabRow(selectedTabIndex = tab) {
+            TabRow(selectedTabIndex = tab.coerceIn(0, tabs.size - 1)) {
                 tabs.forEachIndexed { i, title ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
                 }
@@ -282,8 +288,8 @@ fun PhoneScreen(
             when (tab) {
                 0 -> CallLogTab(state.callLogs, onCustomer, context)
                 1 -> SmsConversationsTab(state.conversations, state.conversationsLoading, onSmsThread)
-                2 -> CsrStatsTab(state.csrStats)
-                3 -> NumbersTab(state.phoneNumbers)
+                2 -> if (allComms) CsrStatsTab(state.csrStats)
+                3 -> if (allComms) NumbersTab(state.phoneNumbers)
             }
         }
     }

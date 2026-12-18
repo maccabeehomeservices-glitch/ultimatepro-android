@@ -15,7 +15,8 @@ data class DashboardUiState(
     val loading: Boolean = true,
     val report: DashboardResponse? = null,
     val user: User? = null,
-    val error: String? = null
+    val error: String? = null,
+    val perms: Map<String, String> = emptyMap()
 )
 
 @HiltViewModel
@@ -36,17 +37,20 @@ class DashboardViewModel @Inject constructor(private val repo: CrmRepository) : 
         viewModelScope.launch {
             _state.update { it.copy(loading = true) }
             val user         = repo.getCurrentUser()
-            // Permissions build: the money/KPI report needs Reports access; people without it
-            // (e.g. a team technician) get the dashboard without that report instead of an error.
+            // The server scopes /reports/dashboard itself: company numbers with Reports view plus the
+            // "Company numbers on Home" switch, otherwise the person's own numbers (scope = "own").
+            // So everyone asks for it; a failure never hides the rest of Home (map, jobs).
             val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
-            val reportResult = if (com.ultimatepro.domain.model.canPermission(perms, "reports", "view")) repo.getDashboardReport() else null
+            val reportResult = repo.getDashboardReport()
 
             _state.update {
                 it.copy(
                     loading = false,
                     user    = user,
+                    perms   = perms,
                     report  = (reportResult as? Result.Success)?.data,
-                    error   = (reportResult as? Result.Error)?.message
+                    // A 403 (older server, no Reports access) is not an error for Home: no note.
+                    error   = (reportResult as? Result.Error)?.takeIf { e -> e.code != 403 }?.message
                 )
             }
         }

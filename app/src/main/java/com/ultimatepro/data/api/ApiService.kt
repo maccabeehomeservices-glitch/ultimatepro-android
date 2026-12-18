@@ -747,20 +747,31 @@ interface ApiService {
     @GET("reports/revenue/export")
     suspend fun exportRevenueCsv(
         @Query("from") from: String? = null,
-        @Query("to")   to: String?   = null
+        @Query("to")   to: String?   = null,
+        @Query("format") format: String = "csv"
     ): Response<okhttp3.ResponseBody>
 
     @GET("reports/jobs/export")
     suspend fun exportJobsCsv(
         @Query("from") from: String? = null,
-        @Query("to")   to: String?   = null
+        @Query("to")   to: String?   = null,
+        @Query("format") format: String = "csv"
     ): Response<okhttp3.ResponseBody>
 
     @GET("reports/earnings/export")
     suspend fun exportEarningsCsv(
         @Query("from")    from: String?   = null,
         @Query("to")      to: String?     = null,
-        @Query("user_id") userId: String? = null
+        @Query("user_id") userId: String? = null,
+        @Query("format")  format: String  = "csv"
+    ): Response<okhttp3.ResponseBody>
+
+    // Job sources report export (format=pdf|csv), same as web Reports Sources tab.
+    @GET("sources/report/export")
+    suspend fun exportSourcesReport(
+        @Query("date_from") dateFrom: String? = null,
+        @Query("date_to")   dateTo: String?   = null,
+        @Query("format")    format: String    = "csv"
     ): Response<okhttp3.ResponseBody>
 
     // ── FCM Token Registration ────────────────────────────────────────────
@@ -841,6 +852,8 @@ interface ApiService {
     // David's 102 (B/D): per-actor report export (format=pdf|csv), send by email or text, and source paid marks.
     @GET("reports/{actorType}/{id}")
     suspend fun exportActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @QueryMap params: Map<String, String>): Response<okhttp3.ResponseBody>
+    @GET("reports/self")
+    suspend fun exportSelfReport(@QueryMap params: Map<String, String>): Response<okhttp3.ResponseBody>
     @POST("reports/{actorType}/{id}/send")
     suspend fun sendActorReport(@Path("actorType") actorType: String, @Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
     // David's 102 D (item 16): every party's unsettled balance, period + all time (+ we owe them).

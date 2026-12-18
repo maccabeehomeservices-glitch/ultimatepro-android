@@ -175,6 +175,10 @@ data class PayrollState(
     val canSettleSources: Boolean = false,
     val canSeeSourceRates: Boolean = false,
     val balances: Map<String, Any?>? = null,   // David's 102 D: GET /reports/balances
+    // GET /payroll summary: own_only = true (totals null) for people who see only their own pay.
+    val ownOnly: Boolean = false,
+    val rangeFrom: String = "",   // the dates the summary covers (server "period"), used by Export
+    val rangeTo: String = "",
 )
 
 @HiltViewModel
@@ -197,6 +201,21 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                 canSettleSources = com.ultimatepro.domain.model.canDo(perms, "settle_sources"),
                 canSeeSourceRates = com.ultimatepro.domain.model.canDo(perms, "see_source_rates")) }
             loadUnpaid()
+        }
+    }
+
+    // Payroll export (same as web Payroll): GET /reports/earnings/export, PDF or CSV, for the dates shown.
+    fun exportEarnings(context: android.content.Context, format: String) {
+        val f = _state.value.rangeFrom; val t = _state.value.rangeTo
+        if (f.isBlank() || t.isBlank()) return
+        viewModelScope.launch {
+            when (val r = repo.exportEarningsCsv(f, t, format)) {
+                is Result.Success -> {
+                    val file = com.ultimatepro.ui.common.saveExportToDownloads(context, r.data.bytes(), "payroll-$f-to-$t", format)
+                    _state.update { it.copy(message = if (file != null) "$file saved to Downloads" else "Could not save the file") }
+                }
+                is Result.Error -> _state.update { it.copy(error = r.message ?: "Export failed") }
+            }
         }
     }
 
@@ -239,12 +258,14 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                         totalTechCost   = numD(totals["total_tech_cost"]),
                         totalCompanyProfit = numD(totals["total_company_profit"]),
                         totalJobs       = numI(totals["total_jobs"]),
+                        ownOnly         = data["own_only"] == true,
                         loading         = false,
                     )}
                     // David's 102 D (item 16): who owes whom for the same dates (403 = not allowed, card hidden).
                     @Suppress("UNCHECKED_CAST")
                     val per = (data["period"] as? Map<String, Any?>) ?: emptyMap()
                     val bf = per["from"]?.toString()?.take(10); val bt = per["to"]?.toString()?.take(10)
+                    _state.update { it.copy(rangeFrom = bf.orEmpty(), rangeTo = bt.orEmpty()) }
                     if (bf != null && bt != null) {
                         val br = repo.getBalances(mapOf("from" to bf, "to" to bt))
                         @Suppress("UNCHECKED_CAST")
@@ -473,6 +494,9 @@ fun PayrollScreen(
                     AppButton(onClick = { showPeriod = true }, label = periodLabel(period), leadingIcon = Icons.Default.ArrowDropDown)   // David's 73
                     if (com.ultimatepro.domain.model.canUi(role, perms, "accounting_earnings", "full"))
                         IconButton(onClick = { showMarkPaid = true }) { Icon(Icons.Default.Paid, "Mark range paid", tint = AppColors.Green) }
+                    val exportCtx = androidx.compose.ui.platform.LocalContext.current
+                    if (state.rangeFrom.isNotBlank()) com.ultimatepro.ui.common.ExportChoiceButton(
+                        onExport = { f -> vm.exportEarnings(exportCtx, f) }, iconOnly = true)
                     IconButton(onClick = { vm.loadSummary(period) }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), null) }
                 }
             )
@@ -557,8 +581,8 @@ private fun OverviewTab(state: PayrollState, onActorDetail: (String, String) -> 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
-        // Company profit summary
-        item {
+        // Company profit summary (not for own-only people: the server sends no company totals)
+        if (!state.ownOnly) item {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = AppColors.Blue.copy(alpha = 0.08f))) {
                 Column(Modifier.padding(16.dp)) {
@@ -582,11 +606,11 @@ private fun OverviewTab(state: PayrollState, onActorDetail: (String, String) -> 
             }
         }
 
-        state.balances?.let { bal -> item { BalancesCard(bal) } }
+        if (!state.ownOnly) state.balances?.let { bal -> item { BalancesCard(bal) } }
 
         // Tech payroll cards
         item {
-            Text("Technician Payroll", style = MaterialTheme.typography.titleMedium,
+            Text(if (state.ownOnly) "My Pay" else "Technician Payroll", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold)
         }
 
@@ -1082,10 +1106,13 @@ fun ActorReportScreen(
                     }
                     if (shownFrom.isNotBlank()) Text("$shownFrom to $shownTo", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (actorType in listOf("tech", "roster", "source")) ActorReportTools(
+                    // Export (PDF / CSV) on every actor report (tech, roster, source, partner, self);
+                    // Send stays on tech / roster / source.
+                    if (actorType in listOf("tech", "roster", "source", "partner", "self")) ActorReportTools(
                         actorType = actorType, id = id, from = shownFrom, to = shownTo, actorName = actorName,
                         defaultEmail = actor["email"]?.toString(), defaultPhone = actor["phone"]?.toString(),
-                        canSend = if (isSource) state.canSettleSources else state.canReportsView,
+                        canSend = actorType in listOf("tech", "roster", "source") &&
+                            (if (isSource) state.canSettleSources else state.canReportsView),
                         onMessage = { m -> scope.launch { snack.showSnackbar(m) } })
                 }
             }

@@ -50,12 +50,26 @@ fun InventoryScreen(
     val settings by vm.settings.collectAsState()
     val settingsLoading by vm.settingsLoading.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
+    // David 2026-12-17: each tab follows its own switch on the person's profile (view / edit for
+    // own truck, warehouse, other techs' trucks). The server enforces the same switches (web parity).
+    val invAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val perms by invAuthVm.permissions.collectAsState()
+    val role by invAuthVm.role.collectAsState()
+    val manager = com.ultimatepro.domain.model.canUi(role, perms, "pricebook", "full")
+    val canWarehouseEdit = com.ultimatepro.domain.model.canDo(perms, "inv_warehouse_edit")
+    // (key, label): 0 = warehouse, 1 = trucks, 2 = my truck
+    val visibleTabs = listOfNotNull(
+        if (com.ultimatepro.domain.model.canDo(perms, "inv_warehouse_view")) 0 to "Warehouse" else null,
+        if (com.ultimatepro.domain.model.canDo(perms, "inv_trucks_view")) 1 to "Trucks" else null,
+        if (com.ultimatepro.domain.model.canDo(perms, "inv_own_view")) 2 to "My Truck" else null,
+    )
+    val tabIndex = selectedTab.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
 
     LaunchedEffect(Unit) { vm.loadSettings() }
-    LaunchedEffect(settings.enabled) {
+    LaunchedEffect(settings.enabled, visibleTabs.size) {
         if (settings.enabled) {
-            vm.loadWarehouse()
-            vm.loadTrucks()
+            if (visibleTabs.any { it.first == 0 }) vm.loadWarehouse()
+            if (visibleTabs.any { it.first == 1 }) vm.loadTrucks()
         }
     }
 
@@ -92,21 +106,34 @@ fun InventoryScreen(
         if (!settings.enabled) {
             InventoryDisabledView(
                 modifier = Modifier.padding(padding),
+                canEnable = manager,
                 onEnable = { vm.enableInventory { if (it) { vm.loadWarehouse(); vm.loadTrucks() } } }
             )
             return@Scaffold
         }
 
+        if (visibleTabs.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
+                    Text("No inventory access", fontWeight = FontWeight.SemiBold)
+                    Text("Ask the company owner to turn on inventory for your profile.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            return@Scaffold
+        }
+
         Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pullState.nestedScrollConnection)) {
             Column(Modifier.fillMaxSize()) {
-                TabRow(selectedTabIndex = selectedTab) {
-                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Warehouse") })
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Trucks") })
-                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("My Truck") })
+                TabRow(selectedTabIndex = tabIndex) {
+                    visibleTabs.forEachIndexed { i, (_, label) ->
+                        Tab(selected = tabIndex == i, onClick = { selectedTab = i }, text = { Text(label) })
+                    }
                 }
-                when (selectedTab) {
-                    0 -> WarehouseTab(vm)
-                    1 -> TrucksTab(vm, onTruckStock)
+                when (visibleTabs[tabIndex].first) {
+                    0 -> WarehouseTab(vm, canEdit = canWarehouseEdit)
+                    1 -> TrucksTab(vm, onTruckStock, canManage = manager)
                     2 -> MyTruckTab(vm)
                 }
             }
@@ -116,7 +143,7 @@ fun InventoryScreen(
 }
 
 @Composable
-private fun InventoryDisabledView(modifier: Modifier = Modifier, onEnable: () -> Unit) {
+private fun InventoryDisabledView(modifier: Modifier = Modifier, canEnable: Boolean = true, onEnable: () -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Card(modifier = Modifier.padding(32.dp)) {
             Column(
@@ -131,7 +158,9 @@ private fun InventoryDisabledView(modifier: Modifier = Modifier, onEnable: () ->
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                AppButton(onClick = onEnable, label = "Enable Inventory", modifier = Modifier.fillMaxWidth())
+                if (canEnable) AppButton(onClick = onEnable, label = "Enable Inventory", modifier = Modifier.fillMaxWidth())
+                else Text("Inventory is not turned on for your company.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -143,7 +172,7 @@ private fun InventoryDisabledView(modifier: Modifier = Modifier, onEnable: () ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WarehouseTab(vm: InventoryViewModel) {
+private fun WarehouseTab(vm: InventoryViewModel, canEdit: Boolean = true) {
     val items by vm.warehouse.collectAsState()
     val loading by vm.warehouseLoading.collectAsState()
     val materials by vm.pricebookMaterials.collectAsState()
@@ -167,8 +196,10 @@ private fun WarehouseTab(vm: InventoryViewModel) {
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add Item") }
+            if (canEdit) {
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add Item") }
+            }
         }
 
         if (loading) {
@@ -180,7 +211,7 @@ private fun WarehouseTab(vm: InventoryViewModel) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                         Text("No warehouse items", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (search.isBlank()) AppButton(onClick = { showAdd = true }, label = "Add first item")
+                        if (search.isBlank() && canEdit) AppButton(onClick = { showAdd = true }, label = "Add first item")
                     }
                 }
             } else {
@@ -188,6 +219,7 @@ private fun WarehouseTab(vm: InventoryViewModel) {
                     items(filtered, key = { it.id }) { item ->
                         WarehouseItemCard(
                             item = item,
+                            canEdit = canEdit,
                             onEdit = { editItem = item },
                             onSaveQty = { newQty, onSuccess, onError ->
                                 vm.updateWarehouseQty(item.id, newQty, onSuccess, onError)
@@ -224,6 +256,7 @@ private fun WarehouseTab(vm: InventoryViewModel) {
 @Composable
 private fun WarehouseItemCard(
     item: InventoryItem,
+    canEdit: Boolean = true,
     onEdit: () -> Unit,
     onSaveQty: (newQty: Int, onSuccess: () -> Unit, onError: () -> Unit) -> Unit
 ) {
@@ -240,7 +273,10 @@ private fun WarehouseItemCard(
                 item.sku?.let { Text("SKU: $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text("Min: ${item.minQty}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            QtyStepperRow(
+            if (!canEdit) {
+                // No "change warehouse" switch: quantity is read-only.
+                Text("Qty ${item.qtyOnHand}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp))
+            } else QtyStepperRow(
                 qty = localQty,
                 onDecrement = {
                     localQty = (localQty - 1).coerceAtLeast(0)
@@ -250,7 +286,7 @@ private fun WarehouseItemCard(
                 minQty = 0,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
-            if (isDirty) {
+            if (canEdit && isDirty) {
                 IconButton(
                     onClick = {
                         saving = true
@@ -268,7 +304,7 @@ private fun WarehouseItemCard(
                     else Icon(Icons.Default.Check, "Save", Modifier.size(18.dp), tint = AppColors.Green)
                 }
             }
-            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null) }
+            if (canEdit) IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, null) }
         }
     }
     saveError?.let { msg ->
@@ -286,7 +322,7 @@ private fun WarehouseItemCard(
 // ═══════════════════════════════════════════════════════════
 
 @Composable
-private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
+private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit, canManage: Boolean = true) {
     val trucks by vm.trucks.collectAsState()
     val loading by vm.trucksLoading.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
@@ -300,17 +336,18 @@ private fun TrucksTab(vm: InventoryViewModel, onTruckStock: (String) -> Unit) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                 Text("No trucks configured", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AppButton(onClick = { showAdd = true }, label = "Add first truck")
+                if (canManage) AppButton(onClick = { showAdd = true }, label = "Add first truck")
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(trucks, key = { it.id }) { truck ->
-                    TruckCard(truck, onViewStock = { onTruckStock(truck.id) }, onEdit = { editing = truck }, onDelete = { vm.deleteTruck(truck.id) })
+                    TruckCard(truck, canManage = canManage, onViewStock = { onTruckStock(truck.id) }, onEdit = { editing = truck }, onDelete = { vm.deleteTruck(truck.id) })
                 }
                 item { Spacer(Modifier.height(80.dp)) }
             }
         }
-        FloatingActionButton(
+        // Add / edit / remove trucks: Price Book full only (server enforces the same).
+        if (canManage) FloatingActionButton(
             onClick = { showAdd = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
         ) { Icon(Icons.Default.Add, "Add Truck") }
@@ -413,7 +450,7 @@ private fun MyTruckTab(vm: InventoryViewModel) {
 }
 
 @Composable
-private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun TruckCard(truck: Truck, canManage: Boolean = true, onViewStock: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     CRMCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -435,9 +472,11 @@ private fun TruckCard(truck: Truck, onViewStock: () -> Unit, onEdit: () -> Unit,
         // Actions on their own row so the name and assignee keep the full width (2026-12-07).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             AppButton(onClick = onViewStock, label = "View Stock")
-            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit truck") }
-            IconButton(onClick = { confirmDelete = true }) {
-                Icon(Icons.Default.Delete, "Remove truck", tint = MaterialTheme.colorScheme.error)
+            if (canManage) {
+                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit truck") }
+                IconButton(onClick = { confirmDelete = true }) {
+                    Icon(Icons.Default.Delete, "Remove truck", tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
@@ -469,8 +508,17 @@ fun TruckStockScreen(
     val loading by vm.truckStockLoading.collectAsState()
     val warehouse by vm.warehouse.collectAsState()
 
-    val truck = trucks.find { it.id == truckId }
+    val techTruck by vm.techTruck.collectAsState()
+    val truck = trucks.find { it.id == truckId } ?: techTruck?.takeIf { it.id == truckId }
     val lowCount = stock.count { it.isLowStock }
+    // Moving stock on or off a truck goes through the warehouse, so it needs the warehouse edit
+    // switch plus edit on this truck (own truck or other techs' trucks). Same check on the server.
+    val stockAuthVm: com.ultimatepro.ui.auth.AuthViewModel = hiltViewModel()
+    val stockPerms by stockAuthVm.permissions.collectAsState()
+    val myId by produceState<String?>(null) { value = vm.currentUserId() }
+    val ownTruck = truck?.assignedToType == "tech" && truck?.assignedToId != null && truck?.assignedToId == myId
+    val canMove = com.ultimatepro.domain.model.canDo(stockPerms, "inv_warehouse_edit") &&
+        com.ultimatepro.domain.model.canDo(stockPerms, if (ownTruck) "inv_own_edit" else "inv_trucks_edit")
 
     var showSendItems by remember { mutableStateOf(false) }
     var showRestock by remember { mutableStateOf(false) }
@@ -485,7 +533,7 @@ fun TruckStockScreen(
                 title = { Text(truck?.name ?: "Truck Stock") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
-                    IconButton(onClick = { showSendItems = true }) { Icon(Icons.Default.Add, "Add Item") }
+                    if (canMove) IconButton(onClick = { showSendItems = true }) { Icon(Icons.Default.Add, "Add Item") }
                     IconButton(onClick = onRestockRequests) { Icon(Icons.Default.Assignment, "Restock Requests") }
                 }
             )
@@ -515,7 +563,7 @@ fun TruckStockScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(48.dp))
                         Text("No items on this truck", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AppButton(onClick = { showSendItems = true }, label = "Send items to truck")
+                        if (canMove) AppButton(onClick = { showSendItems = true }, label = "Send items to truck")
                     }
                 }
             } else {
@@ -527,6 +575,7 @@ fun TruckStockScreen(
                     items(stock, key = { it.id }) { item ->
                         TruckStockItemCard(
                             item = item,
+                            canMove = canMove,
                             warehouseQtyForItem = warehouse.find { it.pricebookItemId == item.pricebookItemId }?.qtyOnHand ?: 0,
                             onSaveQty = { newQty, prevQty, onSuccess, onError ->
                                 vm.updateTruckQty(truckId, item.pricebookItemId, newQty, prevQty, item.minQty, item.isPermanent) {
@@ -555,7 +604,7 @@ fun TruckStockScreen(
                 Modifier.fillMaxWidth().padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AppButton(
+                if (canMove) AppButton(
                     onClick = { showSendItems = true },
                     label = "Send Items",
                     modifier = Modifier.weight(1f),
@@ -600,6 +649,7 @@ fun TruckStockScreen(
 @Composable
 private fun TruckStockItemCard(
     item: InventoryItem,
+    canMove: Boolean = true,
     warehouseQtyForItem: Int,
     onSaveQty: (newQty: Int, prevQty: Int, onSuccess: () -> Unit, onError: () -> Unit) -> Unit,
     onRemove: (qty: Int, onSuccess: () -> Unit, onError: () -> Unit) -> Unit
@@ -639,14 +689,18 @@ private fun TruckStockItemCard(
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(4.dp))
             }
-            QtyStepperRow(
-                qty = localQty,
-                onDecrement = { if (localQty > 0) localQty-- },
-                onIncrement = { if (localQty < maxQty) localQty++ },
-                minQty = 0,
-                maxQty = maxQty
-            )
-            AppButton(onClick = { confirmRemove = true }, label = "Remove", labelColor = MaterialTheme.colorScheme.error)
+            if (canMove) {
+                QtyStepperRow(
+                    qty = localQty,
+                    onDecrement = { if (localQty > 0) localQty-- },
+                    onIncrement = { if (localQty < maxQty) localQty++ },
+                    minQty = 0,
+                    maxQty = maxQty
+                )
+                AppButton(onClick = { confirmRemove = true }, label = "Remove", labelColor = MaterialTheme.colorScheme.error)
+            } else {
+                Text("Qty ${item.qtyOnHand}", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
     if (confirmRemove) {

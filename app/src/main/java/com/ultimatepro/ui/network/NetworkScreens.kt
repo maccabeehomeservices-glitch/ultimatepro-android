@@ -1053,6 +1053,10 @@ fun PartnerReportScreen(
     LaunchedEffect(Unit) { vm.loadReport(connectionId) }
 
     val snackState = remember { SnackbarHostState() }
+    // Export (PDF / CSV) of the settlement shown, same as web Reports partner tab (GET /reports/partner/:id?format=).
+    val exportVm: com.ultimatepro.ui.payroll.ReportToolsViewModel = hiltViewModel()
+    val exportCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { exportVm.msg.collect { snackState.showSnackbar(it) } }
     LaunchedEffect(reportMsg) { reportMsg?.let { snackState.showSnackbar(it); vm.clearReportMsg() } }
     LaunchedEffect(error)     { error?.let     { snackState.showSnackbar(it); vm.clearError() } }
 
@@ -1077,6 +1081,13 @@ fun PartnerReportScreen(
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
                 },
                 actions = {
+                    if (report != null) {
+                        val pFrom = dateFrom.ifBlank { reportPeriod()?.get("from")?.toString().orEmpty() }
+                        val pTo   = dateTo.ifBlank { reportPeriod()?.get("to")?.toString().orEmpty() }
+                        com.ultimatepro.ui.common.ExportChoiceButton(iconOnly = true, onExport = { f ->
+                            exportVm.export(exportCtx, "partner", connectionId, pFrom.take(10), pTo.take(10), f, "partner-report")
+                        })
+                    }
                     IconButton(onClick = {
                         vm.loadReport(connectionId, dateFrom.ifBlank { null }, dateTo.ifBlank { null })
                     }) { Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_refresh), "Refresh") }

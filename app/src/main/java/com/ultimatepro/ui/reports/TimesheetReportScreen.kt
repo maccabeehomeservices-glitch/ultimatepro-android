@@ -108,6 +108,10 @@ fun TimesheetReportScreen(
         ) { MondayDatePicker(state = dpState) }
     }
 
+    // Share (text copy of the report) counts as an export: only with the "Export (PDF / CSV)" switch.
+    val tsAuthVm: com.ultimatepro.ui.auth.AuthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val tsPerms by tsAuthVm.permissions.collectAsState()
+    val canExport = com.ultimatepro.domain.model.canDo(tsPerms, "export_data")
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -117,7 +121,7 @@ fun TimesheetReportScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) } },
                 actions = {
                     report?.let { r ->
-                        IconButton(onClick = {
+                        if (canExport) IconButton(onClick = {
                             val sb = StringBuilder("Timesheet Report: $startDate – $endDate\n\n")
                             sb.append("SUMMARY\n")
                             r.summary.forEach { s ->
@@ -130,9 +134,9 @@ fun TimesheetReportScreen(
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, "Share report"))
                         }) { Icon(Icons.Default.Share, "Share") }
-                        IconButton(onClick = { vm.exportCsv(context, startDate, endDate, selectedTechId) }) {   // QA#94
-                            Icon(Icons.Default.Download, "Export CSV")
-                        }
+                        // QA#94 + 2026-12-17: PDF or CSV, only with the "Export (PDF / CSV)" switch.
+                        com.ultimatepro.ui.common.ExportChoiceButton(
+                            onExport = { f -> vm.exportCsv(context, startDate, endDate, selectedTechId, f) }, iconOnly = true)
                     }
                 }
             )

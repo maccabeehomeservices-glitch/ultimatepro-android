@@ -72,6 +72,9 @@ fun DashboardScreen(
     val snack     = remember { SnackbarHostState() }
 
     LaunchedEffect(tsMsg) { tsMsg?.let { snack.showSnackbar(it); tsVm.clearMsg() } }
+    // A failed numbers report shows as a note; Home (map, active jobs) still draws.
+    LaunchedEffect(state.error) { state.error?.let { snack.showSnackbar("Could not load your numbers: $it") } }
+    val canCreateJob = com.ultimatepro.domain.model.canDo(state.perms, "create_jobs")
 
     // Refresh map pins, due-soon memberships, and timesheet status when the screen resumes
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -152,7 +155,7 @@ fun DashboardScreen(
                     Column {
                         Text("${greeting()}, ${state.user?.first_name ?: "there"} 👋",
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("Here's your business today", style = MaterialTheme.typography.bodySmall,
+                        Text(if (state.report?.scope == "own") "Your numbers and your jobs." else "Here's your business today", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -198,7 +201,6 @@ fun DashboardScreen(
     ) { padding ->
         when {
             state.loading  -> LoadingView()
-            state.error != null -> ErrorView(state.error!!, onRetry = { vm.load() })
             else -> {
                 val r = state.report
                 val secondChance = r?.second_chance?.total ?: 0   // QA#78: server sends total (same as web)
@@ -379,7 +381,8 @@ fun DashboardScreen(
                             // New Job + Paste Ticket — both AppButton, on the map face.
                             // Voice to job: the mic sits right above Paste Ticket (three buttons in one
                             // row cut the "Paste Ticket" label on a phone).
-                            Column(
+                            // Only with "Can create new jobs" (the server refuses it too).
+                            if (canCreateJob) Column(
                                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {

@@ -26,17 +26,12 @@ class TimesheetViewModel @Inject constructor(private val repo: CrmRepository) : 
     val message          = _msg.asStateFlow()
 
     /** QA#94: download the timesheet CSV to Downloads (web has the same file). */
-    fun exportCsv(context: android.content.Context, start: String, end: String, userId: String?) {
+    fun exportCsv(context: android.content.Context, start: String, end: String, userId: String?, format: String = "csv") {
         viewModelScope.launch {
-            when (val r = repo.exportTimesheetCsv(start, end, userId)) {
+            when (val r = repo.exportTimesheetCsv(start, end, userId, format)) {
                 is Result.Success -> {
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "timesheet-$start-$end.csv")
-                        put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/csv")
-                    }
-                    val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    uri?.let { u -> context.contentResolver.openOutputStream(u)?.use { it.write(r.data.bytes()) } }
-                    _msg.value = if (uri != null) "Timesheet CSV saved to Downloads" else "Could not save the file"
+                    val f = com.ultimatepro.ui.common.saveExportToDownloads(context, r.data.bytes(), "timesheet-$start-$end", format)
+                    _msg.value = if (f != null) "$f saved to Downloads" else "Could not save the file"
                 }
                 is Result.Error -> _msg.value = "Export failed: ${r.message}"
             }
