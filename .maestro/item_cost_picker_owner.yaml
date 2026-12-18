@@ -1,0 +1,37 @@
+# Item cost in the price book picker (David 2026-12-18), as the demo owner. Staging only; nothing is saved.
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Estimates"
+- tapOn: "Estimates"
+- tapOn: "New Estimate"
+- tapOn: "CTEST R2A Cust"
+- scrollUntilVisible:
+    element: "Add from Price Book"
+- tapOn:
+    text: "Add from Price Book"
+    index: 0
+- extendedWaitUntil:
+    visible: "Cost .*"
+    timeout: 30000
+- tapOn: "Interior door slab"
+- assertVisible: "Cost .* · Price .*"
+- back
+- back
+- back
+- back
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Invoices"
+- tapOn: "Invoices"
+- scrollUntilVisible:
+    element: "INV-00083"
+- tapOn: "INV-00083"
+- scrollUntilVisible:
+    element: "Add Item"
+- tapOn: "Add Item"
+- extendedWaitUntil:
+    visible: "Cost .*"
+    timeout: 30000

@@ -1,0 +1,43 @@
+# Item cost in the picker as the e2e technician. Run with EXPECT_COST=true or false after setting the
+# technician's "see item cost" switch through the API. Staging only; nothing is saved.
+appId: com.ultimatepro.staging
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- tapOn: "Email"
+- inputText: "tech.e2e@demo.local"
+- tapOn: "Password"
+- inputText: "Tech#Demo2026"
+- hideKeyboard
+- tapOn:
+    text: "Sign In"
+    index: 1
+- extendedWaitUntil:
+    notVisible: "Welcome back"
+    timeout: 120000
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Estimates"
+- tapOn: "Estimates"
+- tapOn: "New Estimate"
+- tapOn: "TEST NoSource"
+- scrollUntilVisible:
+    element: "Add from Price Book"
+- tapOn:
+    text: "Add from Price Book"
+    index: 0
+- extendedWaitUntil:
+    visible: "SKU: DEMO-SKU-01"
+    timeout: 30000
+- runFlow:
+    when:
+      true: ${EXPECT_COST == 'true'}
+    commands:
+      - assertVisible: "Cost .*"
+- runFlow:
+    when:
+      true: ${EXPECT_COST == 'false'}
+    commands:
+      - assertNotVisible: "Cost .*"
