@@ -1093,6 +1093,26 @@ data class PhoneSearch(
     val message:      String? = null
 )
 
+// Texting registration (David 2026-12-18): each company's own brand + campaign with the carriers.
+// The app only collects the details and sends them; UltimatePro files with Twilio. EIN comes back masked.
+data class TextingRegistration(
+    val status:      String = "draft",   // draft|ready|profile_review|brand_review|campaign_review|active|needs_attention
+    val status_text: String? = null,
+    val path:        String = "standard",
+    val details:     Map<String, String?> = emptyMap(),
+    val last_error:  String? = null,
+    val editable:    Boolean? = null,
+    val message:     String? = null,
+    val missing:     List<String>? = null,
+    val options:     TextingRegOptions? = null
+)
+data class TextingRegOptions(
+    val business_types: List<String> = emptyList(),
+    val industries:     List<String> = emptyList(),
+    val positions:      List<String> = emptyList()
+)
+data class TextingRegSave(val path: String, val details: Map<String, String>)
+
 // SELECT (prepare purchase) result — records the choice; spends nothing.
 data class PhoneSelect(
     val selected_number:   String? = null,

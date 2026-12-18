@@ -180,6 +180,9 @@ class CrmRepository @Inject constructor(
     suspend fun selectPhoneNumber(number: String) = call { api.selectPhoneNumber(mapOf("phone_number" to number)) }
     suspend fun clearPhoneSelection()            = call { api.clearPhoneSelection() }
     suspend fun getPhoneUsage()                  = call { api.getPhoneUsage() }
+    suspend fun getTextingRegistration()         = call { api.getTextingRegistration() }
+    suspend fun saveTextingRegistration(details: Map<String, String>) = call { api.saveTextingRegistration(TextingRegSave("standard", details)) }
+    suspend fun submitTextingRegistration()      = call { api.submitTextingRegistration() }
 
     // P3.8: the company's active job types as (key, label) pairs. Empty on error.
     suspend fun getJobTypes(): List<Pair<String, String>> =

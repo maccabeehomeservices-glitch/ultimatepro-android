@@ -1275,6 +1275,9 @@ fun CompanyProfileScreen(
                 }
             }
 
+            // ── TEXTING REGISTRATION (David 2026-12-18) ─────────────────
+            TextingRegistrationSection()
+
             // ── DOCUMENT DEFAULTS ───────────────────────────────────────
             SectionLabel("DEFAULT TERMS & CONDITIONS")
             CompanyField("Terms auto-filled into new estimates & invoices", s.defaultTerms, { vm.setField("default_terms", it) }, maxLines = 6)

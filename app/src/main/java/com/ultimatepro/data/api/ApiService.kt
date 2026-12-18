@@ -102,6 +102,16 @@ interface ApiService {
     @GET("provisioning/phone/search")
     suspend fun searchPhoneNumbers(@Query("area_code") areaCode: String): Response<PhoneSearch>
 
+    // Texting registration: saves + sends the details only; filing with Twilio happens off-app.
+    @GET("texting-registration")
+    suspend fun getTextingRegistration(): Response<TextingRegistration>
+
+    @PUT("texting-registration")
+    suspend fun saveTextingRegistration(@Body body: TextingRegSave): Response<TextingRegistration>
+
+    @POST("texting-registration/submit")
+    suspend fun submitTextingRegistration(): Response<TextingRegistration>
+
     @POST("provisioning/phone/select")
     suspend fun selectPhoneNumber(@Body body: Map<String, String>): Response<PhoneSelect>
 
