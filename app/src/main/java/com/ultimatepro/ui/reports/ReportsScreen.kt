@@ -67,6 +67,9 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
     val repAuthVm:com.ultimatepro.ui.auth.AuthViewModel=hiltViewModel()
     val repPerms by repAuthVm.permissions.collectAsState()
     val canRevenue=com.ultimatepro.domain.model.canDo(repPerms,"financial_reports")
+    // Earnings export (/reports/earnings/export) needs accounting View; sources export needs "See source rates".
+    val canEarningsExport=com.ultimatepro.domain.model.canPermission(repPerms,"accounting_earnings","view")
+    val canSourcesExport=com.ultimatepro.domain.model.canDo(repPerms,"see_source_rates")
     val snackbarState=remember{SnackbarHostState()}
     LaunchedEffect(Unit){vm.exportMsg.collect{msg->snackbarState.showSnackbar(msg)}}
     Scaffold(
@@ -158,7 +161,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                     Column(Modifier.padding(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Top Technicians",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                            ExportChoiceButton(onExport={f->vm.exportEarnings(context,f)},iconOnly=true)
+                            if(canEarningsExport) ExportChoiceButton(onExport={f->vm.exportEarnings(context,f)},iconOnly=true)
                         }
                         Spacer(Modifier.height(8.dp))
                         r.top_techs?.forEachIndexed{i,t->
@@ -182,7 +185,7 @@ fun ReportsScreen(onBack:()->Unit, onTimesheetReport:()->Unit={}, vm:ReportsView
                     Column(Modifier.padding(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Job Sources",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                            ExportChoiceButton(onExport={f->vm.exportSources(context,f)},iconOnly=true)
+                            if(canSourcesExport) ExportChoiceButton(onExport={f->vm.exportSources(context,f)},iconOnly=true)
                         }
                         Spacer(Modifier.height(8.dp))
                         if(src.network.isNotEmpty()){

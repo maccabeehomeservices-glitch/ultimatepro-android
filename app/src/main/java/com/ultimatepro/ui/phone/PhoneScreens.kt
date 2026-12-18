@@ -40,6 +40,7 @@ data class PhoneUiState(
     val secondChance: SecondChanceResponse = SecondChanceResponse(),
     val phoneNumbers: List<PhoneNumber> = emptyList(),
     val csrStats: List<CsrStats> = emptyList(),
+    val csrLoaded: Boolean = false,   // the CSR stats call finished (an empty list is "no stats", not loading)
     val sourceStats: List<Map<String, Any>> = emptyList(),
     val liveQueue: LiveQueueResponse = LiveQueueResponse(),
     val conversations: List<SmsConversation> = emptyList(),
@@ -97,9 +98,9 @@ class PhoneViewModel @Inject constructor(private val repo: CrmRepository) : View
                             booking_rate_pct  = m["booking_rate_pct"].asDouble(),
                             avg_duration_sec  = m["avg_duration_sec"].asInt(),
                         )
-                    })}
+                    }, csrLoaded = true)}
                 }
-                else -> {}
+                else -> _state.update { it.copy(csrLoaded = true) }
             }
         }
     }
@@ -288,7 +289,7 @@ fun PhoneScreen(
             when (tab) {
                 0 -> CallLogTab(state.callLogs, onCustomer, context)
                 1 -> SmsConversationsTab(state.conversations, state.conversationsLoading, onSmsThread)
-                2 -> if (allComms) CsrStatsTab(state.csrStats)
+                2 -> if (allComms) CsrStatsTab(state.csrStats, state.csrLoaded)
                 3 -> if (allComms) NumbersTab(state.phoneNumbers)
             }
         }
@@ -354,11 +355,11 @@ private fun CallLogTab(
 }
 
 @Composable
-private fun CsrStatsTab(stats: List<CsrStats>) {
+private fun CsrStatsTab(stats: List<CsrStats>, loaded: Boolean = true) {
     if (stats.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
+        // Spinner only while loading; an empty or refused answer used to spin forever.
+        if (loaded) EmptyView("No CSR stats yet", Icons.Default.Phone)
+        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
