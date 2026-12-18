@@ -16,8 +16,8 @@ android {
         applicationId "com.ultimatepro"
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName "2.2.0"
+        versionCode 8
+        versionName "2.3.0"
         manifestPlaceholders = [MAPS_API_KEY: "AIzaSyDtSGWBuiTFR5BbomG8ZFNYeiwUszkJiNQ"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary true }
