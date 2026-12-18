@@ -555,6 +555,7 @@ fun CustomerDetailScreen(
             // ── David's 110: billing agreement (terms, signing, balance) ──
             if (c.isCompany) item { LocationsCard(customerId = customerId) }   // David's 112
             item { BillingAgreementCard(customerId = customerId, customerEmail = c.email) }
+            item { SmsConsentRow(customerId = customerId) }
 
             // ── Customer Portal ───────────────────────────────────────────
             c.portal_token?.let { token ->

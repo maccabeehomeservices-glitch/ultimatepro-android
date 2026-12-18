@@ -181,8 +181,14 @@ class CrmRepository @Inject constructor(
     suspend fun clearPhoneSelection()            = call { api.clearPhoneSelection() }
     suspend fun getPhoneUsage()                  = call { api.getPhoneUsage() }
     suspend fun getTextingRegistration()         = call { api.getTextingRegistration() }
-    suspend fun saveTextingRegistration(details: Map<String, String>) = call { api.saveTextingRegistration(TextingRegSave("standard", details)) }
-    suspend fun submitTextingRegistration()      = call { api.submitTextingRegistration() }
+    suspend fun saveTextingRegistration(path: String, details: Map<String, String>, useCases: List<String>) =
+        call { api.saveTextingRegistration(TextingRegSave(path, details, useCases)) }
+    suspend fun submitTextingRegistration(approvePages: Boolean, acceptCost: Boolean) =
+        call { api.submitTextingRegistration(TextingRegSubmit(approvePages, acceptCost)) }
+    suspend fun resendTextingOtp()               = call { api.resendTextingOtp() }
+    suspend fun getSmsConsent(customerId: String) = call { api.getSmsConsent(customerId) }
+    suspend fun recordSmsConsent(customerId: String, status: String, method: String, note: String?) =
+        call { api.recordSmsConsent(customerId, SmsConsentRecord(status, method, note)) }
 
     // P3.8: the company's active job types as (key, label) pairs. Empty on error.
     suspend fun getJobTypes(): List<Pair<String, String>> =

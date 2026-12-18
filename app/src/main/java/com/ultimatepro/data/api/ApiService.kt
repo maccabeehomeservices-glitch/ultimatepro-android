@@ -102,7 +102,7 @@ interface ApiService {
     @GET("provisioning/phone/search")
     suspend fun searchPhoneNumbers(@Query("area_code") areaCode: String): Response<PhoneSearch>
 
-    // Texting registration: saves + sends the details only; filing with Twilio happens off-app.
+    // "Turn on texting": one pre-filled screen; Submit needs the pages approved and the cost accepted.
     @GET("texting-registration")
     suspend fun getTextingRegistration(): Response<TextingRegistration>
 
@@ -110,7 +110,16 @@ interface ApiService {
     suspend fun saveTextingRegistration(@Body body: TextingRegSave): Response<TextingRegistration>
 
     @POST("texting-registration/submit")
-    suspend fun submitTextingRegistration(): Response<TextingRegistration>
+    suspend fun submitTextingRegistration(@Body body: TextingRegSubmit): Response<TextingRegistration>
+
+    @POST("texting-registration/resend-otp")
+    suspend fun resendTextingOtp(): Response<TextingRegistration>
+
+    @GET("customers/{id}/sms-consent")
+    suspend fun getSmsConsent(@Path("id") id: String): Response<SmsConsent>
+
+    @POST("customers/{id}/sms-consent")
+    suspend fun recordSmsConsent(@Path("id") id: String, @Body body: SmsConsentRecord): Response<SmsConsent>
 
     @POST("provisioning/phone/select")
     suspend fun selectPhoneNumber(@Body body: Map<String, String>): Response<PhoneSelect>

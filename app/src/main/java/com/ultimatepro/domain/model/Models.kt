@@ -1097,23 +1097,58 @@ data class PhoneSearch(
 // Texting registration (David 2026-12-18): each company's own brand + campaign with the carriers.
 // The app only collects the details and sends them; UltimatePro files with Twilio. EIN comes back masked.
 data class TextingRegistration(
-    val status:      String = "draft",   // draft|ready|profile_review|brand_review|campaign_review|active|needs_attention
+    val status:      String = "draft",   // draft|ready|profile_review|brand_review|otp_wait|campaign_review|number_move|active|needs_attention
     val status_text: String? = null,
-    val path:        String = "standard",
+    val path:        String = "standard", // standard | sole_prop (no EIN, never an SSN)
     val details:     Map<String, String?> = emptyMap(),
+    val prefilled:   List<String> = emptyList(),
+    val use_cases:   List<String> = emptyList(),
+    val use_case_options: List<TextingUseCase> = emptyList(),
+    val steps:       List<TextingStep> = emptyList(),   // Business / Brand / Campaign
+    val pages:       Map<String, String> = emptyMap(),  // privacy | terms | opt_in
+    val cost:        TextingCost? = null,
+    val cost_by_path: Map<String, TextingCost> = emptyMap(),   // standard | sole_prop: the screen follows the toggle before Save
+    val charges:     List<TextingCharge> = emptyList(),
+    val pages_approved: Boolean = false,
+    val cost_accepted:  Boolean = false,
+    val can_fix:        Boolean = false,
+    val can_resend_otp: Boolean = false,
     val last_error:  String? = null,
     val editable:    Boolean? = null,
     val message:     String? = null,
     val missing:     List<String>? = null,
     val options:     TextingRegOptions? = null,
-    val available:   Boolean = false   // on hold until UltimatePro's Twilio ISV approval (server switch)
+    val available:   Boolean = false   // switched off on the server until UltimatePro's platform account is approved
 )
 data class TextingRegOptions(
     val business_types: List<String> = emptyList(),
     val industries:     List<String> = emptyList(),
     val positions:      List<String> = emptyList()
 )
-data class TextingRegSave(val path: String, val details: Map<String, String>)
+data class TextingUseCase(val key: String = "", val label: String = "")
+data class TextingStep(val key: String = "", val label: String = "", val status: String = "waiting", val text: String = "", val error: String? = null)
+data class TextingCostLine(val label: String = "", val cents: Int = 0, val monthly: Boolean? = null)
+data class TextingCost(
+    val one_time_cents: Int = 0, val monthly_cents: Int = 0, val possible_extra_cents: Int = 0,
+    val lines: List<TextingCostLine> = emptyList(), val note: String? = null
+)
+data class TextingCharge(val kind: String = "", val amount_cents: Int = 0, val description: String? = null, val created_at: String? = null)
+data class TextingRegSave(val path: String, val details: Map<String, String>, val use_cases: List<String>)
+data class TextingRegSubmit(val approve_pages: Boolean, val accept_cost: Boolean)
+
+// Customer texting consent record (newest row per phone wins).
+data class SmsConsentEntry(
+    val id: String = "", val phone: String = "", val status: String = "", val method: String = "",
+    val method_text: String? = null, val recorded_by: String? = null, val note: String? = null, val created_at: String? = null
+)
+data class SmsConsentMethod(val value: String = "", val label: String = "")
+data class SmsConsent(
+    val available: Boolean = false,
+    val current: List<SmsConsentEntry> = emptyList(),
+    val history: List<SmsConsentEntry> = emptyList(),
+    val methods: List<SmsConsentMethod> = emptyList()
+)
+data class SmsConsentRecord(val status: String, val method: String, val note: String?)
 
 // SELECT (prepare purchase) result — records the choice; spends nothing.
 data class PhoneSelect(
