@@ -2452,20 +2452,6 @@ fun JobDetailScreen(
                             modifier = Modifier.weight(1f),
                             labelColor = AppColors.Red
                         )
-                        if (!canManualClose) AppButton(
-                            onClick = onComplete,
-                            label = "Completed",
-                            modifier = Modifier.weight(1f),
-                            labelColor = AppColors.Green
-                        )
-                    }
-                    // Office: Close by hand next to Completed (two rows so the labels fit).
-                    if (canManualClose) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppButton(
-                            onClick = { vm.loadPartChoices(jobId); showManualClose = true },
-                            label = "Close by hand",
-                            modifier = Modifier.weight(1f).testTag("manual-close-btn")
-                        )
                         AppButton(
                             onClick = onComplete,
                             label = "Completed",
@@ -2473,6 +2459,7 @@ fun JobDetailScreen(
                             labelColor = AppColors.Green
                         )
                     }
+                    // David 2026-12-19: no separate Close by hand button; Charge Payment opens Manual closing.
                 } }
             }
             }   // end else -> LazyColumn (Details tab)

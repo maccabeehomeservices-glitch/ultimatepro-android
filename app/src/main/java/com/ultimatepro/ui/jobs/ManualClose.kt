@@ -97,7 +97,7 @@ fun ManualCloseDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Close job by hand", fontWeight = FontWeight.Bold) },
+        title = { Text("Manual closing", fontWeight = FontWeight.Bold) },
         text = {
             @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
             Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

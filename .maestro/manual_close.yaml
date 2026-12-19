@@ -14,15 +14,16 @@ appId: com.ultimatepro.staging
 - extendedWaitUntil:
     visible: "Job Details"
     timeout: 20000
+# David 2026-12-19: one button. Charge Payment opens Manual closing when there is no unpaid invoice.
 - scrollUntilVisible:
     element:
-      id: "manual-close-btn"
+      id: "charge-payment-btn"
     timeout: 30000
-- assertVisible:
-    id: "charge-payment-btn"
-- tapOn:
+- assertNotVisible:
     id: "manual-close-btn"
-- assertVisible: "Close job by hand"
+- tapOn:
+    id: "charge-payment-btn"
+- assertVisible: "Manual closing"
 - assertVisible: "No invoice is sent.*"
 - tapOn:
     id: "manual-close-amount"
@@ -47,7 +48,7 @@ appId: com.ultimatepro.staging
     visible: "Job closed"
     timeout: 30000
 - extendedWaitUntil:
-    notVisible: "Close job by hand"
+    notVisible: "Manual closing"
     timeout: 30000
 # The split posts with the close; re-open the job to read it.
 - back
@@ -72,4 +73,4 @@ appId: com.ultimatepro.staging
 - assertVisible: ".5.00"
 - assertVisible: "Tech share: Not paid yet"
 - assertNotVisible:
-    id: "manual-close-btn"
+    id: "charge-payment-btn"
