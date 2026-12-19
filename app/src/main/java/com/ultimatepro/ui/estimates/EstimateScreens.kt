@@ -153,6 +153,12 @@ data class EstimateBuildState(
 @HiltViewModel
 class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
     private val _s = MutableStateFlow(EstimateBuildState()); val state = _s.asStateFlow()
+    // David 2026-12-19: "Can add or change tax" (per person). Off: tax shown read only, no Taxable switch, spoken tax ignored.
+    val canTax = MutableStateFlow(true)
+    private fun loadCanTax() = viewModelScope.launch {
+        canTax.value = com.ultimatepro.domain.model.canChangeTax(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() })
+    }
+    init { loadCanTax() }
     // David's 103: whenever lines change, re-work percentage discounts (main list and every tier).
     private fun withPct(st: EstimateBuildState) = st.copy(
         lineItems = DiscountMath.apply(st.lineItems),
@@ -377,8 +383,8 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
             if (gbb) withNotes.copy(tiers = withNotes.tiers.mapIndexed { i, t -> if (i == s.selectedGbbTab) t.copy(lineItems = t.lineItems + added) else t })
             else withNotes.copy(lineItems = withNotes.lineItems + added)
         }
-        if (d.tax == "on" && st.appliedTax == null) addTax()
-        if (d.tax == "off" && st.appliedTax != null) removeTax()
+        if (canTax.value && d.tax == "on" && st.appliedTax == null) addTax()
+        if (canTax.value && d.tax == "off" && st.appliedTax != null) removeTax()
         val toCheck = added.count { it.check && it.unit_price == 0.0 }
         _s.update { it.copy(error = if (toCheck > 0) "${added.size} lines added. $toCheck need a price (marked Check this)." else "${added.size} lines added") }
         return plan.ask
@@ -1579,7 +1585,9 @@ fun EstimateBuildScreen(
                      else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val canTax by vm.canTax.collectAsState()
+                if (!canTax) Text("Set by the office", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (canTax) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (st.appliedTax != null) AppButton(onClick = { vm.removeTax() }, label = "Remove", modifier = Modifier.weight(1f))
                     if (st.appliedTax == null) AppButton(onClick = { vm.addTax() }, label = "Add tax", loading = st.taxBusy, modifier = Modifier.weight(1f))
                     else AppButton(onClick = { showTaxPicker = true }, label = "Change", modifier = Modifier.weight(1f))

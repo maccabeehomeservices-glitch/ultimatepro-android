@@ -80,6 +80,12 @@ data class PickedEntry(
 class PricebookPickerViewModel @Inject constructor(
     private val repo: CrmRepository
 ) : ViewModel() {
+    // David 2026-12-19: "Can add or change tax" (per person). Off: tax shown read only, no Taxable switch, spoken tax ignored.
+    val canTax = MutableStateFlow(true)
+    private fun loadCanTax() = viewModelScope.launch {
+        canTax.value = com.ultimatepro.domain.model.canChangeTax(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() })
+    }
+    init { loadCanTax() }
 
     private val _categories = MutableStateFlow<List<PricebookCategory>>(emptyList())
     val categories = _categories.asStateFlow()
@@ -856,8 +862,9 @@ fun PricebookItemDetailScreen(
                         )
                     }
 
-                    // Taxable toggle
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    // Taxable toggle (David 2026-12-19: only with "Can add or change tax")
+                    val canTax by vm.canTax.collectAsState()
+                    if (canTax) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text("Taxable", fontWeight = FontWeight.SemiBold)
                             Text("Apply tax to this item", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

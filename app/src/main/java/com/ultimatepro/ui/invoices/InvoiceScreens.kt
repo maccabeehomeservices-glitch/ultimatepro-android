@@ -60,6 +60,12 @@ import javax.inject.Inject
 // ─── Invoice ViewModel ────────────────────────────────────────────────────
 @HiltViewModel
 class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
+    // David 2026-12-19: "Can add or change tax" (per person). Off: tax shown read only, no Taxable switch, spoken tax ignored.
+    val canTax = MutableStateFlow(true)
+    private fun loadCanTax() = viewModelScope.launch {
+        canTax.value = com.ultimatepro.domain.model.canChangeTax(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() })
+    }
+    init { loadCanTax() }
     // David's 81f: PATCH /invoices/:id/notes (any time, signed and paid too).
     suspend fun saveNotes(id: String, notes: String): Boolean = repo.patchInvoiceNotes(id, notes).also { if (it) loadInv(id) }
     private val _invs = MutableStateFlow<List<Invoice>>(emptyList()); val invoices = _invs.asStateFlow()
@@ -357,8 +363,8 @@ class InvoiceViewModel @Inject constructor(private val repo: CrmRepository) : Vi
     /** Voice to invoice: after the spoken lines are saved, put the notes on top and run Add tax / Remove. */
     fun applyVoiceExtras(inv: Invoice, notes: String?, tax: String?) = viewModelScope.launch {
         if (notes != null) repo.patchInvoiceNotes(inv.id, com.ultimatepro.ui.common.addOnTop(inv.notes, notes))
-        if (tax == "on" && inv.tax_enabled != true) addTax(inv).join()
-        if (tax == "off" && inv.tax_enabled == true) removeTax(inv.id).join()
+        if (canTax.value && tax == "on" && inv.tax_enabled != true) addTax(inv).join()
+        if (canTax.value && tax == "off" && inv.tax_enabled == true) removeTax(inv.id).join()
         loadInv(inv.id)
     }
 }
@@ -683,7 +689,9 @@ fun InvoiceDetailScreen(
                     Text(if (taxOn) "${i.tax_area_name?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}% on materials${if (i.tax_labor == true) " and labor" else ""}"
                          else if (i.tax_enabled == null && i.tax_total > 0) "Taxed by line" else "No tax on this invoice",
                          color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (i.status !in listOf("paid", "void", "cancelled")) {
+                    val canTax by vm.canTax.collectAsState()
+                    if (!canTax && i.status !in listOf("paid", "void", "cancelled")) Text("Set by the office", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (canTax && i.status !in listOf("paid", "void", "cancelled")) {
                         Spacer(Modifier.height(8.dp))
                         val busy by vm.taxBusy.collectAsState()
                         if (taxOn) AppButton(onClick = { vm.removeTax(i.id) }, label = "Remove tax", loading = busy, modifier = Modifier.fillMaxWidth())

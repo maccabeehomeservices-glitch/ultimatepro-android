@@ -49,6 +49,9 @@ fun canUi(role: String?, perms: Map<String, String>?, section: String, level: St
 
 // On/off switches live in the flat map as "toggle:<key>" -> "true"/"false".
 fun canDo(perms: Map<String, String>?, key: String): Boolean = perms?.get("toggle:$key") == "true"
+// David 2026-12-19 "Can add or change tax": a stored login from before the switch has no value and
+// counts as allowed (the server decides either way). Mirrors web useAuth canChangeTax().
+fun canChangeTax(perms: Map<String, String>?): Boolean = perms?.get("toggle:change_tax") != "false"
 // All jobs (calendar, map, alerts, leads): a jobs level above own-only, or an own-only person with
 // "See all jobs" on. Mirrors web useAuth seesAllJobs().
 fun seesAllJobs(perms: Map<String, String>?): Boolean {

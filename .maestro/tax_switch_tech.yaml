@@ -1,0 +1,50 @@
+# David 2026-12-19 "Can add or change tax", as the e2e technician. Run with CAN_TAX=true or false
+# after setting the technician's switch through the API. Staging only; nothing is saved.
+appId: com.ultimatepro.staging
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- extendedWaitUntil:
+    visible: "Sign In"
+    timeout: 60000
+- tapOn: "Email"
+- inputText: "tech.e2e@demo.local"
+- hideKeyboard
+- tapOn: "Password"
+- inputText: "Tech#Demo2026"
+- hideKeyboard
+- tapOn:
+    text: "Sign In"
+    index: 1
+- extendedWaitUntil:
+    notVisible: "Welcome back"
+    timeout: 120000
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Estimates"
+- tapOn: "Estimates"
+- tapOn: "New Estimate"
+- tapOn: "Search.*"
+- inputText: "NoSource"
+- extendedWaitUntil:
+    visible: "TEST NoSource"
+    timeout: 30000
+- tapOn: "TEST NoSource"
+- scrollUntilVisible:
+    element: "No tax on this estimate"
+- runFlow:
+    when:
+      true: ${CAN_TAX == 'true'}
+    commands:
+      - scrollUntilVisible:
+          element: "Add tax"
+      - assertNotVisible: "Set by the office"
+- runFlow:
+    when:
+      true: ${CAN_TAX == 'false'}
+    commands:
+      - scrollUntilVisible:
+          element: "Set by the office"
+      - assertNotVisible: "Add tax"
