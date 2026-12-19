@@ -42,12 +42,13 @@ appId: com.ultimatepro.staging
 - hideKeyboard
 - tapOn:
     id: "manual-close-save"
+# The short "Job closed" message first (it fades), then the dialog is gone.
+- extendedWaitUntil:
+    visible: "Job closed"
+    timeout: 30000
 - extendedWaitUntil:
     notVisible: "Close job by hand"
     timeout: 30000
-- extendedWaitUntil:
-    visible: "Job closed"
-    timeout: 10000
 # The split posts with the close; re-open the job to read it.
 - back
 - scrollUntilVisible:

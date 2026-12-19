@@ -86,6 +86,7 @@ fun ManualCloseDialog(
     LaunchedEffect(methods) { if (methods.none { it.key == method }) method = methods.firstOrNull()?.key ?: "cash" }
     val parts = remember { mutableStateListOf<PartRow>() }
     var fees by remember { mutableStateOf("") }
+    var feesBy by remember { mutableStateOf("company") }   // David 2026-12-19: who paid the fee, like parts
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val providers = partChoices.ifEmpty { listOf("company") }
@@ -138,6 +139,12 @@ fun ManualCloseDialog(
                 OutlinedTextField(fees, { fees = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Fees (optional)") },
                     supportingText = { Text("Card or processing fee") }, prefix = { Text("$") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Who paid it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("company" to "Company", "tech" to "Tech").forEach { (k, l) ->
+                        FilterChip(selected = feesBy == k, onClick = { feesBy = k }, label = { Text(l) })
+                    }
+                }
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall) }
             }
@@ -153,6 +160,7 @@ fun ManualCloseDialog(
                     put("method", method)
                     put("parts", parts.filter { it.name.isNotBlank() }.map { mapOf("name" to it.name.trim(), "cost" to (it.cost.toDoubleOrNull() ?: 0.0), "provider" to it.provider) })
                     fees.toDoubleOrNull()?.let { put("fees", it) }
+                    put("fees_by", feesBy)
                     if (notes.isNotBlank()) put("notes", notes.trim())
                 }
                 vm.save(jobId, body) { ok, msg -> if (ok) onClosed(msg) else error = msg }
