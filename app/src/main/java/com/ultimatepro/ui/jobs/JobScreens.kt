@@ -2143,37 +2143,6 @@ fun JobDetailScreen(
                 } }
             }
 
-            // Tech Permissions management (sender / owner of the job)
-            if (isPartnerSender) {
-                item { CRMCard {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        AppButton(onClick = { showTechPerms = true }, label = "Edit")
-                    }
-                    val permLabels = mapOf(
-                        "collect_payments" to "Collect Payments",
-                        "add_notes"        to "Add Notes",
-                        "take_photos"      to "Take Photos",
-                        "edit_details"     to "Edit Job Details",
-                        "cancel_job"       to "Cancel Job",
-                        "view_history"     to "View Job History"
-                    )
-                    permLabels.forEach { (key, label) ->
-                        val allowed = job.tech_permissions[key] == true
-                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (allowed) Icons.Default.CheckCircle else Icons.Default.Cancel,
-                                null,
-                                tint = if (allowed) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(label, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                } }
-            }
-
             // Actions
             item {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2359,6 +2328,37 @@ fun JobDetailScreen(
                 com.ultimatepro.domain.model.canPermission(perms, "jobs", "full") &&
                 com.ultimatepro.domain.model.canPermission(perms, "payments_refunds", "full") &&
                 com.ultimatepro.domain.model.canDo(perms, "mark_completed")
+            // Tech Permissions management (sender / owner of the job). David 2026-12-19: under the photos, same spot as web.
+            if (isPartnerSender) {
+                item { CRMCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Partner Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        AppButton(onClick = { showTechPerms = true }, label = "Edit")
+                    }
+                    val permLabels = mapOf(
+                        "collect_payments" to "Collect Payments",
+                        "add_notes"        to "Add Notes",
+                        "take_photos"      to "Take Photos",
+                        "edit_details"     to "Edit Job Details",
+                        "cancel_job"       to "Cancel Job",
+                        "view_history"     to "View Job History"
+                    )
+                    permLabels.forEach { (key, label) ->
+                        val allowed = job.tech_permissions[key] == true
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (allowed) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                                null,
+                                tint = if (allowed) AppColors.Green else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(label, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } }
+            }
+
             // QA#73: Profit Allocation (web parity). Money field: owner / admin / manager only.
             if (!isTech) item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
