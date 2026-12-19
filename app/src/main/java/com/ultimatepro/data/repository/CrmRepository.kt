@@ -580,7 +580,9 @@ class CrmRepository @Inject constructor(
     suspend fun decideRosterClaim(id: String, confirm: Boolean, reason: String = "") =
         call { api.decideRosterClaim(id, if (confirm) "confirm" else "reject", if (confirm) emptyMap() else mapOf("reason" to reason)) }
     suspend fun getZelle() = call { api.getZelle() }
-    suspend fun saveZelle(name: String, handle: String) = call { api.saveZelle(mapOf("name" to name, "handle" to handle)) }
+    // David 2026-12-19: email, phone and Zelle tag are separate; fill any or all.
+    suspend fun saveZelle(name: String, email: String, phone: String, tag: String) =
+        call { api.saveZelle(mapOf("name" to name, "email" to email, "phone" to phone, "tag" to tag)) }
     suspend fun deleteZelleQr() = call { api.deleteZelleQr() }
     suspend fun uploadZelleQr(file: java.io.File): Result<Map<String, Any?>> = try {
         val part = MultipartBody.Part.createFormData("qr", file.name, file.readBytes().toRequestBody("image/*".toMediaTypeOrNull()))

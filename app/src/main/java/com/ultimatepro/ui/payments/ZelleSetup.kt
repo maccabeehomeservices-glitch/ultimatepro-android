@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
-data class ZelleDetails(val name: String = "", val handle: String = "", val qrUrl: String = "")
+data class ZelleDetails(val name: String = "", val email: String = "", val phone: String = "", val tag: String = "", val qrUrl: String = "")
 
 @HiltViewModel
 class ZelleSetupViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
@@ -42,7 +42,8 @@ class ZelleSetupViewModel @Inject constructor(private val repo: CrmRepository) :
     private val _msg = MutableStateFlow<String?>(null)
     val msg = _msg.asStateFlow()
 
-    private fun parse(m: Map<String, Any?>) = ZelleDetails(m["name"]?.toString().orEmpty(), m["handle"]?.toString().orEmpty(), m["qr_url"]?.toString().orEmpty())
+    private fun parse(m: Map<String, Any?>) = ZelleDetails(m["name"]?.toString().orEmpty(), m["email"]?.toString().orEmpty(),
+        m["phone"]?.toString().orEmpty(), m["tag"]?.toString().orEmpty(), m["qr_url"]?.toString().orEmpty())
     private fun take(r: Result<Map<String, Any?>>, ok: String?) {
         when (r) {
             is Result.Success -> { _z.value = parse(r.data); ok?.let { _msg.value = it } }
@@ -51,7 +52,7 @@ class ZelleSetupViewModel @Inject constructor(private val repo: CrmRepository) :
         }
     }
     fun load() = viewModelScope.launch { (repo.getZelle() as? Result.Success)?.let { _z.value = parse(it.data) } ?: run { if (_z.value == null) _z.value = ZelleDetails() } }
-    fun save(name: String, handle: String) = viewModelScope.launch { _busy.value = true; take(repo.saveZelle(name.trim(), handle.trim()), "Zelle details saved"); _busy.value = false }
+    fun save(f: ZelleDetails) = viewModelScope.launch { _busy.value = true; take(repo.saveZelle(f.name.trim(), f.email.trim(), f.phone.trim(), f.tag.trim()), "Zelle details saved"); _busy.value = false }
     fun upload(file: File) = viewModelScope.launch { _busy.value = true; take(repo.uploadZelleQr(file), "QR code saved"); file.delete(); _busy.value = false }
     fun removeQr() = viewModelScope.launch { _busy.value = true; take(repo.deleteZelleQr(), null); _busy.value = false }
     fun clearMsg() { _msg.value = null }
@@ -62,10 +63,9 @@ fun ZelleSetupCard(canEdit: Boolean, onMessage: (String) -> Unit, vm: ZelleSetup
     val z by vm.z.collectAsState()
     val busy by vm.busy.collectAsState()
     val msg by vm.msg.collectAsState()
-    var name by remember { mutableStateOf("") }
-    var handle by remember { mutableStateOf("") }
+    var form by remember { mutableStateOf(ZelleDetails()) }
     LaunchedEffect(Unit) { vm.load() }
-    LaunchedEffect(z) { z?.let { name = it.name; handle = it.handle } }
+    LaunchedEffect(z) { z?.let { form = it } }
     LaunchedEffect(msg) { msg?.let { onMessage(it); vm.clearMsg() } }
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -85,19 +85,24 @@ fun ZelleSetupCard(canEdit: Boolean, onMessage: (String) -> Unit, vm: ZelleSetup
             Text("Roster techs see these on their report link and pay you with Zelle. Their payment stays Pending until you confirm it on their report.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val cur = z
-            if (cur == null) CircularProgressIndicator() else ZelleFields(cur, canEdit, busy, name, handle, { name = it }, { handle = it },
-                onSave = { vm.save(name, handle) }, onRemoveQr = { vm.removeQr() }, onPick = { picker.launch("image/*") })
+            if (cur == null) CircularProgressIndicator() else ZelleFields(cur, canEdit, busy, form, { form = it },
+                onSave = { vm.save(form) }, onRemoveQr = { vm.removeQr() }, onPick = { picker.launch("image/*") })
         }
     }
 }
 
 @Composable
-private fun ZelleFields(cur: ZelleDetails, canEdit: Boolean, busy: Boolean, name: String, handle: String,
-                        onName: (String) -> Unit, onHandle: (String) -> Unit, onSave: () -> Unit, onRemoveQr: () -> Unit, onPick: () -> Unit) {
+private fun ZelleFields(cur: ZelleDetails, canEdit: Boolean, busy: Boolean, form: ZelleDetails,
+                        onForm: (ZelleDetails) -> Unit, onSave: () -> Unit, onRemoveQr: () -> Unit, onPick: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(name, onName, label = { Text("Name on Zelle") }, placeholder = { Text("Your business name") }, enabled = canEdit,
+            OutlinedTextField(form.name, { onForm(form.copy(name = it)) }, label = { Text("Name on Zelle") }, placeholder = { Text("Your business name") }, enabled = canEdit,
                 singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
-            OutlinedTextField(handle, onHandle, label = { Text("Zelle email or phone") }, placeholder = { Text("pay@yourcompany.com") }, enabled = canEdit,
+            // David 2026-12-19: fill any or all; the link page shows each one that is filled.
+            OutlinedTextField(form.email, { onForm(form.copy(email = it)) }, label = { Text("Zelle email") }, placeholder = { Text("pay@yourcompany.com") }, enabled = canEdit,
+                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
+            OutlinedTextField(form.phone, { onForm(form.copy(phone = it)) }, label = { Text("Zelle phone") }, placeholder = { Text("(757) 555-0100") }, enabled = canEdit,
+                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
+            OutlinedTextField(form.tag, { onForm(form.copy(tag = it)) }, label = { Text("Zelle tag") }, placeholder = { Text("yourcompany") }, enabled = canEdit,
                 singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
             if (canEdit) AppButton(onClick = onSave, label = "Save Zelle details", fillMaxWidth = true, loading = busy, enabled = !busy)
             Text("Zelle QR code", fontWeight = FontWeight.Medium)

@@ -1997,6 +1997,17 @@ fun JobDetailScreen(
                     Text(job.cancel_reason, style = MaterialTheme.typography.bodyMedium)
                 } }
             }
+            // Send To: unified (roster tech, app user, partner). David 2026-12-19: sits above the customer card (web parity).
+            if (job.status !in listOf("deleted", "cancelled")) {
+                item {
+                    AppButton(
+                        onClick = { vm.loadSendToRecipients(job); showSendToDialog = true },
+                        label = "Send To",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        leadingIcon = Icons.Default.Share
+                    )
+                }
+            }
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Customer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -2166,15 +2177,6 @@ fun JobDetailScreen(
             // Actions
             item {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Send To — unified: roster tech, app user, partner
-                    if (job.status !in listOf("deleted", "cancelled")) {
-                        AppButton(
-                            onClick = { vm.loadSendToRecipients(job); showSendToDialog = true },
-                            label = "Send To",
-                            modifier = Modifier.fillMaxWidth(),
-                            leadingIcon = Icons.Default.Share
-                        )
-                    }
                     if (jobEstimates.isEmpty()) {
                         // No estimates yet — single create button
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2250,34 +2252,6 @@ fun JobDetailScreen(
                     }
                 }
             }
-            // QA#73: Profit Allocation (web parity). Money field: owner / admin / manager only.
-            if (!isTech) item { CRMCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Profit Allocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        val src = job.override_source_pct; val tech = job.override_tech_pct
-                        fun m(d: Double) = formatMoney(d)
-                        val dollarParts = if (job.profit_override == true) listOfNotNull(
-                            job.override_source_amount?.let { "Source ${m(it)}" } ?: src?.let { "Source ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
-                            job.override_tech_amount?.let { "Tech ${m(it)}" } ?: tech?.let { "Tech ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
-                            job.override_parts?.let { "Parts ${m(it)}" }, job.override_fees?.let { "Card fee ${m(it)}" },
-                            job.override_custom_fee?.let { "${job.override_custom_fee_label ?: "Other fee"} ${m(it)}" }) else emptyList()
-                        val hasDollar = job.profit_override == true && listOf(job.override_tech_amount, job.override_source_amount, job.override_parts, job.override_fees, job.override_custom_fee).any { it != null }
-                        val line = if (hasDollar) "Custom split: ${dollarParts.joinToString(" · ")} · Company keeps the rest"
-                        else if (job.profit_override == true && src != null && tech != null) {
-                            val sum = src + tech
-                            fun f(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.2f".format(d)
-                            if (sum > 100) "Source ${f(src)}% + Tech ${f(tech)}% = ${f(sum)}% (exceeds 100%). Adjust before completing."
-                            else "Custom split: Source ${f(src)}% · Tech ${f(tech)}% · Company ${f(100 - sum)}%"
-                        } else "Default split: from source + tech defaults"
-                        Text(line, style = MaterialTheme.typography.bodySmall,
-                            color = if (line.contains("exceeds")) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    AppButton(onClick = { showProfitEdit = true }, label = "Edit")
-                }
-                // David 2026-12-18 (2): what was posted when the job closed (hidden on 403 / not posted)
-                if (job.status == "completed") JobSplitBlock(jobId, refreshKey = job.status)
-            } }
             // Before/After photos — side by side
             item { CRMCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2379,36 +2353,40 @@ fun JobDetailScreen(
                     }
                 }
             } }
-            // Parts section
-            item { CRMCard {
-                Text("Parts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                if (state.parts.isEmpty()) {
-                    Text("No parts added yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    state.parts.forEach { part ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(part.name, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "${formatMoney(part.cost)} · ${when (part.provider) { "tech" -> "Tech pays"; "source" -> "Job source paid (paid back)"; else -> "Company pays" }}",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { vm.deletePart(jobId, part.id) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            } }
             // David 2026-12-18 (2): close by hand (office: Jobs full + Payments full + "Mark completed"; not partner jobs)
             val openJob = job.status !in listOf("deleted", "cancelled", "completed")
             val canManualClose = openJob && job.sent_to_company_id == null &&
                 com.ultimatepro.domain.model.canPermission(perms, "jobs", "full") &&
                 com.ultimatepro.domain.model.canPermission(perms, "payments_refunds", "full") &&
                 com.ultimatepro.domain.model.canDo(perms, "mark_completed")
+            // QA#73: Profit Allocation (web parity). Money field: owner / admin / manager only.
+            if (!isTech) item { CRMCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Profit Allocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        val src = job.override_source_pct; val tech = job.override_tech_pct
+                        fun m(d: Double) = formatMoney(d)
+                        val dollarParts = if (job.profit_override == true) listOfNotNull(
+                            job.override_source_amount?.let { "Source ${m(it)}" } ?: src?.let { "Source ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
+                            job.override_tech_amount?.let { "Tech ${m(it)}" } ?: tech?.let { "Tech ${if (it % 1.0 == 0.0) it.toInt() else it}%" },
+                            job.override_parts?.let { "Parts ${m(it)}" }, job.override_fees?.let { "Card fee ${m(it)}" },
+                            job.override_custom_fee?.let { "${job.override_custom_fee_label ?: "Other fee"} ${m(it)}" }) else emptyList()
+                        val hasDollar = job.profit_override == true && listOf(job.override_tech_amount, job.override_source_amount, job.override_parts, job.override_fees, job.override_custom_fee).any { it != null }
+                        val line = if (hasDollar) "Custom split: ${dollarParts.joinToString(" · ")} · Company keeps the rest"
+                        else if (job.profit_override == true && src != null && tech != null) {
+                            val sum = src + tech
+                            fun f(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.2f".format(d)
+                            if (sum > 100) "Source ${f(src)}% + Tech ${f(tech)}% = ${f(sum)}% (exceeds 100%). Adjust before completing."
+                            else "Custom split: Source ${f(src)}% · Tech ${f(tech)}% · Company ${f(100 - sum)}%"
+                        } else "Default split: from source + tech defaults"
+                        Text(line, style = MaterialTheme.typography.bodySmall,
+                            color = if (line.contains("exceeds")) AppColors.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppButton(onClick = { showProfitEdit = true }, label = "Edit")
+                }
+                // David 2026-12-18 (2): what was posted when the job closed (hidden on 403 / not posted)
+                if (job.status == "completed") JobSplitBlock(jobId, refreshKey = job.status)
+            } }
             // Parts + Charge Payment row
             if (job.status !in listOf("deleted", "cancelled")) {
                 item {
@@ -2437,6 +2415,26 @@ fun JobDetailScreen(
                         }
                     }
                 }
+            }
+            // Parts list: only when the job has parts, right under Add Part / Charge Payment (web parity)
+            if (state.parts.isNotEmpty()) {
+                item { CRMCard {
+                    state.parts.forEach { part ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(part.name, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${formatMoney(part.cost)} · ${when (part.provider) { "tech" -> "Tech pays"; "source" -> "Job source paid (paid back)"; else -> "Company pays" }}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { vm.deletePart(jobId, part.id) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                } }
             }
             // Bottom action row
             if (job.status !in listOf("deleted", "cancelled", "completed")) {

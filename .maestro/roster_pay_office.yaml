@@ -59,6 +59,9 @@ appId: com.ultimatepro.staging
 # Payment Methods (on More): the Zelle details the tech sees.
 - stopApp
 - launchApp
+- extendedWaitUntil:
+    visible: "More"
+    timeout: 30000
 - tapOn: "More"
 - scrollUntilVisible:
     element: "Payment Methods"
@@ -67,3 +70,6 @@ appId: com.ultimatepro.staging
     element: "Zelle .roster tech report link."
     centerElement: true
 - assertVisible: "pay@demo.local"
+# David 2026-12-19: separate Zelle phone and tag lines.
+- assertVisible: "7575550100"
+- assertVisible: "demodoor"
