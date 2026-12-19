@@ -105,7 +105,10 @@ fun PermissionPackageEditor(schema: PermSchema, value: Map<String, String>, role
         Column {
             schema.uiSections.forEachIndexed { i, s ->
                 val ts = schema.toggles.filter { it.section == s }
-                val on = ts.filter { value["toggle:${it.key}"] == "true" }
+                // "Charges through the company" counts as on when shown on (inverted for a Team technician).
+                val on = ts.filter { t -> if (t.techInvert && role == "technician")
+                    (!workerType.isNullOrBlank() && workerType != "subcontractor") || value["toggle:${t.key}"] != "true"
+                    else value["toggle:${t.key}"] == "true" }
                 val summary = if (s == "partners") {
                     if (on.isEmpty()) "Off" else on.joinToString(", ") { it.label.substringBefore(' ') }
                 } else {
