@@ -87,11 +87,6 @@ fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean
                 }
                 AppButton(onClick = { pickDate = true }, label = "Change")
             }
-            AutoSaveField("Duration (minutes)", mins?.toString() ?: "", { v ->
-                val s = start ?: run { SaveToasts.show(false, "Duration"); return@AutoSaveField false }
-                val n = v.toLongOrNull() ?: 0
-                save(mapOf("scheduled_local" to s.format(WALL), "scheduled_end_local" to if (n > 0) s.plusMinutes(n).format(WALL) else null))
-            }, Modifier.fillMaxWidth(), toastLabel = "Duration", keyboardType = KeyboardType.Number, display = { if (it.isBlank()) "none" else "$it min" })
             AutoSaveField("Tags (comma separated)", job.tags.joinToString(", "), { v ->
                 save(mapOf("tags" to v.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
             }, Modifier.fillMaxWidth(), toastLabel = "Tags")

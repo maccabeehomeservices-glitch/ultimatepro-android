@@ -1,0 +1,17 @@
+# David 2026-12-19: no Duration field in the in-place Job details card; Scheduled row stays.
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn:
+    text: "Jobs"
+- tapOn: "(DEMO-J|JOB)-.*"
+- scrollUntilVisible:
+    element:
+      text: "Job details"
+    direction: DOWN
+- scrollUntilVisible:
+    element:
+      text: "Tags.*"
+    direction: DOWN
+- assertVisible: "Scheduled"
+- assertNotVisible: "Duration.*"
