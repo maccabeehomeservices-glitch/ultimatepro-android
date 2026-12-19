@@ -256,6 +256,7 @@ class CrmRepository @Inject constructor(
     suspend fun getMe()                                              = call { api.getMe() }
     suspend fun getTaxArea(city: String, state: String?)             = call { api.getTaxArea(city, state) }
     suspend fun quickTaxArea(city: String, state: String?, rate: Double) = call { api.quickTaxArea(mapOf("city" to city, "state" to state, "rate" to rate)) }
+    suspend fun getTaxDefault(jobId: String?, customerId: String?)     = call { api.getTaxDefault(jobId?.takeIf { it.isNotBlank() }, customerId?.takeIf { it.isNotBlank() }) }
     suspend fun setEstimateTax(id: String, body: Map<String, Any?>)  = call { api.setEstimateTax(id, body) }
     suspend fun setInvoiceTax(id: String, body: Map<String, Any?>)   = call { api.setInvoiceTax(id, body) }
     suspend fun getNotificationPrefs()                               = call { api.getNotificationPrefs() }

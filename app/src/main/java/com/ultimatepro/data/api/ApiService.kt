@@ -26,6 +26,9 @@ interface ApiService {
     // David's 77: tax by job address
     @GET("company/tax-area")
     suspend fun getTaxArea(@Query("city") city: String, @Query("state") state: String?): Response<Map<String, Any?>>
+    // David 2026-12-19: the tax a NEW estimate / invoice / manual closing starts with (same rule as the server's save)
+    @GET("company/tax-default")
+    suspend fun getTaxDefault(@Query("job_id") jobId: String?, @Query("customer_id") customerId: String?): Response<Map<String, Any?>>
     @POST("company/tax-areas/quick")
     suspend fun quickTaxArea(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
     @PUT("estimates/{id}/tax")

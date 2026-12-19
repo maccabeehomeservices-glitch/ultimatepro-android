@@ -429,6 +429,7 @@ fun TeamMembersScreen(
             isNew   = false,
             isOwner = user.role == "owner",
             payUserId = if (s.canPay) user.id else null,
+            workerType = user.worker_type,
             reminderChannels = user.reminder_channels,
             reminderMinutes = s.techReminderMinutes,
             schema  = s.permSchema,
@@ -596,6 +597,7 @@ private fun TeamMemberFormDialog(
     newRoleMode: Boolean = false,
     isOwner: Boolean = false,
     payUserId: String? = null,
+    workerType: String? = null,   // 2026-12-19: W2 always charges through the company
     reminderChannels: Map<String, Any?>? = null,
     reminderMinutes: Int? = null,
     schema: PermSchema? = null,
@@ -680,7 +682,7 @@ private fun TeamMemberFormDialog(
                 } else if (schema != null && form.permissions.isNotEmpty()) {
                     Text("Permissions (tap a section to adjust)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                     // Changing a switch by hand makes the person Custom (clears the saved role).
-                    PermissionPackageEditor(schema, form.permissions) { form = form.copy(permissions = it, customRoleId = null) }
+                    PermissionPackageEditor(schema, form.permissions, role = form.role, workerType = if (isNew || newRoleMode) null else workerType) { form = form.copy(permissions = it, customRoleId = null) }
                     if (!newRoleMode) {
                         val n = saveAsName
                         if (n == null) AppButton(onClick = { saveAsName = "" }, label = "Save as new role", fillMaxWidth = true)

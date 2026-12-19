@@ -280,6 +280,8 @@ private fun TechFormDialog(
     var notifyMethod  by remember(tech) { mutableStateOf(tech?.notify_method ?: "sms") }
     var offerMode     by remember(tech) { mutableStateOf(tech?.offer_mode ?: "accept_first") }
     var linkPerms     by remember(tech) { mutableStateOf(LINK_EXTRAS.associate { (k, _) -> k to (tech?.link_perms?.get(k) == true) }) }
+    // David 2026-12-19: who the customer pays (link_perms.change_tax = false = through the company). Default: his own. Same as web.
+    var chargesCompany by remember(tech) { mutableStateOf(tech?.link_perms?.get("change_tax") == false) }
     var mapColor      by remember(tech) { mutableStateOf(tech?.map_color ?: "#2E7D32") }
     var splitTax      by remember(tech) { mutableStateOf(tech?.split_tax ?: "company") }
     var fixedAddComm  by remember(tech) { mutableStateOf(tech?.fixed_add_commission != false) }
@@ -397,6 +399,13 @@ private fun TechFormDialog(
                 Text(if (offerMode == "auto_accept") "Every job goes straight out as the full job text with their private job link."
                      else "They first get a short preview (no customer details) and reply ACCEPT or REJECT. On accept, the full job text and their job link go out right away.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Charges through the company", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    com.ultimatepro.ui.common.AppSwitch(checked = chargesCompany, onCheckedChange = { chargesCompany = it })
+                }
+                Text(if (chargesCompany) "Card, ScanPay and checks go to the company. The company's tax rules apply."
+                     else "Charges on his own system and pays the company its share on his report. He sets his own tax.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Their job link can also", style = MaterialTheme.typography.labelMedium)
                 LINK_EXTRAS.forEach { (k, l) ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -427,7 +436,7 @@ private fun TechFormDialog(
                     onSave(RosterTechForm(name.trim(), phone.trim(), email.trim(),
                         (commissionPct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                         (ccFeePct.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 10.0),  // same 0-10 cap the old stepper had
-                        notifyMethod, offerMode, linkPerms, mapColor, splitTax, fixedAddComm,
+                        notifyMethod, offerMode, linkPerms + ("change_tax" to !chargesCompany), mapColor, splitTax, fixedAddComm,
                         feeOverrides.mapNotNull { (k, v) -> v.trim().toDoubleOrNull()?.let { k to it } }.toMap()))
                 },
                 enabled  = !saving,

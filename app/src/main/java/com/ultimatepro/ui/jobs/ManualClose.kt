@@ -54,6 +54,16 @@ class ManualCloseViewModel @Inject constructor(private val repo: CrmRepository) 
         _busy.value = false
     }
 
+    // David 2026-12-19: the tax the closing starts with ({decision, area}) and whether this person sets tax.
+    private val _tax = MutableStateFlow<Map<String, Any?>?>(null)
+    val tax = _tax.asStateFlow()
+    private val _canTax = MutableStateFlow(true)
+    val canTax = _canTax.asStateFlow()
+    fun loadTax(jobId: String) = viewModelScope.launch {
+        _canTax.value = com.ultimatepro.domain.model.canChangeTax(repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() })
+        _tax.value = (repo.getTaxDefault(jobId, null) as? Result.Success)?.data
+    }
+
     /** 403 (people who only see their own pay) or posted:false: nothing to show. */
     fun loadSplit(jobId: String) = viewModelScope.launch {
         _split.value = (repo.getJobSplit(jobId) as? Result.Success)?.data?.takeIf { it["posted"] == true }
@@ -90,6 +100,23 @@ fun ManualCloseDialog(
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val providers = partChoices.ifEmpty { listOf("company") }
+    // David 2026-12-19: the amount includes tax. Starts with the company's tax for a company-money job;
+    // for a tech who charges on his own the office sets it. Same as web; the server applies it.
+    LaunchedEffect(jobId) { vm.loadTax(jobId) }
+    val taxInfo by vm.tax.collectAsState()
+    val canTax by vm.canTax.collectAsState()
+    @Suppress("UNCHECKED_CAST") val decision = taxInfo?.get("decision") as? Map<String, Any?>
+    @Suppress("UNCHECKED_CAST") val area = taxInfo?.get("area") as? Map<String, Any?>
+    var taxOn by remember { mutableStateOf(false) }
+    var taxRateText by remember { mutableStateOf("") }
+    LaunchedEffect(taxInfo) {
+        taxOn = decision?.get("tax_enabled") == true
+        // David 2026-12-19: a team member's money is the company's; a roster tech (or 1099 on his own) holds his.
+        if (taxInfo != null) collectedBy = if (taxInfo?.get("charges_through_company") == false) "tech" else "company"
+    }
+    val taxName = decision?.get("tax_area_name")?.toString() ?: area?.get("name")?.toString()
+    val namedRate = sNum(decision?.get("tax_rate")) ?: sNum(area?.get("rate"))
+    val rateNow = if (!taxOn) 0.0 else (if (taxName != null) namedRate else taxRateText.toDoubleOrNull()) ?: 0.0
 
     val amt = amount.toDoubleOrNull()
     val partsOk = parts.all { it.name.isBlank() || it.cost.toDoubleOrNull()?.let { c -> c >= 0 } == true }
@@ -106,6 +133,22 @@ fun ManualCloseDialog(
                 OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Amount charged") },
                     prefix = { Text("$") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("manual-close-amount"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                if (canTax) {
+                    Text("Tax included", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !taxOn, onClick = { taxOn = false }, label = { Text("No tax") }, modifier = Modifier.testTag("manual-close-tax-off"))
+                        FilterChip(selected = taxOn, onClick = { taxOn = true }, modifier = Modifier.testTag("manual-close-tax-on"),
+                            label = { Text(if (taxName != null) "$taxName ${com.ultimatepro.ui.settings.fmtRate(namedRate ?: 0.0)}%" else "Add tax") })
+                    }
+                    if (taxOn && taxName == null) OutlinedTextField(taxRateText, { taxRateText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Tax rate % (city in no tax area)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    val a = amt ?: 0.0
+                    val taxPart = if (rateNow > 0 && a > 0) a - a / (1 + rateNow / 100) else 0.0
+                    Text(if (taxOn) "Of the amount, ${formatMoney(taxPart)} is tax. Used when the job has no invoice yet."
+                         else "No tax on this job. Used when the job has no invoice yet.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text("Who collected it", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("tech" to "Tech", "company" to "Company").forEach { (k, l) ->
@@ -162,6 +205,10 @@ fun ManualCloseDialog(
                     fees.toDoubleOrNull()?.let { put("fees", it) }
                     put("fees_by", feesBy)
                     if (notes.isNotBlank()) put("notes", notes.trim())
+                    if (canTax) {
+                        put("tax_enabled", taxOn)
+                        if (taxOn && taxName == null) put("tax_rate", taxRateText.toDoubleOrNull() ?: 0.0)
+                    }
                 }
                 vm.save(jobId, body) { ok, msg -> if (ok) onClosed(msg) else error = msg }
             }, label = "Save and complete", enabled = canSave, loading = busy, labelColor = AppColors.Green,

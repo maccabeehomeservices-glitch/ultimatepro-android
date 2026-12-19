@@ -156,7 +156,7 @@ fun SettingsScreen(
                 if (canUi(role, perms, "team_settings", "full"))
                     Item("Billing Agreement", Icons.Default.Description, onBillingAgreement,
                         description = "Your agreement text for business accounts on terms")
-                Item("Tax Areas",        Icons.Default.Percent,        onTaxSettings,
+                Item("Tax Rules",        Icons.Default.Percent,        onTaxSettings,
                     description = "Tax rate for each area, and whether labor is taxed")
                 if (canUi(role, perms,"team_settings", "view"))
                     Item("Review Platforms", Icons.Default.Star,   onReviewPlatforms,

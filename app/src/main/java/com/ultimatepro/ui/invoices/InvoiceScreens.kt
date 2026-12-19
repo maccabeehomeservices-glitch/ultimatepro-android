@@ -476,7 +476,7 @@ fun InvoiceDetailScreen(
                 if (city.isNotBlank()) {
                     OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("It applies to this job and is added to Settings, Tax Rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } },
             confirmButton = { if (city.isNotBlank()) AppButton(onClick = { rateText.toDoubleOrNull()?.let { r -> inv?.id?.let { vm.setRateForCity(it, r) } } }, label = "Set tax rate",
@@ -682,16 +682,15 @@ fun InvoiceDetailScreen(
                     }
                 }
                 // Totals
-                // David's 77: Add tax on the invoice (inherited from the estimate, or set here)
-                item { CRMCard {
+                // David's 77: Add tax on the invoice (inherited from the estimate, or set here).
+                // David 2026-12-19: a tech who charges through the company sees no tax card; the company's tax applies.
+                item { val canTax by vm.canTax.collectAsState(); if (canTax) CRMCard {
                     SectionLabel("TAX")
                     val taxOn = i.tax_enabled == true
                     Text(if (taxOn) "${i.tax_area_name?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(i.doc_tax_rate ?: 0.0)}% on materials${if (i.tax_labor == true) " and labor" else ""}"
                          else if (i.tax_enabled == null && i.tax_total > 0) "Taxed by line" else "No tax on this invoice",
                          color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val canTax by vm.canTax.collectAsState()
-                    if (!canTax && i.status !in listOf("paid", "void", "cancelled")) Text("Set by the office", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (canTax && i.status !in listOf("paid", "void", "cancelled")) {
+                    if (i.status !in listOf("paid", "void", "cancelled")) {
                         Spacer(Modifier.height(8.dp))
                         val busy by vm.taxBusy.collectAsState()
                         if (taxOn) AppButton(onClick = { vm.removeTax(i.id) }, label = "Remove tax", loading = busy, modifier = Modifier.fillMaxWidth())

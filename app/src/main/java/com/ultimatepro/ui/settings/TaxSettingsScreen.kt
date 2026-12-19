@@ -54,6 +54,8 @@ data class TaxSettings(
     val defaultRateId: String? = null,
     // David's item 97: take the collected tax off before the split (company choice; a tech's profile can override).
     val splitTaxOff: Boolean = false,
+    // David 2026-12-19: "Add tax automatically" for jobs whose money goes to the company.
+    val autoApply: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "labor_taxable" to laborTaxable,
@@ -61,6 +63,7 @@ data class TaxSettings(
             "cities" to it.cities.map { c -> mapOf("city" to c.city, "state" to c.state) }) },
         "default_rate_id" to defaultRateId,
         "split_tax_off" to splitTaxOff,
+        "auto_apply" to autoApply,
     )
     companion object {
         fun fromMap(m: Map<String, Any>?): TaxSettings {
@@ -77,7 +80,7 @@ data class TaxSettings(
                         if (city.isBlank()) null else TaxCity(city, cm["state"]?.toString().orEmpty())
                     })
             }
-            return TaxSettings(global, rates, m["default_rate_id"]?.toString(), m["split_tax_off"] == true)
+            return TaxSettings(global, rates, m["default_rate_id"]?.toString(), m["split_tax_off"] == true, m["auto_apply"] == true)
         }
     }
 }
@@ -161,7 +164,7 @@ fun TaxSettingsScreen(onBack: () -> Unit, vm: TaxSettingsViewModel = hiltViewMod
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text("Tax Areas", fontWeight = FontWeight.Bold) },
+                    title = { Text("Tax Rules", fontWeight = FontWeight.Bold) },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
                 )
                 ShineHairline()
@@ -181,6 +184,17 @@ fun TaxSettingsScreen(onBack: () -> Unit, vm: TaxSettingsViewModel = hiltViewMod
             CRMCard {
                 Text("Parts and materials are always taxed. Each area decides whether labor is taxed. A city in no area gets no tax rate until you set one on the job.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            CRMCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Add tax automatically", fontWeight = FontWeight.SemiBold)
+                        Text((if (s.tax.autoApply) "On: new estimates, invoices and manual closings get the job city's tax area when the money goes to the company."
+                              else "Off: no tax is added unless someone taps Add tax.") + " Techs who charge on their own set their own tax.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppSwitch(checked = s.tax.autoApply, onCheckedChange = { vm.save(s.tax.copy(autoApply = it)) })
+                }
             }
             CRMCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {

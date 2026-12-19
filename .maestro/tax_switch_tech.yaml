@@ -1,5 +1,6 @@
-# David 2026-12-19 "Can add or change tax", as the e2e technician. Run with CAN_TAX=true or false
-# after setting the technician's switch through the API. Staging only; nothing is saved.
+# David 2026-12-19, as the e2e technician. CAN_TAX=true: he charges on his own (1099, switch set),
+# the tax card shows with Add tax. CAN_TAX=false: he charges through the company, no tax card at all
+# (no "Set by the office" text either). Set him through the API first. Staging only; nothing is saved.
 appId: com.ultimatepro.staging
 ---
 - launchApp:
@@ -32,19 +33,22 @@ appId: com.ultimatepro.staging
     visible: "TEST NoSource"
     timeout: 30000
 - tapOn: "TEST NoSource"
-- scrollUntilVisible:
-    element: "No tax on this estimate"
 - runFlow:
     when:
       true: ${CAN_TAX == 'true'}
     commands:
       - scrollUntilVisible:
+          element: "No tax on this estimate"
+      - scrollUntilVisible:
           element: "Add tax"
-      - assertNotVisible: "Set by the office"
 - runFlow:
     when:
       true: ${CAN_TAX == 'false'}
     commands:
       - scrollUntilVisible:
-          element: "Set by the office"
+          element: "Terms & Conditions"
+      - scroll
+      - scroll
+      - assertNotVisible: "No tax on this estimate"
       - assertNotVisible: "Add tax"
+      - assertNotVisible: "Set by the office"

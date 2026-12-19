@@ -23,7 +23,10 @@ import com.ultimatepro.ui.common.AppSwitch
 //
 // A package is held as a FLAT map: section -> level, plus "toggle:<key>" -> "true"/"false".
 
-data class ToggleDef(val key: String, val section: String, val label: String)
+data class ToggleDef(val key: String, val section: String, val label: String,
+    // David 2026-12-19: for a Team technician the tax switch shows as "Charges through the company" (inverted).
+    val techLabel: String? = null, val techInvert: Boolean = false,
+    val techHintOn: String? = null, val techHintOff: String? = null, val techHintW2: String? = null)
 data class CustomRole(val id: String, val name: String, val baseRole: String, val permissions: Map<String, String>)
 
 data class PermSchema(
@@ -57,7 +60,8 @@ fun flatPackage(raw: Map<*, *>?): Map<String, String> = com.ultimatepro.domain.m
 fun parsePermSchema(d: Map<String, Any?>): PermSchema {
     val strList = { k: String -> (d[k] as? List<*>)?.map { it.toString() } ?: emptyList() }
     val toggles = (d["toggles"] as? List<*>)?.mapNotNull { t ->
-        (t as? Map<*, *>)?.let { ToggleDef(it["key"].toString(), it["section"].toString(), it["label"].toString()) }
+        (t as? Map<*, *>)?.let { ToggleDef(it["key"].toString(), it["section"].toString(), it["label"].toString(),
+            it["tech_label"]?.toString(), it["tech_invert"] == true, it["tech_hint_on"]?.toString(), it["tech_hint_off"]?.toString(), it["tech_hint_w2"]?.toString()) }
     } ?: emptyList()
     val tpl = (d["role_templates"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to flatPackage(v as? Map<*, *>) } ?: emptyMap()
     val labels = (d["role_labels"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v.toString() } ?: emptyMap()
@@ -94,7 +98,8 @@ fun diffPackage(schema: PermSchema?, role: String, pkg: Map<String, String>): Ma
 }
 
 @Composable
-fun PermissionPackageEditor(schema: PermSchema, value: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
+fun PermissionPackageEditor(schema: PermSchema, value: Map<String, String>, role: String? = null, workerType: String? = null,
+                            onChange: (Map<String, String>) -> Unit) {
     var open by remember { mutableStateOf<String?>(null) }
     Surface(shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
@@ -137,7 +142,20 @@ fun PermissionPackageEditor(schema: PermSchema, value: Map<String, String>, onCh
                         }
                         ts.forEach { t ->
                             val k = "toggle:${t.key}"
-                            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (t.techInvert && role == "technician") {
+                                // "Charges through the company": on = the tax switch off. A W2 always charges through the company.
+                                val w2 = !workerType.isNullOrBlank() && workerType != "subcontractor"
+                                val through = w2 || value[k] != "true"
+                                Column {
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(t.techLabel ?: t.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                        AppSwitch(checked = through, onCheckedChange = { on -> if (!w2) onChange(value + (k to (!on).toString())) })
+                                    }
+                                    (if (w2) t.techHintW2 else if (through) t.techHintOn else t.techHintOff)?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            } else Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(t.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                                 AppSwitch(checked = value[k] == "true", onCheckedChange = { onChange(value + (k to it.toString())) })
                             }

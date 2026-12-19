@@ -197,12 +197,31 @@ class EstimateBuildViewModel @Inject constructor(private val repo: CrmRepository
     }
 
     fun setAppliedTax(rate: Double?) { _s.update { it.copy(appliedTax = rate?.takeIf { r -> r > 0 }, taxAreaName = null, taxLabor = null) } }
-    fun setTaxArea(name: String?, rate: Double, labor: Boolean) { _s.update { it.copy(appliedTax = rate, taxAreaName = name, taxLabor = labor) } }
-    fun removeTax() { _s.update { it.copy(appliedTax = null, taxAreaName = null, taxLabor = null) } }
+    fun setTaxArea(name: String?, rate: Double, labor: Boolean) { taxTouched = true; _s.update { it.copy(appliedTax = rate, taxAreaName = name, taxLabor = labor) } }
+    fun removeTax() { taxTouched = true; _s.update { it.copy(appliedTax = null, taxAreaName = null, taxLabor = null) } }
+
+    /** David 2026-12-19: a NEW estimate starts with the company's tax (the job city's area when "Add tax
+     *  automatically" is on and the money goes to the company). Same rule the server applies on save. Same as web. */
+    private var taxTouched = false
+    fun loadTaxDefault(jobId: String?, customerId: String?) = viewModelScope.launch {
+        if (taxTouched || (jobId.isNullOrBlank() && customerId.isNullOrBlank())) return@launch
+        when (val r = repo.getTaxDefault(jobId, customerId)) {
+            is Result.Success -> {
+                if (taxTouched) return@launch
+                @Suppress("UNCHECKED_CAST")
+                val d = r.data["decision"] as? Map<String, Any?>
+                if (d?.get("tax_enabled") == true) _s.update { it.copy(appliedTax = (d["tax_rate"] as? Number)?.toDouble() ?: 0.0,
+                    taxAreaName = d["tax_area_name"]?.toString(), taxLabor = d["tax_labor"] == true) }
+                else _s.update { it.copy(appliedTax = null, taxAreaName = null, taxLabor = null) }
+            }
+            is Result.Error -> {}
+        }
+    }
     fun dismissTaxLookup() { _s.update { it.copy(taxLookupCity = null, taxLookupState = null) } }
 
     /** David's 77: Add tax -> the job's city (else the customer's) picks the tax area. */
     fun addTax() = viewModelScope.launch {
+        taxTouched = true
         val st = _s.value
         val city = st.job?.city?.takeIf { it.isNotBlank() } ?: st.estCity?.takeIf { it.isNotBlank() } ?: st.customer?.city?.takeIf { it.isNotBlank() }
         val state = if (st.job?.city?.isNotBlank() == true) st.job.state else if (st.estCity?.isNotBlank() == true) st.estState else st.customer?.state
@@ -1353,6 +1372,7 @@ fun EstimateBuildScreen(
         if (jobId.isNotBlank()) vm.loadJob(jobId)
         else if (!customerId.isNullOrBlank()) vm.loadCustomer(customerId)
         if (estimateId != null) vm.loadExisting(estimateId)
+        else vm.loadTaxDefault(jobId, customerId)
     }
     LaunchedEffect(picked) {
         if (picked.isNotEmpty()) {
@@ -1575,8 +1595,10 @@ fun EstimateBuildScreen(
             // Notes & Terms
             CRMCard { SectionLabel("NOTES"); OutlinedTextField(st.notes, { vm.setNotes(it) }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
             CRMCard { SectionLabel("TERMS"); OutlinedTextField(st.terms, { vm.setTerms(it) }, label = { Text("Terms & Conditions") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) }
-            // QA#57: Add tax (company rules), same as web
-            CRMCard {
+            // QA#57: Add tax (company rules), same as web.
+            // David 2026-12-19: a tech who charges through the company sees no tax card; the company's tax applies.
+            val canTax by vm.canTax.collectAsState()
+            if (canTax) CRMCard {
                 SectionLabel("TAX")
                 val labor = st.taxLabor ?: st.taxSettings.laborTaxable
                 // name by rate only for estimates taxed before areas (taxLabor null); a one-off rate has no area name
@@ -1585,9 +1607,7 @@ fun EstimateBuildScreen(
                      else "${rateName?.let { "$it " } ?: ""}${com.ultimatepro.ui.settings.fmtRate(st.appliedTax ?: 0.0)}% on materials${if (labor) " and labor" else ""}",
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                val canTax by vm.canTax.collectAsState()
-                if (!canTax) Text("Set by the office", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (canTax) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (st.appliedTax != null) AppButton(onClick = { vm.removeTax() }, label = "Remove", modifier = Modifier.weight(1f))
                     if (st.appliedTax == null) AppButton(onClick = { vm.addTax() }, label = "Add tax", loading = st.taxBusy, modifier = Modifier.weight(1f))
                     else AppButton(onClick = { showTaxPicker = true }, label = "Change", modifier = Modifier.weight(1f))
@@ -1598,13 +1618,13 @@ fun EstimateBuildScreen(
                 title = { Text("Change tax area") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (st.taxSettings.rates.isEmpty()) Text("No tax areas set up yet. Add them in Settings, Tax Areas.")
+                        if (st.taxSettings.rates.isEmpty()) Text("No tax areas set up yet. Add them in Settings, Tax Rules.")
                         st.taxSettings.rates.forEach { r ->
                             AppButton(onClick = { vm.setTaxArea(r.name, r.rate, r.laborTaxable); showTaxPicker = false },
                                 label = "${r.name}${if (r.id == st.taxSettings.defaultRateId) " (default)" else ""}  ${com.ultimatepro.ui.settings.fmtRate(r.rate)}%",
                                 modifier = Modifier.fillMaxWidth())
                         }
-                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are always taxed. Each area sets whether labor is taxed (Settings, Tax Areas).",
+                        if (st.taxSettings.rates.isNotEmpty()) Text("Materials are always taxed. Each area sets whether labor is taxed (Settings, Tax Rules).",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -1623,7 +1643,7 @@ fun EstimateBuildScreen(
                             if (city.isNotBlank()) {
                                 OutlinedTextField(rateText, { rateText = it }, label = { Text("Tax rate for this city (%)") }, singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                                Text("It applies to this job and is added to Settings, Tax Areas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("It applies to this job and is added to Settings, Tax Rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     },
