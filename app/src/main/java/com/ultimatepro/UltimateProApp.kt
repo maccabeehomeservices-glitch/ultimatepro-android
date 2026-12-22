@@ -26,6 +26,8 @@ class UltimateProApp : Application() {
             setCustomKey("build_timestamp", BuildConfig.BUILD_TIMESTAMP)
         }
         createNotificationChannels()
+        // David 2026-12-22: job photos kept on the phone finish uploading after a restart.
+        com.ultimatepro.data.photos.PhotoUploadQueue.resumeAll(this)
     }
 
     private fun createNotificationChannels() {

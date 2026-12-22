@@ -882,8 +882,9 @@ interface ApiService {
         @Part file: MultipartBody.Part,
         @Query("purpose")     purpose: String?     = "photos",
         @Query("entity_type") entityType: String?  = null,
-        @Query("entity_id")   entityId: String?    = null
-    ): Response<Map<String, String>>
+        @Query("entity_id")   entityId: String?    = null,
+        @Query("client_id")   clientId: String?    = null   // David 2026-12-22: same photo sent again = same photo, not a copy
+    ): Response<Map<String, Any?>>
 
     @GET("uploads")
     suspend fun getUploads(

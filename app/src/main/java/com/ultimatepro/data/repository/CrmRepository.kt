@@ -693,8 +693,8 @@ class CrmRepository @Inject constructor(
 
     // ── Uploads ───────────────────────────────────────────────────────────
 
-    suspend fun uploadFile(part: okhttp3.MultipartBody.Part, purpose: String? = "photos", entityType: String? = null, entityId: String? = null) =
-        call { api.uploadFile(part, purpose, entityType, entityId) }
+    suspend fun uploadFile(part: okhttp3.MultipartBody.Part, purpose: String? = "photos", entityType: String? = null, entityId: String? = null, clientId: String? = null) =
+        call { api.uploadFile(part, purpose, entityType, entityId, clientId) }
 
     suspend fun getUploads(entityType: String, entityId: String, purpose: String? = null) =
         call { api.getUploads(entityType, entityId, purpose) }

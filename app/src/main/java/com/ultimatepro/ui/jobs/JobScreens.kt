@@ -256,7 +256,9 @@ class JobViewModel @Inject constructor(
             val user = repo.getCurrentUser()
             val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
             _s.update { it.copy(
-                selected        = (r as? Result.Success)?.data,
+                // David 2026-12-22: the screen reloads the job each time it comes back (from the camera too);
+                // with no signal that reload fails, and it used to blank the whole screen. Keep what is shown.
+                selected        = (r as? Result.Success)?.data ?: it.selected?.takeIf { s -> s.id == id },
                 perms           = perms,
                 jobEvents       = null,
                 currentUserRole = user?.role,
@@ -359,6 +361,8 @@ class JobViewModel @Inject constructor(
     private suspend fun fetchPhotos(jobId: String) {
         val before = repo.getUploads("job", jobId, "before_photo")
         val after  = repo.getUploads("job", jobId, "after_photo")
+        // David 2026-12-22: a reload that fails (bad signal) keeps the photos on screen; it used to clear them.
+        if (before !is Result.Success || after !is Result.Success) return
         _s.update { it.copy(
             beforePhotos = (before as? Result.Success)?.data?.map { m ->
                 JobPhoto(
@@ -384,19 +388,6 @@ class JobViewModel @Inject constructor(
     fun updateNotes(jobId: String, notes: String) {
         // QA#71: send "" (not null) when cleared; the server COALESCEs null back to the old notes.
         viewModelScope.launch { repo.updateJob(jobId, mapOf("notes" to notes)) }
-    }
-    fun uploadPhoto(jobId: String, purpose: String, bytes: ByteArray, localUri: Uri? = null) {
-        viewModelScope.launch {
-            // Show local preview immediately while upload is in flight
-            if (localUri != null) {
-                if (purpose == "before_photo") _s.update { it.copy(pendingBeforeUri = localUri) }
-                else _s.update { it.copy(pendingAfterUri = localUri) }
-            }
-            val body = bytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
-            val part = MultipartBody.Part.createFormData("file", "photo.jpg", body)
-            repo.uploadFile(part, purpose, "job", jobId)
-            fetchPhotos(jobId)  // suspends until complete, then clears pending URI
-        }
     }
     suspend fun fetchCustomer(id: String): com.ultimatepro.domain.model.Customer? = (repo.getCustomer(id) as? Result.Success)?.data
     fun togglePortalPhoto(jobId: String, url: String, hidden: Boolean) {
@@ -1538,8 +1529,11 @@ fun JobDetailScreen(
     val jobInvoice      = state.jobInvoice
     val beforePhotos    = state.beforePhotos
     val afterPhotos     = state.afterPhotos
-    val pendingBeforeUri = state.pendingBeforeUri
-    val pendingAfterUri  = state.pendingAfterUri
+    val queued by com.ultimatepro.data.photos.PhotoUploadQueue.items.collectAsState()
+    val jobQueued = queued.filter { it.jobId == jobId }
+    LaunchedEffect(Unit) { com.ultimatepro.data.photos.PhotoUploadQueue.refresh(ctx) }
+    var lastQueued by remember { mutableStateOf(jobQueued.size) }
+    LaunchedEffect(jobQueued.size) { if (jobQueued.size < lastQueued) vm.loadPhotos(jobId); lastQueued = jobQueued.size }
     val completion       = state.completion
 
     // TASK 2A: notes editing
@@ -1569,8 +1563,8 @@ fun JobDetailScreen(
     LaunchedEffect(newInvoiceId) {
         if (newInvoiceId != null) { vm.clearNewInvoiceId(); onViewInvoice(newInvoiceId) }
     }
-    var photoTarget  by remember { mutableStateOf("before_photo") }
-    var cameraUri    by remember { mutableStateOf<Uri?>(null) }
+    var photoTarget  by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("before_photo") }
+    var cameraUri    by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Uri?>(null) }
     var viewerPhoto  by remember { mutableStateOf<JobPhoto?>(null) }
     // Save uploaded photo to device gallery (Pictures/UltimatePro)
     val saveToGallery: (ByteArray, String, String) -> Unit = { bytes, jId, purpose ->
@@ -1588,10 +1582,8 @@ fun JobDetailScreen(
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         if (success) {
             cameraUri?.let { u ->
-                ctx.contentResolver.openInputStream(u)?.readBytes()?.let { bytes ->
-                    saveToGallery(bytes, jobId, photoTarget)
-                    vm.uploadPhoto(jobId, photoTarget, bytes, u)
-                }
+                val target = photoTarget
+                com.ultimatepro.data.photos.PhotoUploadQueue.add(ctx, jobId, target, u) { bytes -> saveToGallery(bytes, jobId, target) }
             }
         }
     }
@@ -1618,20 +1610,10 @@ fun JobDetailScreen(
 
     // FIX 2: PickVisualMedia requires API 33+; fall back to GetContent on older devices
     val galleryLauncherNew = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { u ->
-            ctx.contentResolver.openInputStream(u)?.readBytes()?.let { bytes ->
-                saveToGallery(bytes, jobId, photoTarget)
-                vm.uploadPhoto(jobId, photoTarget, bytes, u)
-            }
-        }
+        uri?.let { u -> com.ultimatepro.data.photos.PhotoUploadQueue.add(ctx, jobId, photoTarget, u) }   // already on the phone: no second gallery copy
     }
     val galleryLauncherOld = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { u ->
-            ctx.contentResolver.openInputStream(u)?.readBytes()?.let { bytes ->
-                saveToGallery(bytes, jobId, photoTarget)
-                vm.uploadPhoto(jobId, photoTarget, bytes, u)
-            }
-        }
+        uri?.let { u -> com.ultimatepro.data.photos.PhotoUploadQueue.add(ctx, jobId, photoTarget, u) }   // already on the phone: no second gallery copy
     }
     val launchGallery: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2250,16 +2232,7 @@ fun JobDetailScreen(
                                     }
                                 }
                             }
-                            pendingBeforeUri?.let { uri ->
-                                Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                                    AsyncImage(model = uri, contentDescription = null,
-                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
-                                        contentScale = ContentScale.Crop)
-                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                                    }
-                                }
-                            }
+                            jobQueued.filter { it.purpose == "before_photo" }.forEach { p -> QueuedPhotoTile(p) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 IconButton(onClick = { photoTarget = "before_photo"; launchCamera() },
                                     modifier = Modifier.weight(1f).height(44.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))) {
@@ -2298,16 +2271,7 @@ fun JobDetailScreen(
                                     }
                                 }
                             }
-                            pendingAfterUri?.let { uri ->
-                                Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                                    AsyncImage(model = uri, contentDescription = null,
-                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
-                                        contentScale = ContentScale.Crop)
-                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                                    }
-                                }
-                            }
+                            jobQueued.filter { it.purpose == "after_photo" }.forEach { p -> QueuedPhotoTile(p) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 IconButton(onClick = { photoTarget = "after_photo"; launchCamera() },
                                     modifier = Modifier.weight(1f).height(44.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))) {

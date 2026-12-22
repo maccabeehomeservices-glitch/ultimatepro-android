@@ -254,7 +254,7 @@ class PricebookManageViewModel @Inject constructor(
             val body = bytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
             val part = MultipartBody.Part.createFormData("file", "item.jpg", body)
             when (val r = repo.uploadFile(part, "pricebook_item", "pricebook", null)) {
-                is Result.Success -> onResult(r.data["url"])
+                is Result.Success -> onResult(r.data["url"] as? String)
                 is Result.Error   -> { _error.value = r.message; onResult(null) }
             }
         }
