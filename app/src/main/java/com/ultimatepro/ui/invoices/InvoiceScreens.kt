@@ -606,7 +606,8 @@ fun InvoiceDetailScreen(
                 item { CRMCard {
                     InfoRow(Icons.Default.Person, "Customer", i.customerName)
                     InfoRow(Icons.Default.Info, "Status", i.status.replaceFirstChar { it.uppercase() })
-                    i.due_date?.let { InfoRow(Icons.Default.CalendarToday, "Due", formatDateOnly(it)) }
+                    // David 2026-12-22: due the day the job is completed; before that there is no date.
+                    InfoRow(Icons.Default.CalendarToday, "Due", i.due_date?.let { formatDateOnly(it) } ?: "On completion")
                     if (i.isSigned) InfoRow(Icons.Default.Draw, "Signed", i.customer_signature_date?.let { com.ultimatepro.util.formatLocalInstant(it) } ?: "Yes")
                     i.payment_link?.let { InfoRow(Icons.Default.Link, "Payment Link", it) }
                 } }
