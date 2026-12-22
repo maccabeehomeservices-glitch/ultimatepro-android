@@ -8,7 +8,10 @@ appId: com.ultimatepro.staging
     clearState: true
     permissions:
       all: allow
-- assertVisible: "Sign In"
+# A cleared-state cold start on a loaded emulator can take a while to draw the first frame.
+- extendedWaitUntil:
+    visible: "Sign In"
+    timeout: 90000
 - tapOn: "Email"
 - inputText: "demo@ultimatepro.pro"
 - tapOn: "Password"

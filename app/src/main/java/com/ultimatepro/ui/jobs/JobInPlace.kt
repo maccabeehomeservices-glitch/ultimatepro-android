@@ -62,13 +62,8 @@ fun CustomerInPlaceFields(job: Job, save: suspend (Map<String, Any?>) -> Boolean
 fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean) {
     val z = zoneOf(job)
     val start = localOf(job.scheduled_start, z)
-    val mins = jobDurationMinutes(job)
-    val scope = rememberCoroutineScope()
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
-    var pickedDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
-    val dateState = rememberDatePickerState(initialSelectedDateMillis = (start?.toLocalDate() ?: java.time.LocalDate.now()).atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli())
-    val timeState = rememberTimePickerState(initialHour = start?.hour ?: 8, initialMinute = start?.minute ?: 0, is24Hour = false)
+    val end = localOf(job.scheduled_end, z)?.takeIf { job.scheduled_end != job.scheduled_start }
+    var changing by remember { mutableStateOf(false) }
 
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -83,9 +78,10 @@ fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Scheduled", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(start?.format(SHOW) ?: "not set", style = MaterialTheme.typography.bodyMedium)
+                    Text(start?.let { s -> s.format(SHOW) + (end?.let { " – " + it.format(DateTimeFormatter.ofPattern("h:mm a")) } ?: "") } ?: "not set",
+                        style = MaterialTheme.typography.bodyMedium)
                 }
-                AppButton(onClick = { pickDate = true }, label = "Change")
+                AppButton(onClick = { changing = true }, label = "Change")
             }
             AutoSaveField("Tags (comma separated)", job.tags.joinToString(", "), { v ->
                 save(mapOf("tags" to v.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
@@ -97,36 +93,87 @@ fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean
         }
     }
 
+    if (changing) ScheduleChangeDialog(
+        date = start?.toLocalDate(), start = start?.toLocalTime()?.format(HM).orEmpty(), end = end?.toLocalTime()?.format(HM).orEmpty(),
+        onDismiss = { changing = false }, save = save,
+    )
+}
+
+private val HM = DateTimeFormatter.ofPattern("HH:mm")
+
+/**
+ * David 2026-12-22: the quick schedule change (no Edit screen) picks the date, the start time AND the
+ * arrival-window end, in 15-minute steps, exactly like New Job / Edit. Same as web
+ * components/ScheduleChangeModal.jsx. "No end time" clears the old end (sent as "", Gson drops nulls).
+ */
+@Composable
+private fun ScheduleChangeDialog(date: java.time.LocalDate?, start: String, end: String, onDismiss: () -> Unit, save: suspend (Map<String, Any?>) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var d by remember { mutableStateOf(date ?: java.time.LocalDate.now()) }
+    var s by remember { mutableStateOf(start) }
+    var e by remember { mutableStateOf(end) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var pickDate by remember { mutableStateOf(false) }
+    var pickStart by remember { mutableStateOf(false) }
+    var pickEnd by remember { mutableStateOf(false) }
+    val dateState = rememberDatePickerState(initialSelectedDateMillis = d.atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli())
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Change schedule", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PickRow("Date", d.format(DateTimeFormatter.ofPattern("EEE MMM d, yyyy"))) { pickDate = true }
+                PickRow("Time", if (s.isBlank()) "Tap to select time" else com.ultimatepro.ui.common.quarterLabel(s)) { pickStart = true }
+                PickRow("Arrival window end", when { s.isBlank() -> "Set a time first"; e.isBlank() -> "No end time"; else -> com.ultimatepro.ui.common.quarterLabel(e) }, enabled = s.isNotBlank()) { pickEnd = true }
+                Text("Gives the customer an arrival window (e.g. 2:00 PM – 4:00 PM) instead of an exact time.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                err?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { AppButton(onClick = {
+            val sm = com.ultimatepro.ui.common.quarterMinutes(s); val em = com.ultimatepro.ui.common.quarterMinutes(e)
+            when {
+                s.isBlank() -> err = "Pick a start time."
+                em != null && sm != null && em <= sm -> err = "The arrival window end must be after the start time."
+                else -> {
+                    busy = true; err = null
+                    val startWall = "${d}T$s"
+                    val endWall = if (e.isBlank()) "" else "${d}T$e"
+                    scope.launch {
+                        val ok = save(mapOf("scheduled_local" to startWall, "scheduled_end_local" to endWall))
+                        busy = false
+                        val shown = d.atTime(java.time.LocalTime.parse(s)).format(SHOW) + if (e.isBlank()) "" else " – " + com.ultimatepro.ui.common.quarterLabel(e)
+                        SaveToasts.show(ok, "Scheduled", if (ok) shown else null)
+                        if (ok) onDismiss()
+                    }
+                }
+            }
+        }, label = "Save") },
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") },
+    )
+
     if (pickDate) DatePickerDialog(
         onDismissRequest = { pickDate = false },
         confirmButton = { AppButton(onClick = {
-            dateState.selectedDateMillis?.let { pickedDate = Instant.ofEpochMilli(it).atZone(ZoneId.of("UTC")).toLocalDate() }
-            pickDate = false; pickTime = true
+            dateState.selectedDateMillis?.let { d = Instant.ofEpochMilli(it).atZone(ZoneId.of("UTC")).toLocalDate() }
+            pickDate = false
         }, label = "OK") },
         dismissButton = { AppButton(onClick = { pickDate = false }, label = "Cancel") },
     ) { MondayDatePicker(state = dateState) }
+    if (pickStart) com.ultimatepro.ui.common.QuarterTimeDialog("Select Time", s, onDismiss = { pickStart = false }, onPick = { t -> s = t; pickStart = false })
+    if (pickEnd) com.ultimatepro.ui.common.QuarterTimeDialog("Arrival Window End", e, onDismiss = { pickEnd = false }, onPick = { t -> e = t; pickEnd = false },
+        noneLabel = "No end time",
+        scrollTo = com.ultimatepro.ui.common.QUARTER_TIMES.firstOrNull { (com.ultimatepro.ui.common.quarterMinutes(it) ?: 0) >= (com.ultimatepro.ui.common.quarterMinutes(s) ?: 480) + 120 } ?: "10:00")
+}
 
-    if (pickTime) Dialog(onDismissRequest = { pickTime = false }) {
-        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Select Time", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(16.dp))
-                TimePicker(state = timeState)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    AppButton(onClick = { pickTime = false }, label = "Cancel")
-                    Spacer(Modifier.width(8.dp))
-                    AppButton(onClick = {
-                        pickTime = false
-                        val d = pickedDate ?: start?.toLocalDate() ?: java.time.LocalDate.now()
-                        val s = d.atTime(timeState.hour, timeState.minute)
-                        val end = mins?.let { s.plusMinutes(it).format(WALL) }
-                        scope.launch {
-                            val ok = save(mapOf("scheduled_local" to s.format(WALL), "scheduled_end_local" to end))
-                            SaveToasts.show(ok, "Scheduled", if (ok) s.format(SHOW) else null)
-                        }
-                    }, label = "OK")
-                }
-            }
+@Composable
+private fun PickRow(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

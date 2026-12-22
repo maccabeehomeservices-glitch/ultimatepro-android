@@ -3700,8 +3700,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
     var showTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     val datePickerState = rememberMondayDatePickerState()
-    val timePickerState = rememberTimePickerState(initialHour = 8, initialMinute = 0, is24Hour = false)
-    val endTimePickerState = rememberTimePickerState(initialHour = 10, initialMinute = 0, is24Hour = false)
+    val schedCtx = androidx.compose.ui.platform.LocalContext.current
 
     // ── Assignment ─────────────────────────────────────────────────────────
     var assignCat             by remember { mutableStateOf("self") }
@@ -3884,7 +3883,7 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             }
             // P2.19: arrival-window end — only when date + start + end all set.
             val scheduledEndEdit = if (schedDate.isNotBlank() && schedTime.isNotBlank() && schedEndTime.isNotBlank())
-                "${schedDate}T${schedEndTime}" else null
+                "${schedDate}T${schedEndTime}" else if (schedDate.isNotBlank()) "" else null   // "" clears an old end (Gson drops nulls)
             vm.updateJob(editJobId, mapOf(
                 "type"                    to type,
                 "address"                 to address.ifBlank { null },
@@ -3972,6 +3971,10 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
 
     // ── Save entry point — checks for duplicate first if needed ───────────
     fun doSave(sendToTech: Boolean = false) {
+        // David 2026-12-22: the arrival window ends after it starts.
+        if (schedTime.isNotBlank() && schedEndTime.isNotBlank() && (com.ultimatepro.ui.common.quarterMinutes(schedEndTime) ?: 0) <= (com.ultimatepro.ui.common.quarterMinutes(schedTime) ?: 0)) {
+            android.widget.Toast.makeText(schedCtx, "The arrival window end must be after the start time.", android.widget.Toast.LENGTH_LONG).show(); return
+        }
         // Edit mode has a fixed customer — skip the create-only duplicate flow.
         if (isEdit) { doSaveNow(sendToTechArg = sendToTech); return }
         // If duplicate sheet is already showing, re-show it instead of saving
@@ -4468,48 +4471,23 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
         }
     }
 
-    // ── Time Picker Dialog ─────────────────────────────────────────────────
+    // ── Time pickers: 15-minute steps (David 2026-12-22) ───────────────────
     if (showTimePicker) {
-        Dialog(onDismissRequest = { showTimePicker = false }) {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
-                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Select Time", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(20.dp))
-                    TimePicker(state = timePickerState)
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        AppButton(onClick = { showTimePicker = false }, label = "Cancel")
-                        Spacer(Modifier.width(8.dp))
-                        AppButton(onClick = {
-                            schedTime = "%02d:%02d".format(timePickerState.hour, timePickerState.minute)
-                            showTimePicker = false
-                        }, label = "OK")
-                    }
-                }
-            }
-        }
+        com.ultimatepro.ui.common.QuarterTimeDialog(
+            title = "Select Time", selected = schedTime,
+            onDismiss = { showTimePicker = false },
+            onPick = { t -> schedTime = t; showTimePicker = false },
+        )
     }
 
-    // P2.19: arrival-window "to" time picker
+    // P2.19: arrival-window "to" time
     if (showEndTimePicker) {
-        Dialog(onDismissRequest = { showEndTimePicker = false }) {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
-                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Arrival Window End", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(20.dp))
-                    TimePicker(state = endTimePickerState)
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        AppButton(onClick = { showEndTimePicker = false }, label = "Cancel")
-                        Spacer(Modifier.width(8.dp))
-                        AppButton(onClick = {
-                            schedEndTime = "%02d:%02d".format(endTimePickerState.hour, endTimePickerState.minute)
-                            showEndTimePicker = false
-                        }, label = "OK")
-                    }
-                }
-            }
-        }
+        com.ultimatepro.ui.common.QuarterTimeDialog(
+            title = "Arrival Window End", selected = schedEndTime, noneLabel = "No end time",
+            scrollTo = com.ultimatepro.ui.common.QUARTER_TIMES.firstOrNull { (com.ultimatepro.ui.common.quarterMinutes(it) ?: 0) >= (com.ultimatepro.ui.common.quarterMinutes(schedTime) ?: 480) + 120 } ?: "10:00",
+            onDismiss = { showEndTimePicker = false },
+            onPick = { t -> schedEndTime = t; showEndTimePicker = false },
+        )
     }
 
     // ── Duplicate Customer Sheet ───────────────────────────────────────────

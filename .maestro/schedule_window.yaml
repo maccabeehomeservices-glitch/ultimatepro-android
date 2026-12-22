@@ -1,0 +1,53 @@
+# David 2026-12-22: the quick schedule change on Job Details picks the date, the start time AND the
+# arrival-window end, in 15-minute steps (no 2:07 PM), like New Job / Edit. Needs JOB_NUMBER: a staging
+# E2E job scheduled today 9 to 11 AM (made through the API before the run, deleted after).
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn:
+    text: "Jobs"
+- scrollUntilVisible:
+    element:
+      text: ".*${JOB_NUMBER}.*"
+    direction: DOWN
+- tapOn: ".*${JOB_NUMBER}.*"
+- scrollUntilVisible:
+    element:
+      text: "Tags.*"
+    direction: DOWN
+- assertVisible: ".*9:00 AM – 11:00 AM.*"
+- tapOn:
+    text: "Change"
+    rightOf: "Scheduled"
+- assertVisible: "Change schedule"
+- assertVisible: "Arrival window end"
+- assertVisible: "11:00 AM"
+# Start time: the 15-minute list. Each scroll stops one row past the target so the target is fully on screen.
+- tapOn: "9:00 AM"
+- scrollUntilVisible:
+    element:
+      text: "2:15 PM"
+    direction: DOWN
+- assertVisible: "1:45 PM"
+- assertNotVisible: "2:07 PM"
+- assertNotVisible: "1:50 PM"
+- tapOn: "2:00 PM"
+# End before start is refused.
+- tapOn: "11:00 AM"
+- scrollUntilVisible:
+    element:
+      text: "2:00 PM"
+    direction: DOWN
+- tapOn: "1:45 PM"
+- tapOn: "Save"
+- assertVisible: "The arrival window end must be after the start time."
+# 2 to 4 PM.
+- tapOn: "1:45 PM"
+- scrollUntilVisible:
+    element:
+      text: "4:15 PM"
+    direction: DOWN
+- tapOn: "4:00 PM"
+- tapOn: "Save"
+- assertNotVisible: "Change schedule"
+- assertVisible: ".*2:00 PM – 4:00 PM.*"
