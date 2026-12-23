@@ -1268,30 +1268,35 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                             else job.scheduled_end?.takeIf { it != job.scheduled_start }?.let { end ->  // P2.19 window
                                 "${formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d · h:mm a")} – ${formatJobInstant(end, job.effective_timezone, "h:mm a zzz")}"
                             } ?: formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d · h:mm a zzz")
-                        Text(
+                        // David 2026-12-23 (larger phone text): the date took all the room first and the
+                        // status was left a sliver, so "Unscheduled" broke letter by letter. Now the status
+                        // and tech keep their one line and the date fits the space that is left.
+                        com.ultimatepro.ui.common.FitText(
                             schedText,
+                            modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (schedText == "Unscheduled")
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
                         )
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(6.dp))
                         Box(Modifier.size(8.dp).clip(CircleShape).background(sc))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             if (job.status == "holding") "Holding" else job.status.replace("_", " ").replaceFirstChar { it.uppercase() },
                             style = MaterialTheme.typography.labelSmall,
                             color = sc,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         (job.techName ?: job.roster_tech_name)?.let {   // QA#99: roster techs too
                             Spacer(Modifier.width(8.dp))
-                            Text(
+                            com.ultimatepro.ui.common.FitText(
                                 it,
+                                modifier = Modifier.widthIn(max = 120.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
                             )
                         }
                     }
@@ -1690,14 +1695,14 @@ fun JobDetailScreen(
                 containerColor   = MaterialTheme.colorScheme.surface,
                 contentColor     = MaterialTheme.colorScheme.primary
             ) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Details") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { com.ultimatepro.ui.common.FitText("Details") })
                 if (canViewHistory) {
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("History") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { com.ultimatepro.ui.common.FitText("History") })
                 }
                 Tab(
                     selected = selectedTab == 2,
                     onClick  = { selectedTab = 2 },
-                    text     = { Text("Messages") }
+                    text     = { com.ultimatepro.ui.common.FitText("Messages") }
                 )
             }
 
@@ -4394,14 +4399,14 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
                 AppButton(
                     onClick = { doSave() },
                     label = "Save Job",
-                    modifier = Modifier.weight(1f).height(52.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                     enabled = !state.isParsing
                 )
                 if (isNonSelf) {
                     AppButton(
                         onClick = { doSave(sendToTech = true) },
                         label = "Save & Send",
-                        modifier = Modifier.weight(1f).height(52.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                         enabled = !state.isParsing
                     )
                 }

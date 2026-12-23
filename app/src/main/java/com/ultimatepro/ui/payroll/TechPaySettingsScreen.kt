@@ -146,7 +146,7 @@ fun TechPaySettingsScreen(userId:String, onBack:()->Unit, vm:TechSettingsViewMod
     );ShineHairline()}}){padding->
         if(state.loading){LoadingView();return@Scaffold}
         Column(Modifier.fillMaxSize().padding(padding)){
-            TabRow(selectedTabIndex=tab){listOf("Contact","Pay").forEachIndexed{i,l->Tab(selected=tab==i,onClick={tab=i},text={Text(l)})}}
+            TabRow(selectedTabIndex=tab){listOf("Contact","Pay").forEachIndexed{i,l->Tab(selected=tab==i,onClick={tab=i},text={ com.ultimatepro.ui.common.FitText(l) })}}
             when(tab){0->ContactTab(state,vm);else->PayRateTab(state,vm)}
         }
     }

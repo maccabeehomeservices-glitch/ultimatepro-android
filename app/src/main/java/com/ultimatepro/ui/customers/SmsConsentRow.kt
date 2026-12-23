@@ -95,8 +95,8 @@ fun SmsConsentRow(customerId: String, vm: SmsConsentViewModel = hiltViewModel())
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { method = "verbal"; note = ""; formStatus = "granted" }, modifier = Modifier.weight(1f).height(48.dp).testTag("sms_consent_record")) { Text("Record consent") }
-            OutlinedButton(onClick = { method = "verbal"; note = ""; formStatus = "revoked" }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Record opt-out") }
+            OutlinedButton(onClick = { method = "verbal"; note = ""; formStatus = "granted" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("sms_consent_record")) { Text("Record consent") }
+            OutlinedButton(onClick = { method = "verbal"; note = ""; formStatus = "revoked" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Record opt-out") }
         }
     }
 

@@ -193,29 +193,34 @@ fun KpiTile(
     icon: ImageVector,
     color: Color,
     subtitle: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    valueGroup: FitGroup? = null,
+    titleGroup: FitGroup? = null,
 ) {
-    Card(modifier.height(84.dp), shape = RoundedCornerShape(14.dp),
+    // David 2026-12-23: grows with the phone's text size instead of cutting the label off (was a fixed 84dp).
+    Card(modifier.heightIn(min = 84.dp), shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(0.dp),
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth()) {
             // 2dp brass top edge (clipped to the card's rounded top)
             Box(Modifier.fillMaxWidth().height(2.dp).background(AppColors.BrassBorder))
-            Column(Modifier.fillMaxSize().padding(horizontal = 11.dp, vertical = 9.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 82.dp).padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(26.dp).clip(CircleShape).background(color.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center) {
                         Icon(icon, null, Modifier.size(15.dp), tint = color)
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-                Text(title, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column {
+                    FitText(value, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = color, group = valueGroup)
+                    FitText(title, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, group = titleGroup)
+                    subtitle?.let { FitText(it, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
         }
     }

@@ -268,9 +268,9 @@ fun TextingRegistrationSection(vm: TextingRegistrationViewModel = hiltViewModel(
 
             noteText()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.save(false) }, enabled = !s.busy, modifier = Modifier.weight(1f).height(48.dp)) { Text("Save") }
+                OutlinedButton(onClick = { vm.save(false) }, enabled = !s.busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Save") }
                 AppButton(onClick = { vm.save(true) }, label = if (reg.status == "needs_attention") "Fix and resend" else "Submit",
-                    modifier = Modifier.weight(1f).height(48.dp), enabled = !s.busy && s.pagesOk && s.costOk && s.useCases.isNotEmpty(), loading = s.busy)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = !s.busy && s.pagesOk && s.costOk && s.useCases.isNotEmpty(), loading = s.busy)
             }
         } else {
             noteText()

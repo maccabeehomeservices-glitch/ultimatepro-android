@@ -154,7 +154,7 @@ fun NotificationsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Notifications", fontWeight = FontWeight.SemiBold)
                         if (state.unreadCount > 0) {
-                            Badge { Text(if (state.unreadCount > 99) "99+" else state.unreadCount.toString()) }
+                            Badge { com.ultimatepro.ui.common.BadgeCount(state.unreadCount) }
                         }
                     }
                 },

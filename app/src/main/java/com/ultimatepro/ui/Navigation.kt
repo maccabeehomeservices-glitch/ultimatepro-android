@@ -898,6 +898,7 @@ private fun ScaffoldWithNav(navController: NavHostController, current: String,
     // QA#150: with the keyboard open the bottom tabs would ride on top of it; hide them meanwhile.
     val imeOpen = WindowInsets.isImeVisible
     Scaffold(bottomBar = {
+        val tabLabels = com.ultimatepro.ui.common.rememberFitGroup()
         if (!imeOpen) NavigationBar {
             bottomTabs.forEach { tab ->
                 NavigationBarItem(selected = route == tab.route,
@@ -906,7 +907,9 @@ private fun ScaffoldWithNav(navController: NavHostController, current: String,
                             popUpTo(Route.DASHBOARD) { saveState = true }
                             launchSingleTop = true; restoreState = true
                         }
-                    }, icon = { Icon(androidx.compose.ui.res.painterResource(tab.iconRes), tab.label) }, label = { Text(tab.label) })
+                    }, icon = { Icon(androidx.compose.ui.res.painterResource(tab.iconRes), tab.label) },
+                    // David 2026-12-23: one line, never "Dashboar / d"; shrinks to fit when the phone's text is larger.
+                    label = { com.ultimatepro.ui.common.FitText(tab.label, group = tabLabels) })
             }
         }
     }) { padding ->

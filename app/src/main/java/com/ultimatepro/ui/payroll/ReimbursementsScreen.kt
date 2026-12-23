@@ -164,7 +164,7 @@ fun ReimbursementsScreen(
 
             TabRow(selectedTabIndex = tab) {
                 listOf("Pending", "Approved", "Paid").forEachIndexed { i, label ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { com.ultimatepro.ui.common.FitText(label) })
                 }
             }
 

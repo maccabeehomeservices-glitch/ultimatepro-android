@@ -424,10 +424,10 @@ fun CustomerDetailScreen(
 
         Column(Modifier.fillMaxSize().padding(padding)) {
             ScrollableTabRow(selectedTabIndex = custTab, edgePadding = 0.dp) {
-                Tab(selected = custTab == 0, onClick = { custTab = 0 }, text = { Text("Details") })
-                Tab(selected = custTab == 1, onClick = { custTab = 1 }, text = { Text("Messages") })
-                Tab(selected = custTab == 2, onClick = { custTab = 2 }, text = { Text("Estimates") })
-                Tab(selected = custTab == 3, onClick = { custTab = 3 }, text = { Text("Invoices") })
+                Tab(selected = custTab == 0, onClick = { custTab = 0 }, text = { com.ultimatepro.ui.common.FitText("Details") })
+                Tab(selected = custTab == 1, onClick = { custTab = 1 }, text = { com.ultimatepro.ui.common.FitText("Messages") })
+                Tab(selected = custTab == 2, onClick = { custTab = 2 }, text = { com.ultimatepro.ui.common.FitText("Estimates") })
+                Tab(selected = custTab == 3, onClick = { custTab = 3 }, text = { com.ultimatepro.ui.common.FitText("Invoices") })
             }
             when (custTab) {
                 1 -> {

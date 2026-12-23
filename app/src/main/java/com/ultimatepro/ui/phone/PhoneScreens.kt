@@ -280,9 +280,10 @@ fun PhoneScreen(
                 }
             }
 
+            val tabFit = com.ultimatepro.ui.common.rememberFitGroup()   // the tab words end up one size
             TabRow(selectedTabIndex = tab.coerceIn(0, tabs.size - 1)) {
                 tabs.forEachIndexed { i, title ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { com.ultimatepro.ui.common.FitText(title, group = tabFit) })
                 }
             }
 
@@ -462,7 +463,7 @@ fun SecondChanceScreen(
 
             TabRow(selectedTabIndex = tab) {
                 listOf("New", "Called", "Booked", "Lost").forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { com.ultimatepro.ui.common.FitText(t) })
                 }
             }
 

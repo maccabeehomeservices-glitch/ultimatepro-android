@@ -131,7 +131,7 @@ fun InventoryScreen(
             Column(Modifier.fillMaxSize()) {
                 TabRow(selectedTabIndex = tabIndex) {
                     visibleTabs.forEachIndexed { i, (_, label) ->
-                        Tab(selected = tabIndex == i, onClick = { selectedTab = i }, text = { Text(label) })
+                        Tab(selected = tabIndex == i, onClick = { selectedTab = i }, text = { com.ultimatepro.ui.common.FitText(label) })
                     }
                 }
                 when (visibleTabs[tabIndex].first) {

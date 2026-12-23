@@ -524,7 +524,7 @@ fun PayrollScreen(
                             0 -> vm.loadSummary(period, customFrom, customTo)
                             1 -> vm.loadJobReport(period, customFrom, customTo)
                         }
-                    }, text = { Text(t) })
+                    }, text = { com.ultimatepro.ui.common.FitText(t) })
                 }
             }
 

@@ -262,9 +262,9 @@ fun JobSourcesScreen(onBack: () -> Unit, vm: JobSourceViewModel = hiltViewModel(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Source Contacts") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Ad Channels") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Commission") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { com.ultimatepro.ui.common.FitText("Source Contacts") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { com.ultimatepro.ui.common.FitText("Ad Channels") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { com.ultimatepro.ui.common.FitText("Commission") })
             }
 
             when (selectedTab) {

@@ -153,9 +153,10 @@ fun DashboardScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("${greeting()}, ${state.user?.first_name ?: "there"} 👋",
+                        // David 2026-12-23: one line each so the top bar never cuts them off.
+                        com.ultimatepro.ui.common.FitText("${greeting()}, ${state.user?.first_name ?: "there"} 👋",
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(if (state.report?.scope == "own") "Your numbers and your jobs." else "Here's your business today", style = MaterialTheme.typography.bodySmall,
+                        com.ultimatepro.ui.common.FitText(if (state.report?.scope == "own") "Your numbers and your jobs." else "Here's your business today", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -165,7 +166,7 @@ fun DashboardScreen(
                     IconButton(onClick = onNotifications) {
                         BadgedBox(
                             badge = {
-                                if (notifUnread > 0) Badge { Text(if (notifUnread > 99) "99+" else notifUnread.toString()) }
+                                if (notifUnread > 0) Badge { com.ultimatepro.ui.common.BadgeCount(notifUnread) }
                             }
                         ) {
                             Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_bell), "Notifications")
@@ -216,16 +217,17 @@ fun DashboardScreen(
                         com.ultimatepro.ui.dashboard.MyOffersCard()
 
                         // ── Stat cards — slim, 3-across (2 rows of 3) ─────
+                        val kpiValues = com.ultimatepro.ui.common.rememberFitGroup(); val kpiTitles = com.ultimatepro.ui.common.rememberFitGroup()
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiTile("Revenue", if (r?.money_hidden == true) "Hidden" else formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f))
-                                KpiTile("Jobs Today", "${r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f))
-                                KpiTile("Completed", "${r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f))
+                            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KpiTile("Revenue", if (r?.money_hidden == true) "Hidden" else formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Jobs Today", "${r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Completed", "${r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f))
-                                KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f))
-                                KpiTile("2nd Chance", "${r?.second_chance?.total ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f))
+                            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("2nd Chance", "${r?.second_chance?.total ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
