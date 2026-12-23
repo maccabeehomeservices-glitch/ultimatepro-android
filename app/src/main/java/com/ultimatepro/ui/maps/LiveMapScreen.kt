@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -104,7 +105,16 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
             if (la != null && ln != null) JobMapPin(job, LatLng(la, ln)) else null
         }
         _jobTotal.value = data.total
+        // David 2026-12-23: "N jobs need an address fix" under the Home map: active jobs with no pin.
+        when (val f = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled", page = 1, hasPin = false, limit = 500)) {
+            is Result.Success -> { _fixJobs.value = f.data.jobs; _fixTotal.value = f.data.total }
+            else -> Log.e("MapVM", "address-fix jobs failed: ${(f as? Result.Error)?.message}")
+        }
     }
+    private val _fixJobs = MutableStateFlow<List<Job>>(emptyList())
+    val fixJobs = _fixJobs.asStateFlow()
+    private val _fixTotal = MutableStateFlow(0)
+    val fixTotal = _fixTotal.asStateFlow()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -218,7 +228,7 @@ fun LiveMapScreen(
                     Marker(
                         state   = markerState,
                         title   = pin.job.title,
-                        snippet = "${pin.job.customerName} · ${pin.job.status.replace("_", " ")}",
+                        snippet = "${pin.job.customerName} · ${pin.job.status.replace("_", " ")}" + if (pin.job.pin_approx) " · Approximate" else "",
                         icon    = BitmapDescriptorFactory.defaultMarker(jobStatusHue(pin.job.status)),
                         onClick = { selectedJob = pin; selectedTech = null; false }
                     )
@@ -289,6 +299,9 @@ fun LiveMapScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (job.pin_approx) Text("Approximate: on the street, not the house",
+                                style = MaterialTheme.typography.labelSmall, color = AppColors.Orange,
+                                modifier = Modifier.testTag("pin-approx"))
                         }
                         IconButton(onClick = { onJob(job.id) }) {
                             Icon(Icons.Default.OpenInNew, null, tint = AppColors.Blue)

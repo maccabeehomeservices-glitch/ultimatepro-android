@@ -331,6 +331,9 @@ data class Job(
     val zip: String? = null,
     val lat: Double? = null,
     val lng: Double? = null,
+    // David 2026-12-23: a street-level pin (the house was not found) and why a job has no pin.
+    val pin_approx: Boolean = false,
+    val address_issue: String? = null,
     val job_timezone: String? = null,
     val effective_timezone: String? = null,
     // Permissions build: roster tech offer status + his private job link (office view).

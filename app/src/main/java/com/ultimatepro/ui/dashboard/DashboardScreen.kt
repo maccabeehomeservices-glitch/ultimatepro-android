@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -69,6 +70,9 @@ fun DashboardScreen(
 ) {
     val state     by vm.state.collectAsState()
     val mapJobs   by mapVm.jobs.collectAsState()
+    val fixJobs   by mapVm.fixJobs.collectAsState()
+    val fixTotal  by mapVm.fixTotal.collectAsState()
+    var showFix   by remember { mutableStateOf(false) }
     val mapTotal  by mapVm.jobTotal.collectAsState()   // David 2026-12-23: the server's count, same as web
     val dueSoon   by membershipVm.dueSoon.collectAsState()
     val tsStatus  by tsVm.timesheetStatus.collectAsState()
@@ -370,7 +374,7 @@ fun DashboardScreen(
                                     Marker(
                                         state   = rememberMarkerState(key = pin.job.id, position = pin.latLng),
                                         title   = pin.job.title,
-                                        snippet = pin.job.customerName,
+                                        snippet = pin.job.customerName + if (pin.job.pin_approx) " · Approximate" else "",
                                         icon    = BitmapDescriptorFactory.defaultMarker(jobStatusHue(pin.job.status)),
                                         onClick = { onJobClick(pin.job.id); false }
                                     )
@@ -438,6 +442,33 @@ fun DashboardScreen(
                             }
                             }
                         }
+                        // David 2026-12-23: active jobs with no pin, so none drops off the map without a word.
+                        if (fixTotal > 0) Text(
+                            "$fixTotal job${if (fixTotal != 1) "s need" else " needs"} an address fix",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                            color = AppColors.Orange, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                            modifier = Modifier.fillMaxWidth().clickable { showFix = true }
+                                .padding(horizontal = 16.dp, vertical = 12.dp).testTag("address-fix-line")
+                        )
+                        if (showFix) AlertDialog(
+                            onDismissRequest = { showFix = false },
+                            title = { Text("Jobs that need an address fix") },
+                            text = {
+                                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                                    Text("These active jobs are not on the map. Fix the address and the pin appears.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    fixJobs.forEach { j ->
+                                        Column(Modifier.fillMaxWidth().clickable { showFix = false; onJobClick(j.id) }.padding(vertical = 10.dp)) {
+                                            Text(j.job_number + (j.customerName.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
+                                            Text(j.fullAddress.ifBlank { "No address" }, style = MaterialTheme.typography.bodySmall)
+                                            Text(if (j.address_issue == "incomplete") "Address is missing a part (street, city or ZIP)" else "Address not found",
+                                                style = MaterialTheme.typography.labelSmall, color = AppColors.Orange)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = { TextButton(onClick = { showFix = false }) { Text("Close") } }
+                        )
                         Spacer(Modifier.height(14.dp))
 
                         // ── Active Jobs (schedule) below the map ──────────
