@@ -781,6 +781,15 @@ data class DashboardResponse(
     val money_hidden: Boolean = false,
     // "own" = the viewer's own numbers and jobs (no "Company numbers on Home" switch), else "company".
     val scope: String? = null,
+    // David 2026-12-23: the Home cards (server: reports/dashboard "home").
+    val home: DashboardHome? = null,
+)
+
+data class DashboardHome(
+    val jobs_today: Int = 0,                         // the Jobs tab Today list, company day
+    val completed_this_month: Int = 0,               // jobs made this month that are completed
+    val jobs_this_month: Int = 0,
+    val completion_rate_this_month_pct: Double? = null,
 )
 
 // ─── GPS ─────────────────────────────────────────────────────────────────

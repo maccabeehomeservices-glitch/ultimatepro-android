@@ -20,6 +20,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -41,6 +44,12 @@ import com.ultimatepro.ui.memberships.MembershipViewModel
 import java.util.Calendar
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+
+/** David 2026-12-23: Completion Rate on the Home card = this month (jobs made this month, share completed), like Reports. */
+private fun completionRate(r: com.ultimatepro.domain.model.DashboardResponse?): String {
+    val pct = r?.home?.completion_rate_this_month_pct ?: r?.jobs?.completion_rate_pct ?: return "0%"
+    return if (pct % 1.0 == 0.0) "${pct.toInt()}%" else "${"%.1f".format(pct)}%"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,7 +172,17 @@ fun DashboardScreen(
                 actions = {
                     // QA#27: the badge sits on the bell icon itself (BadgedBox inside the 48dp
                     // touch target), not on the corner of the touch target.
-                    IconButton(onClick = onNotifications) {
+                    // David 2026-12-23: the 48dp button no longer clips, so a "99+" badge shows whole
+                    // (IconButton clips to its circle and cut it to "99").
+                    Box(
+                        Modifier.size(48.dp).clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = androidx.compose.material.ripple.rememberRipple(bounded = false, radius = 24.dp),
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClick = onNotifications,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         BadgedBox(
                             badge = {
                                 if (notifUnread > 0) Badge { com.ultimatepro.ui.common.BadgeCount(notifUnread) }
@@ -172,7 +191,8 @@ fun DashboardScreen(
                             Icon(androidx.compose.ui.res.painterResource(com.ultimatepro.R.drawable.up_bell), "Notifications")
                         }
                     }
-                    IconButton(onClick = onLiveMap) { Icon(Icons.Default.Map, "Live Map") }
+                    // David 2026-12-23: the full map opens from the icon on the map; no second copy up here.
+                    Spacer(Modifier.width(12.dp))   // room for the bell badge ("99+") next to the clock
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -221,13 +241,13 @@ fun DashboardScreen(
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiTile("Revenue", if (r?.money_hidden == true) "Hidden" else formatMoney(r?.revenue?.this_month ?: 0.0), Icons.Default.AttachMoney, AppColors.Blue, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
-                                KpiTile("Jobs Today", "${r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
-                                KpiTile("Completed", "${r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Jobs Today", "${r?.home?.jobs_today ?: r?.jobs?.total ?: 0}", Icons.Default.Work, AppColors.Purple, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Completed", "${r?.home?.completed_this_month ?: r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
                             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                                 KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
-                                KpiTile("2nd Chance", "${r?.second_chance?.total ?: 0}", Icons.Default.Replay, AppColors.Gold, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("Completion Rate", completionRate(r), Icons.Default.Percent, AppColors.Gold, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -357,11 +377,14 @@ fun DashboardScreen(
                             }
 
                             // "View Full Map" — top-right overlay
-                            AppButton(   // David's 73: framed
+                            // David 2026-12-23: one way to the full map, the map icon (was in the top bar)
+                            // sitting on the map, in our button frame. Spoken as "Full map".
+                            AppButton(
                                 onClick = onLiveMap,
-                                label = "Full Map",
-                                leadingIcon = Icons.Default.OpenInNew,
+                                label = "",
+                                leadingIcon = Icons.Default.Map,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                    .semantics { contentDescription = "Full map"; role = androidx.compose.ui.semantics.Role.Button }
                             )
 
                             // Job count badge — top-left overlay
