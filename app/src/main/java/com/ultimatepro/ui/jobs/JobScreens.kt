@@ -4255,14 +4255,14 @@ fun JobFormScreen(onBack: () -> Unit, onSaved: () -> Unit, editJobId: String? = 
             PlacesAddressField(
                 value = address,
                 // David's 112: an address typed by hand is not the picked site any more
-                onValueChange = { address = it; serviceLocId = "" },
+                onValueChange = { address = it; serviceLocId = ""; lat = null; lng = null },
                 onPlaceSelected = { street, c, s, z, la, ln -> address = street; city = c; stateCode = s; zip = z; lat = la; lng = ln; serviceLocId = "" },
                 modifier = Modifier.fillMaxWidth()
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(city, { city = it; serviceLocId = "" }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))
-                OutlinedTextField(stateCode, { stateCode = it; serviceLocId = "" }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                OutlinedTextField(zip, { zip = it; serviceLocId = "" }, label = { Text("ZIP") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(city, { city = it; serviceLocId = ""; lat = null; lng = null }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(2f), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(stateCode, { stateCode = it; serviceLocId = ""; lat = null; lng = null }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(zip, { zip = it; serviceLocId = ""; lat = null; lng = null }, label = { Text("ZIP") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
 
             // ── JOB NOTES ─────────────────────────────────────────────────

@@ -69,6 +69,7 @@ fun DashboardScreen(
 ) {
     val state     by vm.state.collectAsState()
     val mapJobs   by mapVm.jobs.collectAsState()
+    val mapTotal  by mapVm.jobTotal.collectAsState()   // David 2026-12-23: the server's count, same as web
     val dueSoon   by membershipVm.dueSoon.collectAsState()
     val tsStatus  by tsVm.timesheetStatus.collectAsState()
     val tsMsg     by tsVm.message.collectAsState()
@@ -245,7 +246,7 @@ fun DashboardScreen(
                                 KpiTile("Completed", "${r?.home?.completed_this_month ?: r?.jobs?.completed ?: 0}", Icons.Default.CheckCircle, AppColors.Green, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
                             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiTile("In Progress", "${r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
+                                KpiTile("In Progress", "${r?.home?.in_progress_now ?: r?.jobs?.in_progress ?: 0}", Icons.Default.PlayArrow, AppColors.Orange, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                                 KpiTile("Missed Calls", "${r?.calls?.missed ?: 0}", Icons.Default.PhoneMissed, AppColors.Red, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                                 KpiTile("Completion Rate", completionRate(r), Icons.Default.Percent, AppColors.Gold, modifier = Modifier.weight(1f).fillMaxHeight(), valueGroup = kpiValues, titleGroup = kpiTitles)
                             }
@@ -395,7 +396,7 @@ fun DashboardScreen(
                                     color    = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
                                 ) {
                                     Text(
-                                        "${mapJobs.size} active job${if (mapJobs.size != 1) "s" else ""}",
+                                        "$mapTotal active job${if (mapTotal != 1) "s" else ""}",
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         style    = MaterialTheme.typography.labelSmall,
                                         color    = MaterialTheme.colorScheme.onSurface

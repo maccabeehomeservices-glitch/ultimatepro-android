@@ -786,7 +786,8 @@ data class DashboardResponse(
 )
 
 data class DashboardHome(
-    val jobs_today: Int = 0,                         // the Jobs tab Today list, company day
+    val jobs_today: Int = 0,
+    val in_progress_now: Int? = null,                // David 2026-12-23: being worked on now, no window                         // the Jobs tab Today list, company day
     val completed_this_month: Int = 0,               // jobs made this month that are completed
     val jobs_this_month: Int = 0,
     val completion_rate_this_month_pct: Double? = null,

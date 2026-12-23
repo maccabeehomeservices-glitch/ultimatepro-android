@@ -416,7 +416,8 @@ interface ApiService {
         @Query("page")                page: Int        = 1,
         @Query("limit")               limit: Int       = 50,
         @Query("include_all_statuses") includeAllStatuses: Boolean? = null,
-        @Query("partner_view")        partnerView: Boolean? = null
+        @Query("partner_view")        partnerView: Boolean? = null,
+        @Query("has_pin")             hasPin: Boolean? = null   // David 2026-12-23: the map's jobs (server pins)
     ): Response<JobsResponse>
 
     @GET("jobs/today")

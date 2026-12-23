@@ -64,9 +64,6 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
     private val _jobs = MutableStateFlow<List<JobMapPin>>(emptyList())
     val jobs = _jobs.asStateFlow()
 
-    private val geocodeCache = HashMap<String, LatLng?>()
-    private val httpClient = OkHttpClient()
-    private val gson = Gson()
 
     init {
         // Poll live tech locations every 15 s
@@ -87,61 +84,26 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
         viewModelScope.launch { loadJobPins() }
     }
 
+    // David 2026-12-23: the map = active jobs with a pin, at the pin the server set from the job's
+    // address (no lookups on the phone: a guess from part of an address put pins in the wrong
+    // place). jobTotal is the server's count, the same number web shows.
+    private val _jobTotal = MutableStateFlow(0)
+    val jobTotal = _jobTotal.asStateFlow()
+
     private suspend fun loadJobPins() {
-        val r = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled", page = 1)
-        val activeJobs = when (r) {
-            is Result.Success -> r.data.jobs.filter { it.isActive }
+        val r = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled", page = 1, hasPin = true, limit = 500)
+        val data = when (r) {
+            is Result.Success -> r.data
             else -> {
                 Log.e("MapVM", "getJobs failed: ${(r as? Result.Error)?.message}")
                 return
             }
         }
-        Log.d("MapVM", "loadJobPins: ${activeJobs.size} active jobs to place")
-        val pins = mutableListOf<JobMapPin>()
-        activeJobs.forEach { job ->
-            val latLng = when {
-                job.lat != null && job.lng != null -> LatLng(job.lat, job.lng)
-                job.fullAddress.isNotBlank() -> geocodeAddress(job.fullAddress)
-                else -> { Log.w("MapVM", "Job ${job.id} has no coords and no address"); null }
-            }
-            if (latLng != null) pins.add(JobMapPin(job, latLng))
-            else Log.w("MapVM", "Could not place job ${job.id} '${job.title}' on map")
+        _jobs.value = data.jobs.mapNotNull { job ->
+            val la = job.lat; val ln = job.lng
+            if (la != null && ln != null) JobMapPin(job, LatLng(la, ln)) else null
         }
-        Log.d("MapVM", "loadJobPins: placed ${pins.size}/${activeJobs.size} pins")
-        _jobs.value = pins
-    }
-
-    private suspend fun geocodeAddress(address: String): LatLng? {
-        geocodeCache[address]?.let { return it }
-        return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://maps.googleapis.com/maps/api/geocode/json" +
-                    "?address=${Uri.encode(address)}" +
-                    "&key=AIzaSyDy1o_mAO9O0uHM1Mun7OBuIveS18vQjyk"
-                val body = httpClient.newCall(Request.Builder().url(url).build())
-                    .execute().body?.string() ?: return@withContext null
-
-                @Suppress("UNCHECKED_CAST")
-                val json = gson.fromJson(body, Map::class.java)
-                if (json["status"] != "OK") {
-                    Log.w("MapVM", "Geocode status=${json["status"]} for: $address")
-                    geocodeCache[address] = null
-                    return@withContext null
-                }
-                val results = json["results"] as? List<Map<String, Any>>
-                    ?: return@withContext null
-                val location = (results.firstOrNull()
-                    ?.get("geometry") as? Map<String, Any>)
-                    ?.get("location") as? Map<String, Any>
-                    ?: return@withContext null
-                val lat = location["lat"].asDouble() ?: return@withContext null
-                val lng = location["lng"].asDouble() ?: return@withContext null
-                LatLng(lat, lng).also { geocodeCache[address] = it }
-            } catch (e: Exception) {
-                Log.e("MapVM", "Geocode exception for '$address': ${e.message}")
-                null
-            }
-        }
+        _jobTotal.value = data.total
     }
 }
 
@@ -154,6 +116,7 @@ fun LiveMapScreen(
 ) {
     val techs by vm.techs.collectAsState()
     val jobs  by vm.jobs.collectAsState()
+    val jobTotal by vm.jobTotal.collectAsState()
 
     val camState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(LatLng(36.8529, -75.9780), 11f)
@@ -200,7 +163,7 @@ fun LiveMapScreen(
                 },
                 actions = {
                     Text(
-                        "${techs.count { it.isOnline }} online · ${jobs.size} active jobs",
+                        "${techs.count { it.isOnline }} online · $jobTotal active jobs",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(end = 8.dp)
                     )
