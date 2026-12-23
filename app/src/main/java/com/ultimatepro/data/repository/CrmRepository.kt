@@ -378,13 +378,13 @@ class CrmRepository @Inject constructor(
         sort: String? = null, page: Int = 1, includeAllStatuses: Boolean = false,
         partnerView: Boolean = false,
         rosterTechId: String? = null,  // QA#20: roster-tech filter (server ORs it with assigned_to)
-        hasPin: Boolean = false, limit: Int = 50
+        hasPin: Boolean? = null, limit: Int = 50
     ) = call { api.getJobs(status = status, type = type, techId = techId, rosterTechId = rosterTechId, custId = custId,
         from = from, to = to, activityFrom = activityFrom, activityTo = activityTo,
         priority = priority, search = search, sort = sort, page = page,
         includeAllStatuses = if (includeAllStatuses) true else null,
         partnerView = if (partnerView) true else null,
-        hasPin = if (hasPin) true else null, limit = limit) }
+        hasPin = hasPin, limit = limit) }
 
     suspend fun getTodayJobs()                                        = call { api.getTodayJobs() }
     suspend fun createJob(data: Map<String, Any?>)                   = call { api.createJob(data) }
