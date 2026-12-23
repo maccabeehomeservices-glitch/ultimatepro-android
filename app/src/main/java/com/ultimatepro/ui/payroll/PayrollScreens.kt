@@ -57,6 +57,13 @@ private fun numDN(v: Any?): Double? = when (v) {   // nullable: null = field abs
     is String -> v.toDoubleOrNull()
     else -> null
 }
+// David 2026-12-23: the Payroll card says who owes whom like the tech report (web payrollShared owed*).
+private fun owedAmount(t: TechPaySummary): Double = t.settle_total?.let { kotlin.math.abs(it) } ?: t.balance_owed
+private fun owedLabel(t: TechPaySummary, old: String): String = when (t.settle_direction) {
+    "tech_owes" -> "owes the company"; "company_owes" -> "the company owes"; "even" -> "even"; else -> old }
+private fun owedColor(t: TechPaySummary) = when (t.settle_direction) {
+    "tech_owes" -> AppColors.Green; "company_owes" -> AppColors.Red; "even" -> AppColors.Slate
+    else -> if (t.balance_owed > 0) AppColors.Green else AppColors.Slate }
 
 // ── Data classes ────────────────────────────────────────────────────────────
 
@@ -80,6 +87,11 @@ data class TechPaySummary(
     val salary_amount: Double = 0.0,  // David's 93: salary included in this period
     // Refund on a job that was already paid: a minus line on this pay (payroll/summary adjustments).
     val adjustments: List<PayAdjustment> = emptyList(),
+    // David 2026-12-23: who owes whom, the same as the tech report (pay minus the money the tech
+    // holds). + = the tech owes the company. Null for sources (old balance shown).
+    val settle_total: Double? = null,
+    val settle_direction: String? = null,
+    val settle_text: String? = null,
 ) {
     val fullName get() = "$first_name $last_name".trim()
     val initials get() = "${first_name.take(1)}${last_name.take(1)}".uppercase()
@@ -411,6 +423,9 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
         is_roster      = m["is_roster"] as? Boolean ?: false,
         is_source      = m["is_source"] as? Boolean ?: false,
         salary_amount  = numD(m["salary_amount"]),
+        settle_total   = (m["settle"] as? Map<*, *>)?.let { numDN(it["total"]) },
+        settle_direction = (m["settle"] as? Map<*, *>)?.get("direction")?.toString(),
+        settle_text    = (m["settle"] as? Map<*, *>)?.get("text")?.toString(),
         adjustments    = (m["adjustments"] as? List<*>)?.mapNotNull { a ->
             (a as? Map<*, *>)?.let {
                 PayAdjustment(
@@ -690,11 +705,16 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(formatMoney(tech.balance_owed), fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = if (tech.balance_owed > 0) AppColors.Green else AppColors.Slate)
-                    Text("balance owed", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatMoney(owedAmount(tech)), fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp, color = owedColor(tech),
+                        modifier = Modifier.testTag("pay-card-owed"))
+                    Text(owedLabel(tech, "balance owed"), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("pay-card-owed-label"))
+                    val st = tech.settle_total
+                    if (st != null && kotlin.math.abs(tech.balance_owed + st) > 0.004)
+                        Text("Pay only ${formatMoney(tech.balance_owed)}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     vm.state.collectAsState().value.unpaid[tech.id]?.let { u ->
                         Text("All time unpaid ${formatMoney(u)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -957,9 +977,8 @@ private fun ByTechTab(state: PayrollState, onActorDetail: (String, String) -> Un
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(formatMoney(tech.balance_owed), fontWeight = FontWeight.Bold,
-                            color = if (tech.balance_owed > 0) AppColors.Green else AppColors.Slate)
-                        Text("owed", style = MaterialTheme.typography.labelSmall,
+                        Text(formatMoney(owedAmount(tech)), fontWeight = FontWeight.Bold, color = owedColor(tech))
+                        Text(owedLabel(tech, "owed"), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
