@@ -242,6 +242,7 @@ fun JobSplitBlock(jobId: String, refreshKey: Any? = null, vm: ManualCloseViewMod
         val tn = s["tech_name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Tech"
         add("Tech: $tn" + (sNum(s["tech_pct_used"])?.let { p -> " (${pct(p)})" } ?: "") to formatMoney(sNum(s["tech_profit"]) ?: 0.0))
         add("Company" to formatMoney(sNum(s["company_profit"]) ?: 0.0))
+        sNum(s["tech_collected"])?.takeIf { it > 0 }?.let { add("The tech collected" to formatMoney(it)) }
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("job-split"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         HorizontalDivider()
@@ -253,8 +254,11 @@ fun JobSplitBlock(jobId: String, refreshKey: Any? = null, vm: ManualCloseViewMod
                 Text(v, style = MaterialTheme.typography.bodySmall, fontWeight = if (l == "Net" || l == "Company") FontWeight.SemiBold else FontWeight.Normal)
             }
         }
+        // David 2026-12-23: who owes whom, worked out on the server from the tech report's balance.
         val paid = s["paid"] == true
-        Text(if (paid) "Tech share: Paid" else "Tech share: Not paid yet", style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold, color = if (paid) AppColors.Green else AppColors.Orange)
+        val ok = paid || s["direction"] == "even"
+        val text = s["settle_text"]?.toString()?.takeIf { it.isNotBlank() } ?: if (paid) "Tech share: Paid" else "Tech share: Not paid yet"
+        Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+            color = if (ok) AppColors.Green else AppColors.Orange, modifier = Modifier.testTag("job-split-settle"))
     }
 }
