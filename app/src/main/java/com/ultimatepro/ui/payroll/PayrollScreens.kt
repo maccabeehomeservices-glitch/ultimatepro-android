@@ -171,6 +171,7 @@ data class PayrollState(
     // David's 92: all-time unpaid balance per person (any date) + who may mark jobs paid.
     val unpaid: Map<String, Double> = emptyMap(),
     val canPayOut: Boolean = false,
+    val canEditEarnings: Boolean = false,   // David 2026-12-23: remove a "Job moved" line (accounting_earnings full)
     // David's 102 (B/D): Send / Export and source paid marks follow the same keys as web.
     val canReportsView: Boolean = false,
     val canSettleSources: Boolean = false,
@@ -196,7 +197,8 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             _state.update { it.copy(techs = (techsResult as? Result.Success)?.data ?: emptyList()) }
             loadSummary("this_month")   // P2.20: match web Payroll month-to-date default
             val perms = repo.getMyPermissions().ifEmpty { repo.getStoredPermissions() }
-            _state.update { it.copy(canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
+            _state.update { it.copy(canEditEarnings = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full"),
+                canPayOut = com.ultimatepro.domain.model.canPermission(perms, "accounting_earnings", "full") &&
                 com.ultimatepro.domain.model.canDo(perms, "approve_payout"),
                 canReportsView = com.ultimatepro.domain.model.canPermission(perms, "reports", "view"),
                 canSettleSources = com.ultimatepro.domain.model.canDo(perms, "settle_sources"),
@@ -234,6 +236,16 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
             when (val r = repo.setJobPaid(jobId, paid)) {
                 is Result.Success -> { loadUnpaid(); after() }
                 is Result.Error -> _state.update { it.copy(error = r.message) }
+            }
+        }
+    }
+
+    // David 2026-12-23: the owner lets a moved tech keep money already paid (removes the minus line).
+    fun keepMoved(earningId: String, done: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.keepMovedEarning(earningId)) {
+                is Result.Success -> { done("Line removed. They keep the money."); val st = _state.value; loadSummary(st.period, st.customFrom, st.customTo) }
+                is Result.Error -> done(r.message ?: "Could not remove the line")
             }
         }
     }
@@ -405,7 +417,10 @@ class PayrollViewModel @Inject constructor(private val repo: CrmRepository) : Vi
                     job_id = it["job_id"]?.toString() ?: "",
                     job_number = it["job_number"]?.toString() ?: "",
                     amount = (it["amount"] as? Number)?.toDouble() ?: it["amount"]?.toString()?.toDoubleOrNull() ?: 0.0,
-                    refunded_at = it["refunded_at"]?.toString()
+                    refunded_at = it["refunded_at"]?.toString(),
+                    moved = it["moved"] == true,
+                    earning_id = it["earning_id"]?.toString(),
+                    label = it["label"]?.toString()
                 )
             }
         } ?: emptyList()
@@ -638,6 +653,15 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
     val color     = try { Color(android.graphics.Color.parseColor(tech.color)) } catch (e: Exception) { AppColors.Blue }
     var expanded  by remember { mutableStateOf(false) }
     var showBonus by remember { mutableStateOf(false) }
+    var keepFor by remember { mutableStateOf<PayAdjustment?>(null) }   // David 2026-12-23
+    val keepCtx = androidx.compose.ui.platform.LocalContext.current
+    keepFor?.let { k ->
+        AlertDialog(onDismissRequest = { keepFor = null },
+            title = { Text("Let them keep the money?") },
+            text = { Text("${k.label ?: "Job moved"}. ${(tech.first_name + " " + tech.last_name).trim()} was already paid for it. Remove this line and nothing is taken back from the next pay.") },
+            confirmButton = { AppButton(onClick = { val id = k.earning_id ?: return@AppButton; keepFor = null; vm.keepMoved(id) { m -> android.widget.Toast.makeText(keepCtx, m, android.widget.Toast.LENGTH_LONG).show() } }, label = "Remove line") },
+            dismissButton = { AppButton(onClick = { keepFor = null }, label = "Cancel") })
+    }
     var showDeduct by remember { mutableStateOf(false) }
 
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
@@ -698,10 +722,12 @@ private fun TechPayCard(tech: TechPaySummary, onDetail: () -> Unit, onSettings: 
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     tech.adjustments.forEach { a ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth().then(if (a.moved) Modifier.testTag("moved-line") else Modifier), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             val day = a.refunded_at?.take(10)?.let { " ($it)" } ?: ""
-                            Text("${if (a.amount < 0) "Refund" else "Change"} on paid job ${a.job_number}$day",
+                            Text(if (a.moved) (a.label ?: "Job moved, ${a.job_number}") else "${if (a.amount < 0) "Refund" else "Change"} on paid job ${a.job_number}$day",
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            if (a.moved && a.earning_id != null && vm.state.collectAsState().value.canEditEarnings)
+                                TextButton(onClick = { keepFor = a }, modifier = Modifier.testTag("keep-moved")) { Text("Let them keep it", style = MaterialTheme.typography.labelSmall) }
                             Text(if (a.amount < 0) "-${formatMoney(-a.amount)}" else "+${formatMoney(a.amount)}",
                                 style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
                                 color = if (a.amount < 0) AppColors.Red else AppColors.Green)
@@ -1596,6 +1622,9 @@ data class PayAdjustment(
     val job_number: String,
     val amount: Double,
     val refunded_at: String?,
+    val moved: Boolean = false,          // David 2026-12-23: "Job moved to NAME, JOB-x"
+    val earning_id: String? = null,
+    val label: String? = null,
 )
 
 

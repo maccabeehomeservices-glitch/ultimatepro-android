@@ -324,6 +324,7 @@ data class Job(
     val scheduled_end: String? = null,
     val actual_start: String? = null,
     val actual_end: String? = null,
+    val closed_on: String? = null,   // David 2026-12-23: the day the job counts in money reports (YYYY-MM-DD)
     val address: String? = null,
     val city: String? = null,
     val state: String? = null,

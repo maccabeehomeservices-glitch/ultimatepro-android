@@ -238,6 +238,15 @@ interface ApiService {
     @POST("roster-pay/team-link/{userId}/new")
     suspend fun newTeamPayLink(@Path("userId") userId: String): Response<Map<String, Any?>>
 
+    // David 2026-12-23: closed-job pay fix. Change a closed job's close date (Can reopen jobs);
+    // the sending company takes a job back from the partner; the owner lets a moved tech keep the money.
+    @PATCH("jobs/{id}/close-date")
+    suspend fun setCloseDate(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
+    @POST("jobs/{id}/take-back")
+    suspend fun takeBackJob(@Path("id") id: String): Response<Map<String, Any?>>
+    @POST("payroll/earnings/moved/{id}/keep")
+    suspend fun keepMovedEarning(@Path("id") id: String): Response<Map<String, Any?>>
+
     // David 2026-12-18 (2): the office closes a job by hand (amount, who collected, method, parts, fees).
     @POST("jobs/{id}/manual-close")
     suspend fun manualCloseJob(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>

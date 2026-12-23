@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,15 @@ class PartnerClosingViewModel @Inject constructor(private val repo: CrmRepositor
         }
         _busy.value = false
     }
+    // David 2026-12-23: the sending company takes the job back (POST /jobs/:id/take-back).
+    fun takeBack(jobId: String, done: () -> Unit) = viewModelScope.launch {
+        _busy.value = true
+        when (val r = repo.takeBackJob(jobId)) {
+            is Result.Success -> { _msg.value = if (r.data["waiting_partner"] == true) "Sent to your partner to approve" else "Job taken back"; load(jobId); done() }
+            is Result.Error -> _msg.value = r.message
+        }
+        _busy.value = false
+    }
     fun say(m: String) { _msg.value = m }
     fun clearMsg() { _msg.value = null }
 }
@@ -66,6 +76,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
     val busy by vm.busy.collectAsState()
     val msg by vm.msg.collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var askTakeBack by remember { mutableStateOf(false) }
     LaunchedEffect(jobId) { vm.load(jobId) }
     val s = st ?: return
     val d = (s["details"] as? Map<*, *>) ?: emptyMap<String, Any?>()
@@ -75,7 +86,11 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
     val mustAct = s["you_must_act"] == true
     val waitingFor = s["waiting_for"]
 
-    val waitingText = if (waitingFor != null) {
+    val takeBack = p?.get("take_back") == true
+    val approved = d["status"] == "confirmed"
+    val waitingText = if (waitingFor != null && takeBack) {
+        if (mustAct) "Your partner wants to take this job back. Approve or reject it." else "Waiting for your partner to approve taking the job back."
+    } else if (waitingFor != null) {
         if (mustAct) (if (p != null) "Your partner proposed a change. Approve or reject it." else "Your partner closed this job. Approve the closing or change it.")
         else (if (p != null) "Waiting for your partner to approve your change." else "Waiting for the sending company to approve the closing.")
     } else if (d["status"] == "confirmed") "Closing approved by both sides." else null
@@ -101,7 +116,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
         dnum(d["cc_fee_amount"])?.takeIf { it > 0 }?.let { line("Card fee" + when { (dnum(d["fee_sender"]) ?: 0.0) > 0 -> " (sending co., paid back)"; (dnum(d["fee_receiver"]) ?: 0.0) > 0 -> " (partner, paid back)"; else -> "" }, formatMoney(it)) }
         dnum(d["sender_earns"])?.let { line("Sending company gets", formatMoney(it)) }
         dnum(d["receiver_earns"])?.let { line("Partner gets", formatMoney(it)) }
-        if (p != null) {
+        if (p != null && !takeBack) {
             Surface(shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.fillMaxWidth().padding(8.dp)) {
                     Text("Proposed change (${if (s["proposed_by"]?.toString() == side) "yours" else "partner"})", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
@@ -111,12 +126,24 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
         }
         if (canAct) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (mustAct) {
-                AppButton(onClick = { vm.act(jobId, "approve", emptyMap(), if (p != null) "Change approved" else "Closing approved", onChanged) },
-                    label = if (p != null) "Approve change" else "Approve closing", enabled = !busy, labelColor = AppColors.Green)
+                AppButton(onClick = { vm.act(jobId, "approve", emptyMap(), if (takeBack) "Job given back" else if (p != null) "Change approved" else "Closing approved", onChanged) },
+                    label = if (takeBack) "Approve take back" else if (p != null) "Approve change" else "Approve closing", enabled = !busy, labelColor = AppColors.Green)
                 AppButton(onClick = { vm.act(jobId, "reject", emptyMap(), "Rejected", onChanged) }, label = "Reject", enabled = !busy, labelColor = AppColors.Red)
             }
-            if (!editing) AppButton(onClick = { editing = true }, label = "Change numbers", enabled = !busy)
+            if (!editing && !takeBack) AppButton(onClick = { editing = true }, label = "Change numbers", enabled = !busy)
+            if (side == "sender" && !takeBack) AppButton(onClick = { askTakeBack = true }, label = "Take back", enabled = !busy,
+                modifier = Modifier.testTag("take-back"))
         }
+        if (askTakeBack) AlertDialog(
+            onDismissRequest = { askTakeBack = false },
+            title = { Text("Take this job back from your partner?") },
+            text = { Text((if (approved) "Both sides already approved the closing, so your partner has to agree. When they do, the partner split comes off both accounts and you can give the job to your own tech."
+                else "The job comes back to you now and your partner is told. The partner split comes off both accounts.") +
+                " Money your partner already collected shows as owed between you.") },
+            confirmButton = { AppButton(onClick = { askTakeBack = false; vm.takeBack(jobId, onChanged) },
+                label = if (approved) "Ask partner" else "Take back", enabled = !busy, modifier = Modifier.testTag("take-back-confirm")) },
+            dismissButton = { AppButton(onClick = { askTakeBack = false }, label = "Cancel") },
+        )
         if (editing) {
             @Composable fun numField(v: String, label: String, mod: Modifier, on: (String) -> Unit) = OutlinedTextField(v, { on(it.filter { c -> c.isDigit() || c == '.' }) },
                 label = { Text(label) }, singleLine = true, modifier = mod, shape = RoundedCornerShape(10.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))

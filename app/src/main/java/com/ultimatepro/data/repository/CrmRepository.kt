@@ -579,6 +579,9 @@ class CrmRepository @Inject constructor(
     suspend fun getTeamPayLink(userId: String) = call { api.getTeamPayLink(userId) }
     suspend fun newTeamPayLink(userId: String) = call { api.newTeamPayLink(userId) }
     suspend fun manualCloseJob(jobId: String, body: Map<String, Any?>) = call { api.manualCloseJob(jobId, body) }
+    suspend fun setCloseDate(jobId: String, date: String) = call { api.setCloseDate(jobId, mapOf("close_date" to date)) }
+    suspend fun takeBackJob(jobId: String) = call { api.takeBackJob(jobId) }
+    suspend fun keepMovedEarning(earningId: String) = call { api.keepMovedEarning(earningId) }
     suspend fun getJobSplit(jobId: String) = call { api.getJobSplit(jobId) }
     suspend fun decideRosterClaim(id: String, confirm: Boolean, reason: String = "") =
         call { api.decideRosterClaim(id, if (confirm) "confirm" else "reject", if (confirm) emptyMap() else mapOf("reason" to reason)) }

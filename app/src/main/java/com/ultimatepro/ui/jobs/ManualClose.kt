@@ -82,6 +82,7 @@ private val PROVIDER_LABEL = mapOf("company" to "Company", "tech" to "Tech", "so
 fun ManualCloseDialog(
     jobId: String,
     partChoices: List<String>,
+    closedOn: String? = null,
     onDismiss: () -> Unit,
     onClosed: (String) -> Unit,
     vm: ManualCloseViewModel = hiltViewModel(),
@@ -98,6 +99,7 @@ fun ManualCloseDialog(
     var fees by remember { mutableStateOf("") }
     var feesBy by remember { mutableStateOf("company") }   // David 2026-12-19: who paid the fee, like parts
     var notes by remember { mutableStateOf("") }
+    var closeDate by remember { mutableStateOf(closedOn?.take(10) ?: com.ultimatepro.ui.common.todayIso()) }   // David 2026-12-23
     var error by remember { mutableStateOf<String?>(null) }
     val providers = partChoices.ifEmpty { listOf("company") }
     // David 2026-12-19: the amount includes tax. Starts with the company's tax for a company-money job;
@@ -188,6 +190,7 @@ fun ManualCloseDialog(
                         FilterChip(selected = feesBy == k, onClick = { feesBy = k }, label = { Text(l) })
                     }
                 }
+                com.ultimatepro.ui.common.CloseDateField(closeDate, { closeDate = it })
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall) }
             }
@@ -205,6 +208,7 @@ fun ManualCloseDialog(
                     fees.toDoubleOrNull()?.let { put("fees", it) }
                     put("fees_by", feesBy)
                     if (notes.isNotBlank()) put("notes", notes.trim())
+                    put("close_date", closeDate)
                     if (canTax) {
                         put("tax_enabled", taxOn)
                         if (taxOn && taxName == null) put("tax_rate", taxRateText.toDoubleOrNull() ?: 0.0)

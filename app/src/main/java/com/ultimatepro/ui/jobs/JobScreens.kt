@@ -790,6 +790,15 @@ class JobViewModel @Inject constructor(
 
     fun clearSendToMsg() { _s.update { it.copy(sendToMsg = null) } }
     fun say(msg: String) { _s.update { it.copy(sendToMsg = msg) } }
+    // David 2026-12-23: change a closed job's close date (Can reopen jobs). PATCH /jobs/:id/close-date.
+    fun setCloseDate(jobId: String, date: String, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            when (val r = repo.setCloseDate(jobId, date)) {
+                is Result.Success -> { say("Close date changed"); loadJob(jobId); done(true) }
+                is Result.Error   -> { say(r.message ?: "Could not change the close date"); done(false) }
+            }
+        }
+    }
 
     fun loadPartnerJobs() {
         viewModelScope.launch {
@@ -1512,6 +1521,8 @@ fun JobDetailScreen(
     var showArrivedConfirm    by remember { mutableStateOf(false) }
     var showAddPartDialog     by remember { mutableStateOf(false) }
     var showManualClose       by remember { mutableStateOf(false) }   // David 2026-12-18 (2)
+    var closeDateEdit         by remember { mutableStateOf<String?>(null) }   // David 2026-12-23
+    var savingCloseDate       by remember { mutableStateOf(false) }
     var historyViewerUrl      by remember { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(jobId) {
@@ -1763,6 +1774,22 @@ fun JobDetailScreen(
                             if (canApproveEarnings) {
                                 AppButton(onClick = { vm.approveEarnings(jobId) }, label = "Approve", modifier = Modifier.heightIn(min = 44.dp), ghost = true, labelColor = AppColors.Green)
                             }
+                        }
+                    }
+                }
+            }
+            // David 2026-12-23: the close date (reports and pay count the job on it).
+            val closedOn = job.closed_on?.take(10)
+            if (closedOn != null && job.status in listOf("completed", "holding")) {
+                item {
+                    val shown = runCatching { java.time.LocalDate.parse(closedOn).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy")) }.getOrDefault(closedOn)
+                    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("closed-on"),
+                        shape = RoundedCornerShape(10.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Closed on ", style = MaterialTheme.typography.bodyMedium)
+                            Text(shown, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (com.ultimatepro.domain.model.canDo(perms, "reopen_jobs") && !isPartnerReceiver)
+                                AppButton(onClick = { closeDateEdit = closedOn }, label = "Change", modifier = Modifier.testTag("closed-on-change"))
                         }
                     }
                 }
@@ -2470,8 +2497,23 @@ fun JobDetailScreen(
         )
     }
     // David 2026-12-18 (2): Close job by hand
+    closeDateEdit?.let { cd ->
+        AlertDialog(
+            onDismissRequest = { closeDateEdit = null },
+            title = { Text("Change close date") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Reports and pay count this job on this day. Paid or unpaid does not change.", style = MaterialTheme.typography.bodySmall)
+                com.ultimatepro.ui.common.CloseDateField(cd, { closeDateEdit = it })
+            } },
+            confirmButton = { AppButton(onClick = {
+                savingCloseDate = true
+                vm.setCloseDate(jobId, cd) { ok -> savingCloseDate = false; if (ok) closeDateEdit = null }
+            }, label = "Save", loading = savingCloseDate, modifier = Modifier.testTag("close-date-save")) },
+            dismissButton = { AppButton(onClick = { closeDateEdit = null }, label = "Cancel") },
+        )
+    }
     if (showManualClose && job != null) {
-        ManualCloseDialog(jobId = jobId, partChoices = state.partChoices, onDismiss = { showManualClose = false },
+        ManualCloseDialog(jobId = jobId, partChoices = state.partChoices, closedOn = job.closed_on, onDismiss = { showManualClose = false },
             onClosed = { msg -> showManualClose = false; vm.loadJob(jobId); vm.say(msg) })
     }
     // Add Part dialog
@@ -3394,6 +3436,8 @@ fun CompleteJobScreen(
     var hasCcFee           by remember { mutableStateOf(false) }
     var ccFeeAmount        by remember { mutableStateOf("") }
     var completionNotes    by remember { mutableStateOf("") }
+    // David 2026-12-23: close date. First close opens on today; a re-close opens on the original date.
+    var closeDate          by remember(job?.closed_on) { mutableStateOf(job?.closed_on?.take(10) ?: com.ultimatepro.ui.common.todayIso()) }
 
     // Live calculation
     // QA#66: "No Parts" means 0 parts, even if an amount was typed before switching (same as web).
@@ -3564,6 +3608,9 @@ fun CompleteJobScreen(
                 }
             }
 
+            // ── CLOSE DATE ────────────────────────────────────────────────
+            CRMCard { com.ultimatepro.ui.common.CloseDateField(closeDate, { closeDate = it }) }
+
             // ── NOTES ─────────────────────────────────────────────────────
             CRMCard {
                 Text("Completion Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -3594,6 +3641,7 @@ fun CompleteJobScreen(
                             put("cc_fee_paid_by", paymentCollectedBy)   // the card fee goes back to the side that charged
                         }
                         if (completionNotes.isNotBlank()) put("notes", completionNotes)
+                        put("close_date", closeDate)
                     }
                     vm.complete(jobId, body) { msg ->
                         android.widget.Toast.makeText(ctxComplete, msg ?: "Job completed", android.widget.Toast.LENGTH_LONG).show()
