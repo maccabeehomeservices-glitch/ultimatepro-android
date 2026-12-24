@@ -369,7 +369,7 @@ fun App(
             }
 
             composable(Route.REVIEW_PLATFORMS) {
-                ReviewPlatformsScreen(onBack = { navController.popBackStack() })
+                ReviewPlatformsScreen(onBack = { navController.popBackStack() }, onAilot = { navController.navigate(Route.AILOT) })
             }
             composable(Route.ONLINE_BOOKING) {
                 OnlineBookingSettingsScreen(onBack = { navController.popBackStack() })

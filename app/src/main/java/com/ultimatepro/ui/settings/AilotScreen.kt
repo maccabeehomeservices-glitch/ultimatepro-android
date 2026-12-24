@@ -54,7 +54,7 @@ private val LEGACY_TRIGGER_LABELS = mapOf(
 )
 private fun triggerLabel(t: String) = AILOT_TRIGGERS.firstOrNull { it.first == t }?.second ?: LEGACY_TRIGGER_LABELS[t] ?: t
 
-const val AILOT_PLACEHOLDERS = "{{customer_name}} {{job_number}} {{job_title}} {{job_address}} {{job_date}} {{job_time}} {{tech_name}} {{tech_phone}} {{company_name}} {{company_phone}} {{invoice_number}} {{payment_link}}"
+const val AILOT_PLACEHOLDERS = "{{customer_name}} {{customer_first_name}} {{job_number}} {{job_title}} {{job_address}} {{job_date}} {{job_time}} {{tech_name}} {{tech_phone}} {{company_name}} {{company_phone}} {{invoice_number}} {{payment_link}} {{review_link}} {{review_site}}"
 
 private fun delayText(min: Int): String = when {
     min <= 0 -> "Immediately"
@@ -312,6 +312,7 @@ private fun RuleEditorDialog(
                 OutlinedTextField(emailSubject, { emailSubject = it }, label = { Text("Email subject (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(emailBody, { emailBody = it }, label = { Text("Email message (optional)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 Text("You can use: $AILOT_PLACEHOLDERS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("{{review_link}} is a button in emails and a plain link in texts. It comes from Settings, Review Platforms. With no link there, that line is left out.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Active"); AppSwitch(checked = active, onCheckedChange = { active = it })
                 }

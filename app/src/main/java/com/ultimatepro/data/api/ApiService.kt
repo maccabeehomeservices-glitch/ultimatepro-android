@@ -1090,6 +1090,12 @@ interface ApiService {
     suspend fun updateBookingSettings(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
 
     // ── Review Platforms ──────────────────────────────────────────────────
+    @GET("settings/review-request")
+    suspend fun getReviewRequest(): Response<Map<String, Any>>
+
+    @PUT("settings/review-request")
+    suspend fun setReviewRequest(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any>>
+
     @GET("settings/review-platforms")
     suspend fun getReviewPlatforms(): Response<List<Map<String, Any>>>
 

@@ -908,6 +908,9 @@ class CrmRepository @Inject constructor(
 
     // ── Review Platforms ──────────────────────────────────────────────────
     @Suppress("UNCHECKED_CAST")
+    suspend fun getReviewRequest() = call { api.getReviewRequest() }
+    suspend fun setReviewRequest(enabled: Boolean) = call { api.setReviewRequest(mapOf("enabled" to enabled)) }
+
     suspend fun getReviewPlatforms(): Result<List<ReviewPlatform>> {
         return when (val r = call { api.getReviewPlatforms() }) {
             is Result.Success -> Result.Success(r.data.map { m -> mapToReviewPlatform(m) })

@@ -36,6 +36,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+// The review request after a completed job: the same Ailot rule's switch (David 2026-12-24).
+data class ReviewAsk(val enabled: Boolean, val hasLink: Boolean, val site: String?)
+
 // ─── ViewModel ───────────────────────────────────────────────────────────────
 @HiltViewModel
 class ReviewPlatformViewModel @Inject constructor(private val repo: CrmRepository) : ViewModel() {
@@ -48,7 +51,21 @@ class ReviewPlatformViewModel @Inject constructor(private val repo: CrmRepositor
     private val _msg = MutableStateFlow<String?>(null)
     val message = _msg.asStateFlow()
 
+    private val _ask = MutableStateFlow<ReviewAsk?>(null)
+    val ask = _ask.asStateFlow()
+
     init { loadPlatforms() }
+
+    private fun parseAsk(m: Map<String, Any>) = ReviewAsk(m["enabled"] == true, m["has_link"] == true, m["review_site"] as? String)
+
+    fun setAsk(on: Boolean) {
+        viewModelScope.launch {
+            when (val r = repo.setReviewRequest(on)) {
+                is Result.Success -> _ask.value = parseAsk(r.data)
+                is Result.Error   -> _msg.value = r.message
+            }
+        }
+    }
 
     fun loadPlatforms() {
         viewModelScope.launch {
@@ -57,6 +74,7 @@ class ReviewPlatformViewModel @Inject constructor(private val repo: CrmRepositor
                 is Result.Success -> _platforms.value = r.data
                 is Result.Error   -> _msg.value = r.message
             }
+            (repo.getReviewRequest() as? Result.Success)?.let { _ask.value = parseAsk(it.data) }
             _loading.value = false
         }
     }
@@ -105,10 +123,12 @@ private val quickAddPlatforms = listOf(
 @Composable
 fun ReviewPlatformsScreen(
     onBack: () -> Unit,
+    onAilot: () -> Unit = {},
     vm: ReviewPlatformViewModel = hiltViewModel()
 ) {
     val platforms by vm.platforms.collectAsState()
     val loading   by vm.loading.collectAsState()
+    val ask       by vm.ask.collectAsState()
     val msg       by vm.message.collectAsState()
     val snack     = remember { SnackbarHostState() }
 
@@ -139,6 +159,28 @@ fun ReviewPlatformsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
         ) {
+            ask?.let { a ->
+                item {
+                    CRMCard {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Ask for a review when a job is completed", Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium)
+                            AppSwitch(checked = a.enabled, onCheckedChange = { vm.setAsk(it) }, modifier = Modifier.padding(start = 8.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            when {
+                                !a.enabled -> "Off. Customers get no review request."
+                                a.hasLink  -> "Each customer is asked once per job, with your ${a.site.orEmpty()} link."
+                                else       -> "No review link yet, so the message goes out without the review line. Add a platform below."
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = onAilot, contentPadding = PaddingValues(0.dp)) { Text("Edit the message in Ailot") }
+                    }
+                }
+            }
+
             // Quick-add buttons
             item {
                 SectionLabel("QUICK ADD")
