@@ -909,7 +909,10 @@ class CrmRepository @Inject constructor(
     // ── Review Platforms ──────────────────────────────────────────────────
     @Suppress("UNCHECKED_CAST")
     suspend fun getReviewRequest() = call { api.getReviewRequest() }
-    suspend fun setReviewRequest(changes: Map<String, Any?>) = call { api.setReviewRequest(changes) }
+    // Written out here because the shared converter drops nulls, and max_age_days null means off.
+    suspend fun setReviewRequest(changes: Map<String, Any?>) = call {
+        api.setReviewRequest(com.google.gson.GsonBuilder().serializeNulls().create().toJson(changes).toRequestBody("application/json".toMediaTypeOrNull()))
+    }
 
     suspend fun getReviewPlatforms(): Result<List<ReviewPlatform>> {
         return when (val r = call { api.getReviewPlatforms() }) {
