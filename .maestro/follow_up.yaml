@@ -1,0 +1,36 @@
+# David 2026-12-24: the Follow-up line under Scheduled on Job Details (it replaced Tags), its card, and the
+# Follow-up status in the status list. Adds a date to the first open job and removes it again.
+appId: com.ultimatepro.staging
+---
+- runFlow: login.yaml
+- tapOn:
+    text: "Jobs"
+- tapOn: "(DEMO-J|JOB)-.*"
+- scrollUntilVisible:
+    element:
+      text: "Follow-up"
+    direction: DOWN
+    centerElement: true
+- assertNotVisible: "Tags.*"
+- tapOn: "Follow-up"
+- assertVisible: "We remind the technician, not the customer."
+- tapOn: "Save"
+- assertVisible: "Pick a date and a time."
+- tapOn: "Tap to select date"
+- tapOn: "Change to next month"
+- tapOn: ".*(15|15,).*20.*"
+- tapOn: "OK"
+- tapOn: "Tap to select time"
+- scrollUntilVisible:
+    element:
+      text: "10:30 AM"
+    direction: DOWN
+- tapOn: "10:15 AM"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: ".* 15, 10:15 AM"
+    timeout: 20000
+- tapOn: "Remove"
+- extendedWaitUntil:
+    notVisible: ".* 15, 10:15 AM"
+    timeout: 20000

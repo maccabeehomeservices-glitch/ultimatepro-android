@@ -2608,7 +2608,9 @@ fun JobDetailScreen(
     // Status bottom sheet
     if (showStatus && job != null) {
         val statuses = listOf("unscheduled", "scheduled", "en_route", "in_progress", "holding", "follow_up", "completed", "cancelled")
-        ModalBottomSheet(onDismissRequest = { showStatus = false }) {
+        // David 2026-12-24: opens fully, so every status shows without dragging.
+        ModalBottomSheet(onDismissRequest = { showStatus = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+          Column(Modifier.verticalScroll(rememberScrollState())) {
             SheetHandle()
             Text("Update Status", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
@@ -2632,6 +2634,7 @@ fun JobDetailScreen(
                 )
             }
             Spacer(Modifier.height(32.dp))
+          }
         }
     }
     // TASK 2B: Process payment prompt when job is marked completed

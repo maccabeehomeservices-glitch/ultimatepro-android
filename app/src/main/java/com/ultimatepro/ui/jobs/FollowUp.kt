@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ultimatepro.domain.model.Job
@@ -38,16 +40,26 @@ fun FollowUpLine(job: Job, z: ZoneId, save: suspend (Map<String, Any?>) -> Boole
     var card by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    if (at != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.weight(1f)) {
+    if (at != null) {
+        val words: @Composable () -> Unit = {
             Text("Follow-up", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(at.format(SHOW), style = MaterialTheme.typography.bodyMedium)
         }
-        if (open) AppButton(onClick = { card = true }, label = "Change")
-        AppButton(onClick = {
-            busy = true
-            scope.launch { val ok = save(mapOf("follow_up_local" to "")); busy = false; SaveToasts.show(ok, "Follow-up", if (ok) "removed" else null) }
-        }, label = "Remove", enabled = !busy)
+        val buttons: @Composable () -> Unit = {
+            if (open) AppButton(onClick = { card = true }, label = "Change")
+            AppButton(onClick = {
+                busy = true
+                scope.launch { val ok = save(mapOf("follow_up_local" to "")); busy = false; SaveToasts.show(ok, "Follow-up", if (ok) "removed" else null) }
+            }, label = "Remove", enabled = !busy)
+        }
+        // Large text on a narrow screen: the buttons go under the date instead of squeezing it.
+        if (LocalDensity.current.fontScale > 1.1f && LocalConfiguration.current.screenWidthDp < 500) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            words()
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { buttons() }
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f)) { words() }
+            buttons()
+        }
     } else if (open) AppButton(onClick = { card = true }, label = "Follow-up", modifier = Modifier.fillMaxWidth())
 
     if (card) FollowUpDialog(at, z, onDismiss = { card = false }, save = save)
@@ -97,9 +109,9 @@ private fun FollowUpDialog(at: LocalDateTime?, z: ZoneId, onDismiss: () -> Unit,
         onDismissRequest = { pickDate = false },
         confirmButton = { AppButton(onClick = {
             dateState.selectedDateMillis?.let { d = Instant.ofEpochMilli(it).atZone(ZoneId.of("UTC")).toLocalDate() }
-            pickDate = false
+            err = null; pickDate = false
         }, label = "OK") },
         dismissButton = { AppButton(onClick = { pickDate = false }, label = "Cancel") },
     ) { MondayDatePicker(state = dateState) }
-    if (pickTime) QuarterTimeDialog("Follow-up time", t, onDismiss = { pickTime = false }, onPick = { v -> t = v; pickTime = false })
+    if (pickTime) QuarterTimeDialog("Follow-up time", t, onDismiss = { pickTime = false }, onPick = { v -> t = v; err = null; pickTime = false })
 }

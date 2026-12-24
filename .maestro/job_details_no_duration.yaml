@@ -11,7 +11,7 @@ appId: com.ultimatepro.staging
     direction: DOWN
 - scrollUntilVisible:
     element:
-      text: "Tags.*"
+      text: "Notes"
     direction: DOWN
 - assertVisible: "Scheduled"
 - assertNotVisible: "Duration.*"
