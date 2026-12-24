@@ -21,6 +21,11 @@ data class AuthState(
     val choose: List<com.ultimatepro.domain.model.CompanyRef>? = null,
     val currentId: String? = null,
     val opening: String? = null,
+    // After a password reset: confirm it is you. pending = no company is open yet; openName = this one is.
+    val confirm: Boolean = false,
+    val pending: String? = null,
+    val openName: String? = null,
+    val notice: String? = null,
 )
 
 @HiltViewModel
@@ -84,12 +89,33 @@ class AuthViewModel @Inject constructor(
         _state.value = AuthState(loading = true)
         when (val r = repo.login(email, password)) {
             is Result.Success -> {
-                _loggedIn.value = true
-                val list = r.data.companies.orEmpty()
-                _state.value = if (list.size > 1 && !fromAlert) AuthState(choose = list, currentId = r.data.company.id) else AuthState(done = true)
+                if (r.data.more_locked == true) _state.value = AuthState(confirm = true, openName = r.data.company.name)
+                else opened(r.data, fromAlert)
                 registerFcmTokenIfAvailable()
             }
-            is Result.Error   -> _state.value = AuthState(error = r.message)
+            is Result.Error   -> {
+                val pending = r.data?.get("pending")?.toString()
+                _state.value = if (r.reason == "confirm_phone" && pending != null) AuthState(confirm = true, pending = pending) else AuthState(error = r.message)
+            }
+        }
+    }
+    /** Signed in: with the password alone, or after "confirm it is you". */
+    fun opened(s: com.ultimatepro.domain.model.AuthResponse, fromAlert: Boolean = false) {
+        _loggedIn.value = true
+        val list = s.companies.orEmpty()
+        _state.value = if (list.size > 1 && !fromAlert) AuthState(choose = list, currentId = s.company.id) else AuthState(done = true)
+        registerFcmTokenIfAvailable()
+    }
+    /** Go on with the one open company; or back to the sign-in page when none is open. */
+    fun skipConfirm() {
+        if (_state.value.pending != null) { _state.value = AuthState(); return }
+        _loggedIn.value = true; _state.value = AuthState(done = true)
+    }
+    fun forgot(email: String) = viewModelScope.launch {
+        _state.value = AuthState(loading = true)
+        _state.value = when (val r = repo.forgotPassword(email.trim())) {
+            is Result.Success -> AuthState(notice = r.data["message"]?.toString())
+            is Result.Error -> AuthState(error = r.message)
         }
     }
 
@@ -135,5 +161,5 @@ class AuthViewModel @Inject constructor(
         } catch (e: Exception) { /* ignore — token registration is best-effort */ }
     }
 
-    fun clearError() { _state.value = _state.value.copy(error = null) }
+    fun clearError() { _state.value = _state.value.copy(error = null, notice = null) }
 }

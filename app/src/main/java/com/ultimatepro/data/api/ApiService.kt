@@ -22,6 +22,25 @@ interface ApiService {
     suspend fun switchCompany(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<AuthResponse>
     @POST("auth/recover")
     suspend fun recoverSession(@Body body: Map<String, String>): Response<AuthResponse>
+    @POST("auth/forgot")
+    suspend fun forgotPassword(@Body body: Map<String, String>): Response<Map<String, Any?>>
+    // Phone code protection: "confirm it is you" (state, code, ask) and My Account
+    @POST("auth/confirm/{what}")
+    suspend fun confirmStep(@Path("what") what: String, @Body body: Map<String, String>): Response<Map<String, Any?>>
+    @POST("auth/confirm")
+    suspend fun confirmPerson(@Body body: Map<String, String>): Response<AuthResponse>
+    @POST("auth/confirm/session")
+    suspend fun confirmSession(@Body body: Map<String, String>): Response<com.google.gson.JsonObject>
+    @GET("auth/protection")
+    suspend fun protection(): Response<Map<String, Any?>>
+    @POST("auth/phone/code")
+    suspend fun phoneCode(@Body body: Map<String, String>): Response<Map<String, Any?>>
+    @PUT("auth/phone")
+    suspend fun savePhone(@Body body: Map<String, String>): Response<Map<String, Any?>>
+    @POST("auth/backup-codes")
+    suspend fun backupCodes(@Body body: Map<String, String>): Response<Map<String, Any?>>
+    @POST("users/{id}/confirm-person")
+    suspend fun confirmTeamPerson(@Path("id") id: String, @Body body: Map<String, String>): Response<Map<String, Any?>>
     @PUT("auth/email")
     suspend fun changeEmail(@Body body: Map<String, String>): Response<Map<String, Any?>>
     @POST("users/{id}/reset-link")

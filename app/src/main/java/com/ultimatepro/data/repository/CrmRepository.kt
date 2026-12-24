@@ -21,7 +21,9 @@ import javax.inject.Singleton
 // Sealed result - every API call returns one of these
 sealed class Result<out T> {
     data class Success<T>(val data: T) : Result<T>()
-    data class Error(val message: String, val code: Int = 0, val reason: String? = null) : Result<Nothing>()
+    data class Error(val message: String, val code: Int = 0, val reason: String? = null,
+        /** The whole answer, for the few callers that need more than the text. */
+        val data: Map<*, *>? = null) : Result<Nothing>()
 }
 
 @Singleton
@@ -70,7 +72,7 @@ class CrmRepository @Inject constructor(
                 val msg = parsed?.get("error")?.toString() ?: errorStr
                 // P3.10: machine `reason` code (e.g. format|address_required|no_key) for the UI to localize.
                 val reason = parsed?.get("reason")?.toString()
-                Result.Error(msg, resp.code(), reason)
+                Result.Error(msg, resp.code(), reason, parsed)
             }
         } catch (e: Exception) {
             Result.Error(e.message ?: "Network error — check your connection")
@@ -148,7 +150,31 @@ class CrmRepository @Inject constructor(
         if (r is Result.Success) r.data["token"]?.let { store.updateTokens(rt, it, r.data["refresh_token"]) }
         return r
     }
-    suspend fun changeMyEmail(email: String, current: String) = call { api.changeEmail(mapOf("email" to email, "current_password" to current)) }
+    suspend fun changeMyEmail(email: String, current: String, code: String? = null) =
+        call { api.changeEmail(listOfNotNull("email" to email, "current_password" to current, code?.let { "code" to it }).toMap()) }
+    suspend fun forgotPassword(email: String) = call { api.forgotPassword(mapOf("email" to email)) }
+
+    // ── Phone code protection (2026-12-24) ──────────────────────────────
+    // pending = the paper from a sign-in where no company is open yet; null = the open session asks.
+    private fun with(pending: String?, vararg more: Pair<String, String>) = listOfNotNull(pending?.let { "pending" to it }, *more).toMap()
+    suspend fun confirmStep(what: String, pending: String?, vararg more: Pair<String, String>) = call { api.confirmStep(what, with(pending, *more)) }
+    suspend fun confirmPerson(pending: String?, kind: String, value: String): Result<AuthResponse> {
+        val r = call { api.confirmPerson(with(pending, kind to value)) }
+        if (r is Result.Success) saveSession(r.data)
+        return r
+    }
+    /** Somebody typed the number: the session, else null (still waiting, or no connection now). */
+    suspend fun confirmedSession(pending: String?): AuthResponse? {
+        val r = call { api.confirmSession(with(pending)) }
+        if (r !is Result.Success || !r.data.has("token")) return null
+        return gson.fromJson(r.data, AuthResponse::class.java).also { saveSession(it) }
+    }
+    suspend fun protection() = call { api.protection() }
+    suspend fun phoneCode(phone: String, current: String) = call { api.phoneCode(mapOf("phone" to phone, "current_password" to current)) }
+    suspend fun savePhone(code: String) = call { api.savePhone(mapOf("code" to code)) }
+    suspend fun backupCodes(current: String) = call { api.backupCodes(mapOf("current_password" to current)) }
+    suspend fun confirmTeamPerson(userId: String, number: String) = call { api.confirmTeamPerson(userId, mapOf("number" to number)) }
+
     suspend fun sendResetLink(userId: String) = call { api.sendResetLink(userId) }
 
     /**
@@ -191,7 +217,7 @@ class CrmRepository @Inject constructor(
         when (val r = call { api.getMe() }) {
             is Result.Success -> {
                 (r.data["user"] as? Map<*, *>)?.get("id")?.toString()?.let { id ->
-                    store.updateCompanies(id, r.data["company"]?.let { gson.toJson(it) }, r.data["companies"]?.let { gson.toJson(it) })
+                    store.updateCompanies(id, r.data["company"]?.let { gson.toJson(it) }, r.data["companies"]?.let { gson.toJson(it) }, r.data["more_locked"] == true)
                 }
                 com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>, r.data["toggles_resolved"] as? Map<*, *>)
             }
@@ -218,7 +244,7 @@ class CrmRepository @Inject constructor(
             gson.toJson(r.user), gson.toJson(r.company),
             r.user.role, r.user.company_id, r.user.id,
             gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved, r.toggles_resolved)),
-            gson.toJson(r.companies.orEmpty())
+            gson.toJson(r.companies.orEmpty()), r.more_locked == true
         )
     }
 

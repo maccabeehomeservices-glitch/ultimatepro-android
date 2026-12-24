@@ -74,7 +74,7 @@ class CompanyViewModel @Inject constructor(
 
 @Composable
 fun CompanyBar(place: SessionPlace, onOpen: () -> Unit) {
-    val several = place.companies.size > 1
+    val several = place.companies.size > 1 || place.moreLocked
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.statusBarsPadding()) {
             Row(
@@ -116,7 +116,7 @@ fun CompanyList(companies: List<CompanyRef>, currentId: String?, busyId: String?
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun CompanyPickerDialog(place: SessionPlace, busyId: String?, error: String?, onPick: (CompanyRef) -> Unit, onDismiss: () -> Unit) {
+fun CompanyPickerDialog(place: SessionPlace, busyId: String?, error: String?, onPick: (CompanyRef) -> Unit, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (busyId == null) onDismiss() },
         title = { Text("Your companies") },
@@ -124,6 +124,7 @@ fun CompanyPickerDialog(place: SessionPlace, busyId: String?, error: String?, on
             Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState())) {
                 error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp)) }
                 CompanyList(place.companies, place.companyId, busyId, onPick)
+                if (place.moreLocked) AppButton(onClick = onConfirm, label = "Open another company", enabled = busyId == null, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             }
         },
         confirmButton = { AppButton(onClick = onDismiss, label = "Close", enabled = busyId == null) },

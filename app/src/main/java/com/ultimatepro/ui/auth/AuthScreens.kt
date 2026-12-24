@@ -43,6 +43,7 @@ fun LoginScreen(
     var email    by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPw   by remember { mutableStateOf(false) }
+    var forgot   by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.done) { if (state.done) onSuccess() }
 
@@ -66,7 +67,11 @@ fun LoginScreen(
 
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
                 elevation = CardDefaults.cardElevation(8.dp)) {
-                state.choose?.let { list ->
+                if (state.confirm) Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Confirm it is you", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    com.ultimatepro.ui.company.ConfirmPerson(state.pending, onOpened = { vm.opened(it, fromAlert) })
+                    AppButton(onClick = { vm.skipConfirm() }, label = state.openName?.let { "Open only $it" } ?: "Back to sign in", modifier = Modifier.fillMaxWidth())
+                } else state.choose?.let { list ->
                     Column(Modifier.padding(24.dp)) {
                         Text("Choose a company", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("You can switch later from the company name at the top.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -75,8 +80,8 @@ fun LoginScreen(
                         com.ultimatepro.ui.company.CompanyList(list, null, state.opening) { vm.choose(it.id) }
                     }
                 } ?: Column(Modifier.padding(24.dp)) {
-                    Text("Sign In", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Welcome back", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (forgot) "Forgot password" else "Sign In", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(if (forgot) "Enter your email and we send you a message" else "Welcome back", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(24.dp))
 
                     OutlinedTextField(
@@ -86,8 +91,8 @@ fun LoginScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) })
                     )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
+                    if (!forgot) Spacer(Modifier.height(12.dp))
+                    if (!forgot) OutlinedTextField(
                         value = password, onValueChange = { password = it },
                         label = { Text("Password") }, leadingIcon = { Icon(Icons.Default.Lock, null) },
                         trailingIcon = { IconButton(onClick = { showPw = !showPw }) {
@@ -109,19 +114,22 @@ fun LoginScreen(
                         }
                     }
 
+                    state.notice?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
                     Spacer(Modifier.height(20.dp))
                     AppButton(
-                        onClick = { vm.login(email, password, fromAlert) },
-                        label = "Sign In",
+                        onClick = { if (forgot) vm.forgot(email) else vm.login(email, password, fromAlert) },
+                        label = if (forgot) "Send" else "Sign In",
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        enabled = email.isNotBlank() && password.isNotBlank() && !state.loading,
+                        enabled = email.isNotBlank() && (forgot || password.isNotBlank()) && !state.loading,
                         loading = state.loading
                     )
+                    Spacer(Modifier.height(10.dp))
+                    AppButton(onClick = { forgot = !forgot; vm.clearError() }, label = if (forgot) "Back to sign in" else "Forgot password?", modifier = Modifier.fillMaxWidth())
                 }
             }
 
             Spacer(Modifier.height(20.dp))
-            if (state.choose == null) Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
+            if (state.choose == null && !state.confirm) Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
                 Text("Don't have an account? ", color = Color.White.copy(0.75f))
                 com.ultimatepro.ui.common.AppButton(onClick = onRegister, label = "Sign Up")
             }

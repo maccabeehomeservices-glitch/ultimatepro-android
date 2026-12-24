@@ -225,6 +225,7 @@ fun App(
         val switchBusy by companyVm.busy.collectAsState()
         val switchError by companyVm.error.collectAsState()
         var picking by remember { mutableStateOf(false) }
+        var confirming by remember { mutableStateOf(false) }                 // other companies wait for the phone code
         var askSwitch by remember { mutableStateOf<CompanyRef?>(null) }      // unsaved work: ask before switching
         var askOpen by remember { mutableStateOf<AlertLink?>(null) }         // the same before opening an alert
         var linkFailed by remember { mutableStateOf(false) }
@@ -947,7 +948,9 @@ fun App(
                 if (c.id == here.companyId) picking = false
                 else if (UnsavedWork.present) askSwitch = c
                 else { linkFailed = false; switchTo(c) }
-            }, onDismiss = { picking = false })
+            }, onConfirm = { picking = false; confirming = true }, onDismiss = { picking = false })
+        if (confirming && here != null) com.ultimatepro.ui.company.ConfirmPersonDialog(
+            onOpened = { confirming = false; if (it.companies.orEmpty().size > 1) { companyVm.clearError(); picking = true } }, onDismiss = { confirming = false })
         askSwitch?.let { c -> UnsavedDialog("You have changes that are not saved. Switching to ${c.name} loses them.", "Switch", onStay = { askSwitch = null; picking = false }) {
             askSwitch = null; linkFailed = false; switchTo(c)
         } }

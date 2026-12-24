@@ -166,6 +166,14 @@ class TeamMembersViewModel @Inject constructor(
         }
     }
 
+    /** Locked out after a reset, without their phone: they read the number from their own screen. */
+    fun confirmPerson(u: User, number: String, onDone: (String?) -> Unit) = viewModelScope.launch {
+        when (val r = repo.confirmTeamPerson(u.id, number)) {
+            is Result.Success -> { _s.update { it.copy(formNote = "Confirmed. Your company opens on their device by itself.") }; onDone(null) }
+            is Result.Error -> onDone(r.message)
+        }
+    }
+
     fun saveRole(name: String, baseRole: String, pkg: Map<String, String>, onSaved: (String) -> Unit = {}) {
         viewModelScope.launch {
             if (name.isBlank()) { _s.update { it.copy(formError = "Give the role a name") }; return@launch }
@@ -450,6 +458,7 @@ fun TeamMembersScreen(
             isNew   = false,
             serverError = s.formError, serverNote = s.formNote, onClearError = vm::clearForm,
             onResetLink = if (user.id != s.meId && !user.invite_pending && user.is_active && s.canInvite) ({ vm.sendResetLink(user) }) else null,
+            onConfirmPerson = { number, done -> vm.clearForm(); vm.confirmPerson(user, number, done) },
             isOwner = user.role == "owner",
             payUserId = if (s.canPay) user.id else null,
             workerType = user.worker_type,
@@ -623,6 +632,7 @@ private fun TeamMemberFormDialog(
     onClearError: () -> Unit = {},
     onResetLink: (() -> Unit)? = null,
     isOwner: Boolean = false,
+    onConfirmPerson: ((String, (String?) -> Unit) -> Unit)? = null,
     payUserId: String? = null,
     workerType: String? = null,   // 2026-12-19: W2 always charges through the company
     reminderChannels: Map<String, Any?>? = null,
@@ -678,6 +688,8 @@ private fun TeamMemberFormDialog(
         }
     }
 
+    var confirmThem by remember { mutableStateOf(false) }
+    if (confirmThem) ConfirmThemDialog(form.firstName, onConfirmPerson!!) { confirmThem = false }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
@@ -706,6 +718,7 @@ private fun TeamMemberFormDialog(
                         Text("Their own sign-in. Only they can change their email and password, in My Account.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         onResetLink?.let { AppButton(onClick = it, label = "Send password reset link", modifier = Modifier.padding(top = 8.dp)) }
+                        if (onResetLink != null && onConfirmPerson != null) AppButton(onClick = { confirmThem = true }, label = "Confirm it is them", modifier = Modifier.padding(top = 8.dp))
                         serverNote?.let { Text(it, color = AppColors.Green, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
                     }
                     field(form.phone, "Phone", KeyboardType.Phone) { form = form.copy(phone = it) }
@@ -845,5 +858,27 @@ private fun TeamMemberFormDialog(
             )
         },
         dismissButton = { AppButton(onClick = onDismiss, label = "Cancel") }
+    )
+}
+
+@Composable
+private fun ConfirmThemDialog(first: String, onConfirm: (String, (String?) -> Unit) -> Unit, onClose: () -> Unit) {
+    var number by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Confirm it is them") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("For someone who reset their password and has no phone for the code. Speak with $first yourself, in person or on a number you know, and ask for the number on their screen. It opens only your company for them.",
+                    style = MaterialTheme.typography.bodySmall)
+                error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall) }
+                OutlinedTextField(number, { number = it }, label = { Text("Number on their screen") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+        },
+        confirmButton = { AppButton(onClick = { busy = true; error = null; onConfirm(number) { e -> busy = false; if (e == null) onClose() else error = e } }, label = "Yes, it is them", enabled = number.isNotBlank() && !busy, loading = busy) },
+        dismissButton = { AppButton(onClick = onClose, label = "Cancel", enabled = !busy) },
     )
 }

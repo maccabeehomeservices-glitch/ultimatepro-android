@@ -35,6 +35,8 @@ data class AuthResponse(
     val toggles_resolved: Map<String, Any?>? = null,
     // One login, several companies (2026-12-24): the companies this person accepted.
     val companies: List<CompanyRef>? = null,
+    // After a password reset: other companies wait for the phone code (never which, or how many).
+    val more_locked: Boolean? = null,
 )
 
 data class CompanyRef(val id: String = "", val name: String = "", val logo_url: String? = null, val role: String? = null)

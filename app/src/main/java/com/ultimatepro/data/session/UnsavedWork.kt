@@ -27,7 +27,7 @@ object UnsavedWork {
     fun discarded() { screen?.let { typed.remove(it) } }
 
     // These go out by themselves; they do not mean the person saved something.
-    private val BACKGROUND = listOf("/gps", "/notifications", "/uploads", "/auth/switch", "/auth/recover", "/auth/refresh", "/auth/fcm-token")
+    private val BACKGROUND = listOf("/gps", "/notifications", "/uploads", "/auth/switch", "/auth/recover", "/auth/refresh", "/auth/fcm-token", "/auth/confirm")
     fun afterCall(method: String, path: String) {
         if (method in listOf("POST", "PUT", "PATCH") && BACKGROUND.none { path.contains(it) }) screen?.let { typed.remove(it) }
     }

@@ -27,6 +27,7 @@ data class SessionPlace(
     val token: String, val userId: String, val email: String,
     val companyId: String, val companyName: String, val logoUrl: String?,
     val companies: List<CompanyRef>,
+    val moreLocked: Boolean = false,
 )
 
 @Singleton
@@ -43,6 +44,7 @@ class TokenStore @Inject constructor(
         val KEY_USER_ID = stringPreferencesKey("user_id")
         val KEY_PERMISSIONS = stringPreferencesKey("permissions_resolved")
         val KEY_COMPANIES = stringPreferencesKey("companies_json")
+        val KEY_MORE_LOCKED = stringPreferencesKey("more_locked")
     }
 
     private val gson = Gson()
@@ -52,15 +54,15 @@ class TokenStore @Inject constructor(
         val c = runCatching { gson.fromJson(p[KEY_COMPANY], Company::class.java) }.getOrNull()
         val list = runCatching { gson.fromJson<List<CompanyRef>>(p[KEY_COMPANIES], object : TypeToken<List<CompanyRef>>() {}.type) }.getOrNull()
         SessionPlace(token, p[KEY_USER_ID].orEmpty(), runCatching { gson.fromJson(p[KEY_USER], User::class.java)?.email }.getOrNull().orEmpty(),
-            p[KEY_COMPANY_ID].orEmpty(), c?.name.orEmpty(), c?.logo_url, list.orEmpty())
+            p[KEY_COMPANY_ID].orEmpty(), c?.name.orEmpty(), c?.logo_url, list.orEmpty(), p[KEY_MORE_LOCKED] == "1")
     }.distinctUntilChanged()
 
     /** What /auth/me says now: the company's name or logo may have changed, or a company was added or left. */
-    suspend fun updateCompanies(forUserId: String, companyJson: String?, companiesJson: String?) {
+    suspend fun updateCompanies(forUserId: String, companyJson: String?, companiesJson: String?, moreLocked: Boolean = false) {
         ctx.dataStore.edit { p ->
             if (p[KEY_USER_ID] != forUserId) return@edit
             if (companyJson != null) p[KEY_COMPANY] = companyJson
-            if (companiesJson != null) p[KEY_COMPANIES] = companiesJson
+            if (companiesJson != null) { p[KEY_COMPANIES] = companiesJson; p[KEY_MORE_LOCKED] = if (moreLocked) "1" else "" }
         }
     }
 
@@ -73,7 +75,8 @@ class TokenStore @Inject constructor(
         companyId: String,
         userId: String,
         permissionsJson: String = "{}",
-        companiesJson: String = "[]"
+        companiesJson: String = "[]",
+        moreLocked: Boolean = false
     ) {
         ctx.dataStore.edit { p ->
             p[KEY_ACCESS]      = accessToken
@@ -85,6 +88,7 @@ class TokenStore @Inject constructor(
             p[KEY_USER_ID]     = userId
             p[KEY_PERMISSIONS] = permissionsJson
             p[KEY_COMPANIES]   = companiesJson
+            p[KEY_MORE_LOCKED] = if (moreLocked) "1" else ""
         }
     }
 
