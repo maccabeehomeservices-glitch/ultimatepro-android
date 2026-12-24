@@ -85,7 +85,7 @@ class FcmService : FirebaseMessagingService() {
             }
             val nm = getSystemService(NotificationManager::class.java)
             val companyId = data["company_id"]?.takeIf { it.isNotBlank() && company.isNotBlank() }
-            if (offerToken == null && companyId != null) {
+            if (offerToken == null && companyId != null && !type.startsWith("call")) {
                 // Several alerts fold together per company. Left to the phone they fold across companies,
                 // and tapping that line opens whichever company was open last.
                 val group = "company-$companyId"

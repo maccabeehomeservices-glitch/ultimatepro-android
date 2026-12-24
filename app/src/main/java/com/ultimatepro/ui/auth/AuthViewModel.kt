@@ -26,7 +26,8 @@ data class AuthState(
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val repo: CrmRepository,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
 
     private val _state   = MutableStateFlow(AuthState())
@@ -122,6 +123,8 @@ class AuthViewModel @Inject constructor(
             repo.unregisterFcmToken(token)
         } catch (e: Exception) { /* ignore — token cleanup is best-effort */ }
         repo.logout()
+        // The next person on this phone must not find these alerts, with customer names, waiting.
+        appContext.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         _loggedIn.value = false
     }
 
