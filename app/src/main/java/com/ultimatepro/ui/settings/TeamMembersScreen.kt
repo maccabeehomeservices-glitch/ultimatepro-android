@@ -871,7 +871,7 @@ private fun ConfirmThemDialog(first: String, onConfirm: (String, (String?) -> Un
         title = { Text("Confirm it is them") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("For someone who reset their password and has no phone for the code. Speak with $first yourself, in person or on a number you know, and ask for the number on their screen. It opens only your company for them.",
+                Text("Lost phone? Make sure you are speaking with $first, then type the number on their screen. Only your company opens.",
                     style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall) }
                 OutlinedTextField(number, { number = it }, label = { Text("Number on their screen") }, singleLine = true, modifier = Modifier.fillMaxWidth(),

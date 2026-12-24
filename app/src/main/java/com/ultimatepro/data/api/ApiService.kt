@@ -37,8 +37,6 @@ interface ApiService {
     suspend fun phoneCode(@Body body: Map<String, String>): Response<Map<String, Any?>>
     @PUT("auth/phone")
     suspend fun savePhone(@Body body: Map<String, String>): Response<Map<String, Any?>>
-    @POST("auth/backup-codes")
-    suspend fun backupCodes(@Body body: Map<String, String>): Response<Map<String, Any?>>
     @POST("users/{id}/confirm-person")
     suspend fun confirmTeamPerson(@Path("id") id: String, @Body body: Map<String, String>): Response<Map<String, Any?>>
     @PUT("auth/email")

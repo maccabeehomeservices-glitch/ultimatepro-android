@@ -69,8 +69,8 @@ fun LoginScreen(
                 elevation = CardDefaults.cardElevation(8.dp)) {
                 if (state.confirm) Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Confirm it is you", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    com.ultimatepro.ui.company.ConfirmPerson(state.pending, onOpened = { vm.opened(it, fromAlert) })
-                    AppButton(wrap = true, onClick = { vm.skipConfirm() }, label = state.openName?.let { "Open only $it" } ?: "Back to sign in", modifier = Modifier.fillMaxWidth())
+                    com.ultimatepro.ui.company.ConfirmPerson(state.pending, onOpened = { vm.opened(it, fromAlert) },
+                        skipLabel = state.openName?.let { "Open only $it" } ?: "Back to sign in", onSkip = { vm.skipConfirm() })
                 } else state.choose?.let { list ->
                     Column(Modifier.padding(24.dp)) {
                         Text("Choose a company", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

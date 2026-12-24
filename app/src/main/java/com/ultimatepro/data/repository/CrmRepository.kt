@@ -158,8 +158,8 @@ class CrmRepository @Inject constructor(
     // pending = the paper from a sign-in where no company is open yet; null = the open session asks.
     private fun with(pending: String?, vararg more: Pair<String, String>) = listOfNotNull(pending?.let { "pending" to it }, *more).toMap()
     suspend fun confirmStep(what: String, pending: String?, vararg more: Pair<String, String>) = call { api.confirmStep(what, with(pending, *more)) }
-    suspend fun confirmPerson(pending: String?, kind: String, value: String): Result<AuthResponse> {
-        val r = call { api.confirmPerson(with(pending, kind to value)) }
+    suspend fun confirmPerson(pending: String?, code: String): Result<AuthResponse> {
+        val r = call { api.confirmPerson(with(pending, "code" to code)) }
         if (r is Result.Success) saveSession(r.data)
         return r
     }
@@ -172,7 +172,6 @@ class CrmRepository @Inject constructor(
     suspend fun protection() = call { api.protection() }
     suspend fun phoneCode(phone: String, current: String) = call { api.phoneCode(mapOf("phone" to phone, "current_password" to current)) }
     suspend fun savePhone(code: String) = call { api.savePhone(mapOf("code" to code)) }
-    suspend fun backupCodes(current: String) = call { api.backupCodes(mapOf("current_password" to current)) }
     suspend fun confirmTeamPerson(userId: String, number: String) = call { api.confirmTeamPerson(userId, mapOf("number" to number)) }
 
     suspend fun sendResetLink(userId: String) = call { api.sendResetLink(userId) }

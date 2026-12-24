@@ -32,13 +32,13 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // "Confirm it is you" after a password reset (David 2026-12-24): a code texted to the person's own
-// phone, or without that phone: a backup code, a device that is still signed in, or a company.
+// phone, or without that phone: a company confirms it is them, which opens only that company.
 // It never says which companies wait, or how many. Same as web components/ConfirmPerson.jsx.
 
 data class PhoneChoice(val id: String, val hint: String)
 data class ConfirmState(
-    val phones: List<PhoneChoice>? = null, val step: String = "phone",     // phone | code | backup | number
-    val phoneId: String = "", val hint: String = "", val minutes: Int = 10, val testCode: String? = null,
+    val phones: List<PhoneChoice>? = null, val step: String = "phone",     // phone | code | number
+    val phoneId: String = "", val hint: String = "", val testCode: String? = null,
     val number: String? = null, val wait: Int = 0, val busy: Boolean = false, val error: String? = null,
 )
 
@@ -58,14 +58,13 @@ class ConfirmPersonViewModel @Inject constructor(private val repo: CrmRepository
     fun send(pending: String?, phoneId: String) = viewModelScope.launch {
         _s.update { it.copy(busy = true, error = null, phoneId = phoneId) }
         when (val r = repo.confirmStep("code", pending, "phone_id" to phoneId)) {
-            is Result.Success -> _s.update { it.copy(busy = false, step = "code", wait = 60, hint = r.data["hint"].toString(),
-                minutes = (r.data["minutes"] as? Number)?.toInt() ?: 10, testCode = r.data["test_code"]?.toString()) }
+            is Result.Success -> _s.update { it.copy(busy = false, step = "code", wait = 60, hint = r.data["hint"].toString(), testCode = r.data["test_code"]?.toString()) }
             is Result.Error -> failed(r)
         }
     }
     fun check(pending: String?, value: String, onOpened: (AuthResponse) -> Unit) = viewModelScope.launch {
         _s.update { it.copy(busy = true, error = null) }
-        when (val r = repo.confirmPerson(pending, if (_s.value.step == "backup") "backup_code" else "code", value.trim())) {
+        when (val r = repo.confirmPerson(pending, value.trim())) {
             is Result.Success -> onOpened(r.data)
             is Result.Error -> failed(r)
         }
@@ -83,13 +82,13 @@ class ConfirmPersonViewModel @Inject constructor(private val repo: CrmRepository
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun ConfirmPerson(pending: String?, onOpened: (AuthResponse) -> Unit, vm: ConfirmPersonViewModel = hiltViewModel()) {
+fun ConfirmPerson(pending: String?, onOpened: (AuthResponse) -> Unit, skipLabel: String? = null, onSkip: () -> Unit = {}, vm: ConfirmPersonViewModel = hiltViewModel()) {
     val s by vm.state.collectAsState()
     var value by remember(s.step) { mutableStateOf("") }
     val done by rememberUpdatedState(onOpened)
     LaunchedEffect(pending) { vm.start(pending) }
     LaunchedEffect(s.wait) { if (s.wait > 0) { delay(1000); vm.tick() } }
-    // Somebody types the number on another device or in the office: this screen opens by itself.
+    // Somebody types the number in the office: this screen opens by itself.
     LaunchedEffect(s.step, s.number) { while (s.step == "number") { delay(4000); vm.opened(pending)?.let { done(it); return@LaunchedEffect } } }
     val small = MaterialTheme.typography.bodySmall
     val wide = Modifier.fillMaxWidth()
@@ -98,34 +97,26 @@ fun ConfirmPerson(pending: String?, onOpened: (AuthResponse) -> Unit, vm: Confir
         s.error?.let { Text(it, color = AppColors.Red, style = small) }
         when (s.step) {
             "phone" -> {
-                Text(if (s.phones == null) "Loading..." else if (s.phones!!.isEmpty()) "Your password was reset. Confirm it is you to go on."
-                    else "Your password was reset. To protect you, enter a code we text to your own phone.", style = small)
+                Text(if (s.phones == null) "Loading..." else "Your password was reset.", style = small)
                 s.phones.orEmpty().forEach { p -> AppButton(wrap = true, onClick = { vm.send(pending, p.id) }, label = "Text a code to ${p.hint}", enabled = !s.busy, modifier = wide) }
-                if (s.phones != null) {
-                    HorizontalDivider()
-                    Text("No access to that phone?", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    AppButton(wrap = true, onClick = { vm.go("backup") }, label = "Use a backup code", enabled = !s.busy, modifier = wide)
-                    AppButton(wrap = true, onClick = { vm.ask(pending) }, label = "Ask another device or my company", enabled = !s.busy, modifier = wide)
-                }
+                s.phones?.let { AppButton(wrap = true, onClick = { vm.ask(pending) }, label = if (it.isEmpty()) "Ask my company" else "I lost this phone", enabled = !s.busy, modifier = wide) }
             }
-            "code", "backup" -> {
-                val code = s.step == "code"
-                if (code) Text("We texted a code to ${s.hint}. It works for ${s.minutes} minutes.", style = small)
-                if (code) s.testCode?.let { Text("Test site: no text is sent. The code is $it.", style = small) }
-                OutlinedTextField(value, { value = it }, label = { Text(if (code) "Code" else "Backup code") }, singleLine = true, modifier = wide,
-                    keyboardOptions = KeyboardOptions(keyboardType = if (code) KeyboardType.Number else KeyboardType.Ascii))
+            "code" -> {
+                Text("Enter the code we texted to ${s.hint}.", style = small)
+                s.testCode?.let { Text("Test site: no text is sent. The code is $it.", style = small) }
+                OutlinedTextField(value, { value = it }, label = { Text("Code") }, singleLine = true, modifier = wide,
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 AppButton(wrap = true, onClick = { vm.check(pending, value) { done(it) } }, label = "Confirm", enabled = value.isNotBlank() && !s.busy, loading = s.busy, modifier = wide)
-                if (code) AppButton(wrap = true, onClick = { vm.send(pending, s.phoneId) }, label = if (s.wait > 0) "Send a new code in ${s.wait} s" else "Send a new code", enabled = s.wait == 0 && !s.busy, modifier = wide)
+                AppButton(wrap = true, onClick = { vm.send(pending, s.phoneId) }, label = if (s.wait > 0) "Send a new code in ${s.wait} s" else "Send a new code", enabled = s.wait == 0 && !s.busy, modifier = wide)
             }
             "number" -> {
+                Text("Call your company and read them this number. Only their company opens.", style = small)
                 Text(s.number.orEmpty(), wide.testTag("ask-number"), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text("A device where you are still signed in: open My Account there, choose Approve another device, and type this number.", style = small)
-                Text("Or call someone who manages the team in your company. They open your name on the Team page, choose Confirm it is them, and type this number. That opens their company only.", style = small)
-                Text("Give this number only to someone you called yourself. It works for 15 minutes, and this page opens by itself.", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AppButton(wrap = true, onClick = { vm.ask(pending) }, label = "Show a new number", enabled = !s.busy, modifier = wide)
+                Text("Only owner of your company? Contact UltimatePro support: support@ultimatepro.pro", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (s.step != "phone") AppButton(wrap = true, onClick = { vm.go("phone") }, label = "Back", enabled = !s.busy, modifier = wide)
+        else if (s.phones != null && skipLabel != null) AppButton(wrap = true, onClick = onSkip, label = skipLabel, modifier = wide)
     }
 }
 
