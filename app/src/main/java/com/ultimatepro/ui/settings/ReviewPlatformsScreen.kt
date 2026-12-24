@@ -28,8 +28,10 @@ import com.ultimatepro.ui.common.AppButton
 import com.ultimatepro.ui.common.AppColors
 import com.ultimatepro.ui.common.AppSwitch
 import com.ultimatepro.ui.common.CRMCard
+import com.ultimatepro.ui.common.QuarterTimeDialog
 import com.ultimatepro.ui.common.SectionLabel
 import com.ultimatepro.ui.common.ShineHairline
+import com.ultimatepro.ui.common.quarterLabel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,7 +39,9 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 // The review request after a completed job: the same Ailot rule's switch (David 2026-12-24).
-data class ReviewAsk(val enabled: Boolean, val hasLink: Boolean, val site: String?)
+// The night hours and the oldest visit are each company's own choice, off until it sets them.
+data class ReviewAsk(val enabled: Boolean, val hasLink: Boolean, val site: String?,
+    val nightHold: Boolean, val nightFrom: String, val nightUntil: String, val maxAgeDays: Int?)
 
 // ─── ViewModel ───────────────────────────────────────────────────────────────
 @HiltViewModel
@@ -56,11 +60,12 @@ class ReviewPlatformViewModel @Inject constructor(private val repo: CrmRepositor
 
     init { loadPlatforms() }
 
-    private fun parseAsk(m: Map<String, Any>) = ReviewAsk(m["enabled"] == true, m["has_link"] == true, m["review_site"] as? String)
+    private fun parseAsk(m: Map<String, Any>) = ReviewAsk(m["enabled"] == true, m["has_link"] == true, m["review_site"] as? String,
+        m["night_hold"] == true, m["night_from"] as? String ?: "21:00", m["night_until"] as? String ?: "09:00", (m["max_age_days"] as? Number)?.toInt())
 
-    fun setAsk(on: Boolean) {
+    fun setAsk(vararg changes: Pair<String, Any?>) {
         viewModelScope.launch {
-            when (val r = repo.setReviewRequest(on)) {
+            when (val r = repo.setReviewRequest(mapOf(*changes))) {
                 is Result.Success -> _ask.value = parseAsk(r.data)
                 is Result.Error   -> _msg.value = r.message
             }
@@ -165,7 +170,7 @@ fun ReviewPlatformsScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Ask for a review when a job is completed", Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
                                 style = MaterialTheme.typography.bodyMedium)
-                            AppSwitch(checked = a.enabled, onCheckedChange = { vm.setAsk(it) }, modifier = Modifier.padding(start = 8.dp))
+                            AppSwitch(checked = a.enabled, onCheckedChange = { vm.setAsk("enabled" to it) }, modifier = Modifier.padding(start = 8.dp))
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -177,6 +182,7 @@ fun ReviewPlatformsScreen(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         TextButton(onClick = onAilot, contentPadding = PaddingValues(0.dp)) { Text("Edit the message in Ailot") }
+                        ReviewLimits(a) { k, v -> vm.setAsk(k to v) }
                     }
                 }
             }
@@ -345,4 +351,59 @@ private fun AddEditPlatformSheet(
             AppButton(onClick = onDismiss, label = "Cancel")
         }
     )
+}
+
+// Each company's own limits on the review request (David 2026-12-24). Same as web ReviewPlatforms.jsx.
+@Composable
+private fun ReviewLimits(a: ReviewAsk, onSet: (String, Any?) -> Unit) {
+    var picking by remember { mutableStateOf<String?>(null) }
+    var editDays by remember { mutableStateOf(false) }
+    val note = @Composable { t: String -> Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Hold messages at night", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+        AppSwitch(checked = a.nightHold, onCheckedChange = { onSet("night_hold", it) }, modifier = Modifier.padding(start = 8.dp))
+    }
+    if (a.nightHold) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { picking = "night_from" }, contentPadding = PaddingValues(0.dp)) { Text("From ${quarterLabel(a.nightFrom)}") }
+            Spacer(Modifier.width(20.dp))
+            TextButton(onClick = { picking = "night_until" }, contentPadding = PaddingValues(0.dp)) { Text("To ${quarterLabel(a.nightUntil)}") }
+        }
+        note("Messages from these hours go out when they end, in the job's local time.")
+    } else note("Off. Messages go out at any hour.")
+
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Skip old visits", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+        AppSwitch(checked = a.maxAgeDays != null, onCheckedChange = { onSet("max_age_days", if (it) 7 else null) }, modifier = Modifier.padding(start = 8.dp))
+    }
+    if (a.maxAgeDays != null) {
+        TextButton(onClick = { editDays = true }, contentPadding = PaddingValues(0.dp)) { Text("Older than ${a.maxAgeDays} ${if (a.maxAgeDays == 1) "day" else "days"}") }
+        note("No message when the visit was longer ago than this. A job never scheduled counts from the day it was made.")
+    } else note("Off. Old jobs get the message too when they are completed.")
+
+    picking?.let { key ->
+        QuarterTimeDialog(
+            title = if (key == "night_from") "Night starts" else "Night ends",
+            selected = if (key == "night_from") a.nightFrom else a.nightUntil,
+            onDismiss = { picking = null },
+            onPick = { picking = null; onSet(key, it) }
+        )
+    }
+    if (editDays) {
+        var text by remember { mutableStateOf(a.maxAgeDays?.toString().orEmpty()) }
+        val n = text.toIntOrNull()?.takeIf { it in 1..365 }
+        AlertDialog(
+            onDismissRequest = { editDays = false },
+            title = { Text("Skip visits older than") },
+            text = {
+                OutlinedTextField(text, { v -> text = v.filter { it.isDigit() }.take(3) }, label = { Text("Days (1 to 365)") }, singleLine = true,
+                    isError = n == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            },
+            confirmButton = { TextButton(onClick = { editDays = false; onSet("max_age_days", n) }, enabled = n != null) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editDays = false }) { Text("Cancel") } }
+        )
+    }
 }

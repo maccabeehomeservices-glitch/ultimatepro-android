@@ -660,8 +660,8 @@ class JobViewModel @Inject constructor(
     fun updateReminderMethod(jobId: String, method: String) {
         viewModelScope.launch {
             when (repo.updateJobReminderMethod(jobId, method)) {
-                is Result.Success -> _s.update { it.copy(reminderMsg = "Reminder updated") }
-                is Result.Error   -> { /* silent — user stays on same selection */ }
+                is Result.Success -> _s.update { it.copy(reminderMsg = "Notifications updated", selected = it.selected?.let { j -> if (j.id == jobId) j.copy(reminder_method = method) else j }) }
+                is Result.Error   -> _s.update { it.copy(reminderMsg = "Failed to change notifications") }
             }
         }
     }
@@ -1883,12 +1883,14 @@ fun JobDetailScreen(
                 Text("Job Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 // Row 1: Reminder (left) + Scheduled date/time (right)
-                if (job.scheduled_start != null) {
+                // David 2026-12-24: the bell stays until the job is completed; None also stops the review request.
+                val bellShown = job.status !in listOf("completed", "cancelled", "deleted")
+                if (job.scheduled_start != null || bellShown) {
                     var reminderDropdownExpanded by remember { mutableStateOf(false) }
                     val reminderOptions = listOf("default" to "Default", "email" to "Email", "sms" to "SMS", "both" to "Both", "none" to "None")
-                    var selectedReminder by remember(job.reminder_method) { mutableStateOf(job.reminder_method) }
+                    val selectedReminder = job.reminder_method   // changes when the save goes through
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        if (job.reminder_sent_at == null) {
+                        if (bellShown) {
                             Box {
                                 OutlinedButton(
                                     onClick = { reminderDropdownExpanded = true },
@@ -1896,7 +1898,7 @@ fun JobDetailScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(14.dp))
+                                    Icon(if (selectedReminder == "none") Icons.Default.NotificationsOff else Icons.Default.NotificationsActive, "Customer notifications", modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(reminderOptions.first { it.first == selectedReminder }.second, style = MaterialTheme.typography.bodySmall)
                                     Icon(Icons.Default.ArrowDropDown, null, modifier = Modifier.size(16.dp))
@@ -1909,7 +1911,6 @@ fun JobDetailScreen(
                                         DropdownMenuItem(
                                             text = { Text(label) },
                                             onClick = {
-                                                selectedReminder = value
                                                 reminderDropdownExpanded = false
                                                 vm.updateReminderMethod(job.id, value)
                                             },
@@ -1920,14 +1921,16 @@ fun JobDetailScreen(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (job.reminder_sent_at != null && selectedReminder != "none") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(14.dp), tint = AppColors.Green)
                                 Spacer(Modifier.width(4.dp))
                                 Text("Reminder Sent", style = MaterialTheme.typography.bodySmall, color = AppColors.Green)
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        else Spacer(Modifier.width(1.dp))
+                        if (job.scheduled_start == null) Text("Not scheduled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Column(horizontalAlignment = Alignment.End) {
                             Text(formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d, yyyy"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             // P2.19: arrival window when a distinct end exists.
                             val jobTimeText = job.scheduled_end?.takeIf { it != job.scheduled_start }?.let { end ->
@@ -1935,6 +1938,14 @@ fun JobDetailScreen(
                             } ?: formatJobInstant(job.scheduled_start, job.effective_timezone, "h:mm a zzz")
                             Text(jobTimeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                    }
+                    if (bellShown && (selectedReminder == "none" || job.reminder_sent_at != null)) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (selectedReminder == "none") "No appointment reminder and no review request for this job."
+                            else "Appointment reminder sent. Choose None to skip the review request.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                 }
