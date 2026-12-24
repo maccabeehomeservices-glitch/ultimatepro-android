@@ -54,7 +54,7 @@ private val LEGACY_TRIGGER_LABELS = mapOf(
 )
 private fun triggerLabel(t: String) = AILOT_TRIGGERS.firstOrNull { it.first == t }?.second ?: LEGACY_TRIGGER_LABELS[t] ?: t
 
-const val AILOT_PLACEHOLDERS = "{{customer_name}} {{customer_first_name}} {{job_number}} {{job_title}} {{job_address}} {{job_date}} {{job_time}} {{tech_name}} {{tech_phone}} {{company_name}} {{company_phone}} {{invoice_number}} {{payment_link}} {{review_link}} {{review_site}}"
+const val AILOT_PLACEHOLDERS = "{{customer_name}} {{customer_first_name}} {{job_number}} {{job_title}} {{job_address}} {{job_date}} {{job_time}} {{tech_name}} {{tech_phone}} {{company_name}} {{company_phone}} {{invoice_number}} {{payment_link}} {{review_link}}"
 
 private fun delayText(min: Int): String = when {
     min <= 0 -> "Immediately"
