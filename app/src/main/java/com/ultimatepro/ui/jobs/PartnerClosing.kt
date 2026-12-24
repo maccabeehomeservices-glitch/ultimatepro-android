@@ -43,19 +43,24 @@ class PartnerClosingViewModel @Inject constructor(private val repo: CrmRepositor
     fun load(jobId: String) = viewModelScope.launch {
         _st.value = (repo.getClosing(jobId) as? Result.Success)?.data
     }
-    fun act(jobId: String, action: String, body: Map<String, Any?>, ok: String, done: () -> Unit) = viewModelScope.launch {
+    // toast: a pop-up for results that take the card off the screen (take back, approve take back),
+    // so the person still sees what happened. Web shows the same words in its snackbar.
+    fun act(jobId: String, action: String, body: Map<String, Any?>, ok: String, toast: android.content.Context? = null, done: () -> Unit) = viewModelScope.launch {
         _busy.value = true
         when (val r = repo.closingAction(jobId, action, body)) {
-            is Result.Success -> { _msg.value = ok; load(jobId); done() }
+            is Result.Success -> { _msg.value = ok; toast?.let { android.widget.Toast.makeText(it, ok, android.widget.Toast.LENGTH_LONG).show() }; load(jobId); done() }
             is Result.Error -> _msg.value = r.message
         }
         _busy.value = false
     }
     // David 2026-12-23: the sending company takes the job back (POST /jobs/:id/take-back).
-    fun takeBack(jobId: String, done: () -> Unit) = viewModelScope.launch {
+    fun takeBack(jobId: String, toast: android.content.Context, done: () -> Unit) = viewModelScope.launch {
         _busy.value = true
         when (val r = repo.takeBackJob(jobId)) {
-            is Result.Success -> { _msg.value = if (r.data["waiting_partner"] == true) "Sent to your partner to approve" else "Job taken back"; load(jobId); done() }
+            is Result.Success -> {
+                val m = if (r.data["waiting_partner"] == true) "Sent to your partner to approve" else "Job taken back"
+                _msg.value = m; android.widget.Toast.makeText(toast, m, android.widget.Toast.LENGTH_LONG).show(); load(jobId); done()
+            }
             is Result.Error -> _msg.value = r.message
         }
         _busy.value = false
@@ -75,6 +80,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
     val st by vm.st.collectAsState()
     val busy by vm.busy.collectAsState()
     val msg by vm.msg.collectAsState()
+    val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var editing by remember { mutableStateOf(false) }
     var askTakeBack by remember { mutableStateOf(false) }
     LaunchedEffect(jobId) { vm.load(jobId) }
@@ -126,9 +132,9 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
         }
         if (canAct) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (mustAct) {
-                AppButton(onClick = { vm.act(jobId, "approve", emptyMap(), if (takeBack) "Job given back" else if (p != null) "Change approved" else "Closing approved", onChanged) },
+                AppButton(onClick = { vm.act(jobId, "approve", emptyMap(), if (takeBack) "Job given back" else if (p != null) "Change approved" else "Closing approved", if (takeBack) appCtx else null, onChanged) },
                     label = if (takeBack) "Approve take back" else if (p != null) "Approve change" else "Approve closing", enabled = !busy, labelColor = AppColors.Green)
-                AppButton(onClick = { vm.act(jobId, "reject", emptyMap(), "Rejected", onChanged) }, label = "Reject", enabled = !busy, labelColor = AppColors.Red)
+                AppButton(onClick = { vm.act(jobId, "reject", emptyMap(), "Rejected", null, onChanged) }, label = "Reject", enabled = !busy, labelColor = AppColors.Red)
             }
             if (!editing && !takeBack) AppButton(onClick = { editing = true }, label = "Change numbers", enabled = !busy)
             if (side == "sender" && !takeBack) AppButton(onClick = { askTakeBack = true }, label = "Take back", enabled = !busy,
@@ -140,7 +146,7 @@ fun PartnerClosingCard(jobId: String, canAct: Boolean, onChanged: () -> Unit) {
             text = { Text((if (approved) "Both sides already approved the closing, so your partner has to agree. When they do, the partner split comes off both accounts and you can give the job to your own tech."
                 else "The job comes back to you now and your partner is told. The partner split comes off both accounts.") +
                 " Money your partner already collected shows as owed between you.") },
-            confirmButton = { AppButton(onClick = { askTakeBack = false; vm.takeBack(jobId, onChanged) },
+            confirmButton = { AppButton(onClick = { askTakeBack = false; vm.takeBack(jobId, appCtx, onChanged) },
                 label = if (approved) "Ask partner" else "Take back", enabled = !busy, modifier = Modifier.testTag("take-back-confirm")) },
             dismissButton = { AppButton(onClick = { askTakeBack = false }, label = "Cancel") },
         )

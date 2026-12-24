@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -337,6 +338,9 @@ class NetworkViewModel @Inject constructor(
             ),
             // David's 87: jobs still waiting for one side (not in the balance until both agree).
             "waiting" to ((raw["waiting"] as? List<Map<String, Any?>>) ?: emptyList()),
+            // David 2026-12-23: jobs the sending company took back (web Reports shows the same list).
+            "taken_back" to ((raw["taken_back"] as? List<Map<String, Any?>>) ?: emptyList()),
+            "taken_back_owed" to (raw["taken_back_owed"].asDouble() ?: 0.0),
             "jobs" to jobs.map { (row, role) ->
                 mapOf(
                     "description"   to listOfNotNull(row["ticket"]?.toString(), row["customer_name"]?.toString()?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "Job" },
@@ -1249,6 +1253,30 @@ fun PartnerReportScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.fillMaxWidth().padding(12.dp))
                         }
+                    }
+                }
+                // David 2026-12-23: jobs the sending company took back. Money the partner had already
+                // collected is owed between the two (not in the balance above). Same list on web.
+                @Suppress("UNCHECKED_CAST")
+                val takenBack = (report?.get("taken_back") as? List<Map<String, Any?>>) ?: emptyList()
+                if (takenBack.isNotEmpty()) {
+                    item { SectionLabel("TAKEN BACK (NOT IN THE BALANCE ABOVE)") }
+                    items(takenBack) { t ->
+                        val o = t["owed"].asDouble() ?: 0.0
+                        CRMCard {
+                            Text(listOfNotNull(t["job_number"]?.toString(), t["title"]?.toString()?.takeIf { it.isNotBlank() }).joinToString(" · ") +
+                                " · taken back by " + (if (t["taken_by"] == "you") "you" else "your partner") + " · " +
+                                when { o > 0 -> "they owe you " + com.ultimatepro.ui.common.formatMoney(o); o < 0 -> "you owe them " + com.ultimatepro.ui.common.formatMoney(-o); else -> "nothing owed" },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("partner-taken-back"))
+                        }
+                    }
+                    val tbOwed = report?.get("taken_back_owed").asDouble() ?: 0.0
+                    if (tbOwed != 0.0) item {
+                        Text(if (tbOwed > 0) "They owe you " + com.ultimatepro.ui.common.formatMoney(tbOwed) + " for jobs taken back"
+                             else "You owe them " + com.ultimatepro.ui.common.formatMoney(-tbOwed) + " for jobs taken back",
+                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 4.dp).testTag("partner-taken-back-total"))
                     }
                 }
                 // Jobs list
