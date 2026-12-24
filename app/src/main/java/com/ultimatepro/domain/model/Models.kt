@@ -404,6 +404,7 @@ data class Job(
     val receiver_keeps_pct: Double? = null,
     // Source tracking
     val cancel_reason: String? = null,   // David's 102
+    val follow_up_at: String? = null,    // David 2026-12-24: reminds the technician; not a status
     val source_type: String? = null,
     val job_source_id: String? = null,
     val job_source_name: String? = null,
@@ -434,9 +435,14 @@ data class Job(
     val techName get() = if (tech_first != null) "$tech_first ${tech_last ?: ""}".trim() else null
     val fullAddress get() = listOfNotNull(address, city, state, zip).joinToString(", ")
     val custFullAddress get() = listOfNotNull(cust_address, cust_city, cust_state).joinToString(", ")
-    val isActive get() = status in listOf("scheduled", "en_route", "in_progress", "unscheduled")
+    val isActive get() = status in listOf("scheduled", "en_route", "in_progress", "unscheduled", "follow_up")
+    val statusText get() = jobStatusText(status)
     val isSentJob get() = sent_to_company_id != null || sent_by_company_id != null
 }
+
+/** "en_route" -> "En route"; the one status with a dash is "Follow-up". */
+fun jobStatusText(status: String): String =
+    if (status == "follow_up") "Follow-up" else status.replace("_", " ").replaceFirstChar { it.uppercase() }
 
 @Parcelize
 data class LineItem(

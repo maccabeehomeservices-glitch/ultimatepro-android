@@ -47,7 +47,7 @@ fun CalendarScreen(onJob:(String)->Unit, onBack:()->Unit, vm:JobViewModel= hiltV
                                 Text(job.title,fontWeight=FontWeight.SemiBold)
                                 Text(job.customerName,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            StatusBadge(job.status.replace("_"," ").replaceFirstChar{it.uppercase()},sc,small=true)
+                            StatusBadge(job.statusText,sc,small=true)
                         }
                     }
                 }

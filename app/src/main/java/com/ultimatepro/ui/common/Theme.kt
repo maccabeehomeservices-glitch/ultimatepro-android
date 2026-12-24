@@ -80,6 +80,7 @@ object AppColors {
         "en_route"    -> StatusEnRoute
         "in_progress" -> StatusInProgress
         "holding"     -> StatusHolding
+        "follow_up"   -> Purple
         "completed"   -> StatusCompleted
         "cancelled"   -> StatusCancelled
         "deleted"     -> StatusDeleted

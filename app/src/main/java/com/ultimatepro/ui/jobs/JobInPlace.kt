@@ -31,7 +31,7 @@ private val WALL = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
 private val SHOW = DateTimeFormatter.ofPattern("EEE MMM d, h:mm a")
 
 private fun zoneOf(job: Job): ZoneId = runCatching { ZoneId.of(job.effective_timezone ?: job.job_timezone ?: "America/New_York") }.getOrDefault(ZoneId.of("America/New_York"))
-private fun localOf(iso: String?, z: ZoneId): LocalDateTime? = runCatching { Instant.parse(iso!!).atZone(z).toLocalDateTime() }.getOrNull()
+internal fun localOf(iso: String?, z: ZoneId): LocalDateTime? = runCatching { Instant.parse(iso!!).atZone(z).toLocalDateTime() }.getOrNull()
     ?: runCatching { java.time.OffsetDateTime.parse(iso!!).atZoneSameInstant(z).toLocalDateTime() }.getOrNull()
 
 fun jobDurationMinutes(job: Job): Long? {
@@ -57,7 +57,7 @@ fun CustomerInPlaceFields(job: Job, save: suspend (Map<String, Any?>) -> Boolean
     }
 }
 
-/** "Job details" card: address, city, zip, schedule, duration, tags; completed-job line; money saved by. */
+/** "Job details" card: address, city, zip, schedule, follow-up; completed-job line; money saved by. */
 @Composable
 fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean) {
     val z = zoneOf(job)
@@ -83,9 +83,7 @@ fun JobDetailsInPlaceCard(job: Job, save: suspend (Map<String, Any?>) -> Boolean
                 }
                 AppButton(onClick = { changing = true }, label = "Change")
             }
-            AutoSaveField("Tags (comma separated)", job.tags.joinToString(", "), { v ->
-                save(mapOf("tags" to v.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
-            }, Modifier.fillMaxWidth(), toastLabel = "Tags")
+            FollowUpLine(job, z, save)
             job.money_saved?.at?.let { at ->
                 val t = localOf(at, z)?.format(DateTimeFormatter.ofPattern("MMM d, h:mm a")) ?: at
                 Text("Money saved by ${job.money_saved.by ?: "someone"} at $t", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -169,7 +167,7 @@ private fun ScheduleChangeDialog(date: java.time.LocalDate?, start: String, end:
 }
 
 @Composable
-private fun PickRow(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun PickRow(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
     OutlinedCard(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

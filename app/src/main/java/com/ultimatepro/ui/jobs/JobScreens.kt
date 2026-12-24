@@ -419,7 +419,11 @@ class JobViewModel @Inject constructor(
         }
     }
     fun updateStatus(id: String, status: String, notes: String? = null, reason: String? = null) {
-        viewModelScope.launch { repo.updateJobStatus(id, status, notes, reason); loadJob(id) }
+        viewModelScope.launch {
+            val r = repo.updateJobStatus(id, status, notes, reason)
+            if (r is Result.Error) _s.update { it.copy(dispatchMsg = r.message) }
+            loadJob(id)
+        }
     }
     fun createJob(data: Map<String, Any?>, onDone: (String) -> Unit) {
         viewModelScope.launch {
@@ -1292,7 +1296,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                         Box(Modifier.size(8.dp).clip(CircleShape).background(sc))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            if (job.status == "holding") "Holding" else job.status.replace("_", " ").replaceFirstChar { it.uppercase() },
+                            job.statusText,
                             style = MaterialTheme.typography.labelSmall,
                             color = sc,
                             fontWeight = FontWeight.Medium,
@@ -1392,6 +1396,7 @@ private fun StatusTechFilterDialog(
         "en_route" to "En Route",
         "in_progress" to "In Progress",
         "holding" to "Holding",
+        "follow_up" to "Follow-up",
         "completed" to "Completed",
         "cancelled" to "Cancelled",
         "deleted" to "Deleted"
@@ -1745,7 +1750,7 @@ fun JobDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Circle, null, tint = sc, modifier = Modifier.size(10.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(job.status.replace("_", " ").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold, color = sc)
+                        Text(com.ultimatepro.domain.model.jobStatusText(job.status), fontWeight = FontWeight.SemiBold, color = sc)
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.Default.KeyboardArrowDown, null, tint = sc, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
@@ -2078,7 +2083,7 @@ fun JobDetailScreen(
                 if (job.cust_type == "commercial") job.cust_contact_name?.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.Person, "Contact", it) }
                 job.custFullAddress.takeIf { it.isNotBlank() }?.let { InfoRow(Icons.Default.LocationOn, if (job.cust_type == "commercial") "Billing" else "Address", it) }
             } }
-            // David's 81a/e: job details in place (address, schedule, duration, tags); completed-job line.
+            // David's 81a/e: job details in place (address, schedule, follow-up); completed-job line.
             if (com.ultimatepro.domain.model.canPermission(state.perms, "jobs", "edit_self") && !isPartnerReceiver) {
                 item { JobDetailsInPlaceCard(job) { data -> vm.saveJobField(jobId, data) } }
             }
@@ -2602,7 +2607,7 @@ fun JobDetailScreen(
     }
     // Status bottom sheet
     if (showStatus && job != null) {
-        val statuses = listOf("unscheduled", "scheduled", "en_route", "in_progress", "holding", "completed", "cancelled")
+        val statuses = listOf("unscheduled", "scheduled", "en_route", "in_progress", "holding", "follow_up", "completed", "cancelled")
         ModalBottomSheet(onDismissRequest = { showStatus = false }) {
             SheetHandle()
             Text("Update Status", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
@@ -2610,7 +2615,7 @@ fun JobDetailScreen(
             statuses.forEach { s ->
                 val c = AppColors.jobStatus(s)
                 ListItem(
-                    headlineContent = { Text(s.replace("_", " ").replaceFirstChar { it.uppercase() }, fontWeight = if (s == job.status) FontWeight.Bold else FontWeight.Normal) },
+                    headlineContent = { Text(com.ultimatepro.domain.model.jobStatusText(s), fontWeight = if (s == job.status) FontWeight.Bold else FontWeight.Normal) },
                     leadingContent = { Icon(Icons.Default.Circle, null, tint = c, modifier = Modifier.size(10.dp)) },
                     trailingContent = { if (s == job.status) Icon(Icons.Default.Check, null, tint = AppColors.Green) },
                     modifier = Modifier.clickable {
@@ -2916,7 +2921,7 @@ private fun CustomerHistoryTab(
                             Spacer(Modifier.width(8.dp))
                             val sc = AppColors.jobStatus(job.status)
                             Surface(shape = RoundedCornerShape(20.dp), color = sc.copy(alpha = 0.13f)) {
-                                Text(job.status.replace("_", " ").replaceFirstChar { it.uppercase() },
+                                Text(com.ultimatepro.domain.model.jobStatusText(job.status),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = sc, fontWeight = FontWeight.Bold)
@@ -4720,7 +4725,7 @@ fun DuplicateCustomerSheet(
                                 Text("Last job: ${j.jobNumber}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(j.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             }
-                            StatusBadge(j.status.replace("_", " ").replaceFirstChar { it.uppercase() }, sc, small = true)
+                            StatusBadge(com.ultimatepro.domain.model.jobStatusText(j.status), sc, small = true)
                         }
                     }
                 }
@@ -4806,7 +4811,7 @@ fun DuplicateCustomerSheet(
                                 Text(job.jobNumber, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(job.title, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.height(2.dp))
-                                StatusBadge(job.status.replace("_", " ").replaceFirstChar { it.uppercase() }, sc, small = true)
+                                StatusBadge(com.ultimatepro.domain.model.jobStatusText(job.status), sc, small = true)
                             }
                             if (isSelected) Icon(Icons.Default.Check, null, tint = AppColors.Blue)
                         }

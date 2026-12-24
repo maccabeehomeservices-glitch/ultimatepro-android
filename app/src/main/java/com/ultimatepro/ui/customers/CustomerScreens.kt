@@ -631,7 +631,7 @@ fun CustomerDetailScreen(
                                     }
                                 }
                                 StatusBadge(
-                                    if (isDeleted) "Archived" else job.status.replace("_", " ").replaceFirstChar { it.uppercase() },
+                                    if (isDeleted) "Archived" else job.statusText,
                                     sc,
                                     small = true
                                 )

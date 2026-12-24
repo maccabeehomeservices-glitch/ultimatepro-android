@@ -53,6 +53,7 @@ fun jobStatusHue(status: String): Float = when (status) {
     "en_route"    -> BitmapDescriptorFactory.HUE_ORANGE  // #F97316
     "in_progress" -> BitmapDescriptorFactory.HUE_AZURE   // #0EA5E9 (sky)
     "holding"     -> BitmapDescriptorFactory.HUE_YELLOW  // #D97706 (amber)
+    "follow_up"   -> BitmapDescriptorFactory.HUE_VIOLET  // #7C3AED
     else          -> 200f                                 // Muted blue-gray for unscheduled / unknown
 }
 
@@ -92,7 +93,7 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
     val jobTotal = _jobTotal.asStateFlow()
 
     private suspend fun loadJobPins() {
-        val r = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled", page = 1, hasPin = true, limit = 500)
+        val r = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled,follow_up", page = 1, hasPin = true, limit = 500)
         val data = when (r) {
             is Result.Success -> r.data
             else -> {
@@ -106,7 +107,7 @@ class MapViewModel @Inject constructor(private val repo: CrmRepository) : ViewMo
         }
         _jobTotal.value = data.total
         // David 2026-12-23: "N jobs need an address fix" under the Home map: active jobs with no pin.
-        when (val f = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled", page = 1, hasPin = false, limit = 500)) {
+        when (val f = repo.getJobs(status = "scheduled,en_route,in_progress,unscheduled,follow_up", page = 1, hasPin = false, limit = 500)) {
             is Result.Success -> { _fixJobs.value = f.data.jobs; _fixTotal.value = f.data.total }
             else -> Log.e("MapVM", "address-fix jobs failed: ${(f as? Result.Error)?.message}")
         }
@@ -228,7 +229,7 @@ fun LiveMapScreen(
                     Marker(
                         state   = markerState,
                         title   = pin.job.title,
-                        snippet = "${pin.job.customerName} · ${pin.job.status.replace("_", " ")}" + if (pin.job.pin_approx) " · Approximate" else "",
+                        snippet = "${pin.job.customerName} · ${pin.job.statusText}" + if (pin.job.pin_approx) " · Approximate" else "",
                         icon    = BitmapDescriptorFactory.defaultMarker(jobStatusHue(pin.job.status)),
                         onClick = { selectedJob = pin; selectedTech = null; false }
                     )
@@ -285,7 +286,7 @@ fun LiveMapScreen(
                                     tint = sc, modifier = Modifier.size(8.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    job.status.replace("_", " ").replaceFirstChar { it.uppercase() },
+                                    job.statusText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = sc
                                 )
