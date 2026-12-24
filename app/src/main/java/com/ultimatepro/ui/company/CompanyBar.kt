@@ -124,7 +124,7 @@ fun CompanyPickerDialog(place: SessionPlace, busyId: String?, error: String?, on
             Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState())) {
                 error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp)) }
                 CompanyList(place.companies, place.companyId, busyId, onPick)
-                if (place.moreLocked) AppButton(onClick = onConfirm, label = "Open another company", enabled = busyId == null, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                if (place.moreLocked) AppButton(onClick = onConfirm, label = "Open another company", wrap = true, enabled = busyId == null, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             }
         },
         confirmButton = { AppButton(onClick = onDismiss, label = "Close", enabled = busyId == null) },

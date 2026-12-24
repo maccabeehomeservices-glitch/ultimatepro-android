@@ -65,6 +65,7 @@ fun AppButton(
     leadingIcon: ImageVector? = null,
     leadingPainter: Painter? = null,
     fillMaxWidth: Boolean = false,
+    wrap: Boolean = false,                    // long labels (company names, large text) take more lines
 ) {
     // David 2026-12-11 (his 73): every button has the frame, so the ghost style now draws the same
     // pearl frame and colours as every other button (status label colours still apply).
@@ -138,7 +139,7 @@ fun AppButton(
             fontSize = 15.sp,
             lineHeight = 18.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = if (wrap) 4 else 1,
             textAlign = TextAlign.Center
         )
     }

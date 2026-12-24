@@ -100,12 +100,12 @@ fun ConfirmPerson(pending: String?, onOpened: (AuthResponse) -> Unit, vm: Confir
             "phone" -> {
                 Text(if (s.phones == null) "Loading..." else if (s.phones!!.isEmpty()) "Your password was reset. Confirm it is you to go on."
                     else "Your password was reset. To protect you, enter a code we text to your own phone.", style = small)
-                s.phones.orEmpty().forEach { p -> AppButton(onClick = { vm.send(pending, p.id) }, label = "Text a code to ${p.hint}", enabled = !s.busy, modifier = wide) }
+                s.phones.orEmpty().forEach { p -> AppButton(wrap = true, onClick = { vm.send(pending, p.id) }, label = "Text a code to ${p.hint}", enabled = !s.busy, modifier = wide) }
                 if (s.phones != null) {
                     HorizontalDivider()
                     Text("No access to that phone?", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    AppButton(onClick = { vm.go("backup") }, label = "Use a backup code", enabled = !s.busy, modifier = wide)
-                    AppButton(onClick = { vm.ask(pending) }, label = "Ask another device or my company", enabled = !s.busy, modifier = wide)
+                    AppButton(wrap = true, onClick = { vm.go("backup") }, label = "Use a backup code", enabled = !s.busy, modifier = wide)
+                    AppButton(wrap = true, onClick = { vm.ask(pending) }, label = "Ask another device or my company", enabled = !s.busy, modifier = wide)
                 }
             }
             "code", "backup" -> {
@@ -114,18 +114,18 @@ fun ConfirmPerson(pending: String?, onOpened: (AuthResponse) -> Unit, vm: Confir
                 if (code) s.testCode?.let { Text("Test site: no text is sent. The code is $it.", style = small) }
                 OutlinedTextField(value, { value = it }, label = { Text(if (code) "Code" else "Backup code") }, singleLine = true, modifier = wide,
                     keyboardOptions = KeyboardOptions(keyboardType = if (code) KeyboardType.Number else KeyboardType.Ascii))
-                AppButton(onClick = { vm.check(pending, value) { done(it) } }, label = "Confirm", enabled = value.isNotBlank() && !s.busy, loading = s.busy, modifier = wide)
-                if (code) AppButton(onClick = { vm.send(pending, s.phoneId) }, label = if (s.wait > 0) "Send a new code in ${s.wait} s" else "Send a new code", enabled = s.wait == 0 && !s.busy, modifier = wide)
+                AppButton(wrap = true, onClick = { vm.check(pending, value) { done(it) } }, label = "Confirm", enabled = value.isNotBlank() && !s.busy, loading = s.busy, modifier = wide)
+                if (code) AppButton(wrap = true, onClick = { vm.send(pending, s.phoneId) }, label = if (s.wait > 0) "Send a new code in ${s.wait} s" else "Send a new code", enabled = s.wait == 0 && !s.busy, modifier = wide)
             }
             "number" -> {
                 Text(s.number.orEmpty(), wide.testTag("ask-number"), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text("A device where you are still signed in: open My Account there, choose Approve another device, and type this number.", style = small)
                 Text("Or call someone who manages the team in your company. They open your name on the Team page, choose Confirm it is them, and type this number. That opens their company only.", style = small)
                 Text("Give this number only to someone you called yourself. It works for 15 minutes, and this page opens by itself.", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AppButton(onClick = { vm.ask(pending) }, label = "Show a new number", enabled = !s.busy, modifier = wide)
+                AppButton(wrap = true, onClick = { vm.ask(pending) }, label = "Show a new number", enabled = !s.busy, modifier = wide)
             }
         }
-        if (s.step != "phone") AppButton(onClick = { vm.go("phone") }, label = "Back", enabled = !s.busy, modifier = wide)
+        if (s.step != "phone") AppButton(wrap = true, onClick = { vm.go("phone") }, label = "Back", enabled = !s.busy, modifier = wide)
     }
 }
 
@@ -136,6 +136,6 @@ fun ConfirmPersonDialog(onOpened: (AuthResponse) -> Unit, onDismiss: () -> Unit)
         onDismissRequest = {},                                   // a tap outside must not lose the code
         title = { Text("Confirm it is you") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { ConfirmPerson(null, onOpened) } },
-        confirmButton = { AppButton(onClick = onDismiss, label = "Close") },
+        confirmButton = { AppButton(wrap = true, onClick = onDismiss, label = "Close") },
     )
 }

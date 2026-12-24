@@ -70,7 +70,7 @@ fun LoginScreen(
                 if (state.confirm) Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Confirm it is you", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     com.ultimatepro.ui.company.ConfirmPerson(state.pending, onOpened = { vm.opened(it, fromAlert) })
-                    AppButton(onClick = { vm.skipConfirm() }, label = state.openName?.let { "Open only $it" } ?: "Back to sign in", modifier = Modifier.fillMaxWidth())
+                    AppButton(wrap = true, onClick = { vm.skipConfirm() }, label = state.openName?.let { "Open only $it" } ?: "Back to sign in", modifier = Modifier.fillMaxWidth())
                 } else state.choose?.let { list ->
                     Column(Modifier.padding(24.dp)) {
                         Text("Choose a company", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -124,14 +124,14 @@ fun LoginScreen(
                         loading = state.loading
                     )
                     Spacer(Modifier.height(10.dp))
-                    AppButton(onClick = { forgot = !forgot; vm.clearError() }, label = if (forgot) "Back to sign in" else "Forgot password?", modifier = Modifier.fillMaxWidth())
+                    AppButton(wrap = true, onClick = { forgot = !forgot; vm.clearError() }, label = if (forgot) "Back to sign in" else "Forgot password?", modifier = Modifier.fillMaxWidth())
                 }
             }
 
             Spacer(Modifier.height(20.dp))
             if (state.choose == null && !state.confirm) Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
                 Text("Don't have an account? ", color = Color.White.copy(0.75f))
-                com.ultimatepro.ui.common.AppButton(onClick = onRegister, label = "Sign Up")
+                com.ultimatepro.ui.common.AppButton(wrap = true, onClick = onRegister, label = "Sign Up")
             }
         }
     }

@@ -171,9 +171,9 @@ fun MyAccountDialog(onDismiss: () -> Unit, vm: MyAccountViewModel = hiltViewMode
                     Text("After a password reset we text a code to this phone. No company can see or change it." + if (p.full) "" else " A new number counts only for the companies open on this device.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     protectDone?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Green) }
-                    AppButton(onClick = { protectDone = null; protect = "phone" }, label = "Change cell phone", modifier = Modifier.fillMaxWidth())
-                    if (p.full) AppButton(onClick = { protectDone = null; protect = "codes" }, label = "New backup codes", modifier = Modifier.fillMaxWidth())
-                    if (p.canApprove) AppButton(onClick = { protectDone = null; protect = "approve" }, label = "Approve another device", modifier = Modifier.fillMaxWidth())
+                    AppButton(onClick = { protectDone = null; protect = "phone" }, label = "Change cell phone", wrap = true, modifier = Modifier.fillMaxWidth())
+                    if (p.full) AppButton(onClick = { protectDone = null; protect = "codes" }, label = "New backup codes", wrap = true, modifier = Modifier.fillMaxWidth())
+                    if (p.canApprove) AppButton(onClick = { protectDone = null; protect = "approve" }, label = "Approve another device", wrap = true, modifier = Modifier.fillMaxWidth())
                 }
                 HorizontalDivider()
                 Text(if (s.onTeam) "You are on the team." else "You are not on the team.", style = MaterialTheme.typography.bodyMedium)
