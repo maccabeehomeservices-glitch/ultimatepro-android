@@ -54,6 +54,8 @@ data class TeamMembersState(
     val permSchema: PermSchema?   = null,
     val snack:      String?       = null,
     val snackError: Boolean       = false,
+    val formError:  String?       = null,   // the server's answer, shown inside the open form
+    val formNote:   String?       = null,
     val meId:       String?       = null,   // QA#126: the signed-in user's own row
     val canInvite:  Boolean       = false,  // invite_team switch
     val canPay:     Boolean       = false,  // accounting full + adjust_pay: pay setup on the profile
@@ -138,17 +140,35 @@ class TeamMembersViewModel @Inject constructor(
             }
             when (val r = repo.createUser(data)) {
                 is Result.Success -> {
-                    _s.update { it.copy(saving = false, snack = if (form.sendInvite) "Added. Login invite sent." else "Added", snackError = false) }
+                    val failed = form.sendInvite && r.data.invite_sent == false
+                    _s.update { it.copy(saving = false, snackError = failed, snack = when {
+                        failed -> "Added, but the invite email failed. Use Resend invite."
+                        form.sendInvite -> "Added. The invite was sent."
+                        else -> "Added. If they already sign in to UltimatePro, they got an invite by email and keep their own password."
+                    }) }
                     onDone(); load()
                 }
-                is Result.Error -> _s.update { it.copy(saving = false, snack = r.message, snackError = true) }
+                is Result.Error -> _s.update { it.copy(saving = false, formError = r.message) }
+            }
+        }
+    }
+
+    fun clearForm() = _s.update { it.copy(formError = null, formNote = null) }
+
+    /** A forgotten password: the link goes to the person's own email; nobody here sees or sets it. */
+    fun sendResetLink(u: User) {
+        viewModelScope.launch {
+            clearForm()
+            when (val r = repo.sendResetLink(u.id)) {
+                is Result.Success -> _s.update { if (r.data["sent"] == true) it.copy(formNote = "Reset link sent to ${u.email}") else it.copy(formError = "The email could not be sent. Please try again.") }
+                is Result.Error -> _s.update { it.copy(formError = r.message) }
             }
         }
     }
 
     fun saveRole(name: String, baseRole: String, pkg: Map<String, String>, onSaved: (String) -> Unit = {}) {
         viewModelScope.launch {
-            if (name.isBlank()) { _s.update { it.copy(snack = "Give the role a name", snackError = true) }; return@launch }
+            if (name.isBlank()) { _s.update { it.copy(formError = "Give the role a name") }; return@launch }
             val data = mapOf<String, Any?>("name" to name.trim(), "base_role" to baseRole,
                 "permissions" to (diffPackage(_s.value.permSchema, baseRole, pkg) ?: emptyMap<String, Any>()))
             when (val r = repo.createCustomRole(data)) {
@@ -156,7 +176,7 @@ class TeamMembersViewModel @Inject constructor(
                     _s.update { it.copy(snack = "Role \"${name.trim()}\" saved", snackError = false) }
                     onSaved(r.data["id"]?.toString() ?: ""); loadPermSchema()
                 }
-                is Result.Error -> _s.update { it.copy(snack = r.message, snackError = true) }
+                is Result.Error -> _s.update { it.copy(formError = r.message) }
             }
         }
     }
@@ -195,7 +215,6 @@ class TeamMembersViewModel @Inject constructor(
             val data = buildMap<String, Any?> {
                 put("first_name", form.firstName.trim())
                 put("last_name",  form.lastName.trim())
-                put("email",      form.email.trim())
                 put("phone",      form.phone.trim().ifEmpty { null })
                 if (form.role != "owner") {   // QA#126: owner edits own row; role and package stay
                     put("role", form.role)
@@ -205,14 +224,14 @@ class TeamMembersViewModel @Inject constructor(
                 }
                 put("color", form.color)
                 // Edit: pay is saved by the pay setup section (pay route), not here.
-                if (form.password.isNotEmpty()) put("password", form.password)
+                // Email and password belong to the person (My Account).
             }
             when (val r = repo.updateUser(id, data)) {
                 is Result.Success -> {
                     _s.update { it.copy(saving = false, snack = "Saved", snackError = false) }
                     onDone(); load()
                 }
-                is Result.Error -> _s.update { it.copy(saving = false, snack = r.message, snackError = true) }
+                is Result.Error -> _s.update { it.copy(saving = false, formError = r.message) }
             }
         }
     }
@@ -272,6 +291,7 @@ fun TeamMembersScreen(
 
     fun startWith(role: String, custom: CustomRole? = null) {
         picker = false
+        vm.clearForm()
         val base = custom?.baseRole ?: if (role == "newrole") "technician" else role
         addForm = (if (role == "newrole") "newrole" else "person") to TeamMemberForm(
             role = base, customRoleId = custom?.id,
@@ -348,7 +368,7 @@ fun TeamMembersScreen(
                     roleLabel   = roleLabelFor(user, s.permSchema),
                     isSelf      = user.id == s.meId,
                     canManage   = s.canInvite,
-                    onEdit      = { editTarget = user },
+                    onEdit      = { vm.clearForm(); editTarget = user },
                     onDelete    = { deleteTarget = user },
                     onReactivate = { vm.reactivate(user.id) },
                     onLeave     = { leaveConfirm = true },
@@ -395,9 +415,10 @@ fun TeamMembersScreen(
             saving   = s.saving,
             isNew    = true,
             newRoleMode = mode == "newrole",
+            serverError = s.formError, onClearError = vm::clearForm,
             schema   = s.permSchema,
             labels   = labels,
-            onDismiss = { addForm = null },
+            onDismiss = { addForm = null; com.ultimatepro.data.session.UnsavedWork.discarded() },
             onSaveRole = { name, base, pkg, onSaved -> vm.saveRole(name, base, pkg, onSaved) },
             onSave   = { form ->
                 if (mode == "newrole") vm.saveRole(form.roleName, form.role, form.permissions) { addForm = null }
@@ -427,6 +448,8 @@ fun TeamMembersScreen(
             ),
             saving  = s.saving,
             isNew   = false,
+            serverError = s.formError, serverNote = s.formNote, onClearError = vm::clearForm,
+            onResetLink = if (user.id != s.meId && !user.invite_pending && user.is_active && s.canInvite) ({ vm.sendResetLink(user) }) else null,
             isOwner = user.role == "owner",
             payUserId = if (s.canPay) user.id else null,
             workerType = user.worker_type,
@@ -434,7 +457,7 @@ fun TeamMembersScreen(
             reminderMinutes = s.techReminderMinutes,
             schema  = s.permSchema,
             labels  = labels,
-            onDismiss = { editTarget = null },
+            onDismiss = { editTarget = null; com.ultimatepro.data.session.UnsavedWork.discarded() },
             onSaveRole = { name, base, pkg, onSaved -> vm.saveRole(name, base, pkg, onSaved) },
             onSave   = { form -> vm.update(user.id, form) { editTarget = null } }
         )
@@ -539,7 +562,7 @@ private fun UserCard(
                     if (user.invite_pending) {
                         Spacer(Modifier.width(4.dp))
                         Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFFFEF3C7)) {
-                            Text("Invite sent", style = MaterialTheme.typography.labelSmall, color = Color(0xFF92400E),
+                            Text("Not signed in yet", style = MaterialTheme.typography.labelSmall, color = Color(0xFF92400E),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
@@ -595,6 +618,10 @@ private fun TeamMemberFormDialog(
     saving: Boolean,
     isNew: Boolean,
     newRoleMode: Boolean = false,
+    serverError: String? = null,
+    serverNote: String? = null,
+    onClearError: () -> Unit = {},
+    onResetLink: (() -> Unit)? = null,
     isOwner: Boolean = false,
     payUserId: String? = null,
     workerType: String? = null,   // 2026-12-19: W2 always charges through the company
@@ -656,7 +683,14 @@ private fun TeamMemberFormDialog(
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-            Column(Modifier.semantics { testTagsAsResourceId = true }.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.semantics { testTagsAsResourceId = true }) {
+            // Above the scrolling part, so it shows wherever the form is scrolled to.
+            error.ifEmpty { serverError.orEmpty() }.takeIf { it.isNotEmpty() }?.let {
+                Surface(color = AppColors.Red.copy(alpha = 0.10f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("form-error")) {
+                    Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                }
+            }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (newRoleMode) {
                     field(form.roleName, "Role name *") { form = form.copy(roleName = it) }
                     roleDropdown()
@@ -665,7 +699,15 @@ private fun TeamMemberFormDialog(
                         field(form.firstName, "First name *", mod = Modifier.weight(1f)) { form = form.copy(firstName = it) }
                         field(form.lastName, "Last name *", mod = Modifier.weight(1f)) { form = form.copy(lastName = it) }
                     }
-                    field(form.email, "Email *", KeyboardType.Email) { form = form.copy(email = it) }
+                    if (isNew) field(form.email, "Email *", KeyboardType.Email) { form = form.copy(email = it) }
+                    else Column {
+                        Text("Email", style = MaterialTheme.typography.labelMedium)
+                        Text(form.email, style = MaterialTheme.typography.bodyMedium)
+                        Text("Their own sign-in. Only they can change their email and password, in My Account.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        onResetLink?.let { AppButton(onClick = it, label = "Send password reset link", modifier = Modifier.padding(top = 8.dp)) }
+                        serverNote?.let { Text(it, color = AppColors.Green, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                    }
                     field(form.phone, "Phone", KeyboardType.Phone) { form = form.copy(phone = it) }
                     if (!isOwner) {
                         roleDropdown()
@@ -759,11 +801,11 @@ private fun TeamMemberFormDialog(
                             com.ultimatepro.ui.common.AppSwitch(checked = form.sendInvite, onCheckedChange = { form = form.copy(sendInvite = it) })
                         }
                     }
-                    if (!isNew || !form.sendInvite) {
+                    if (isNew && !form.sendInvite) {
                         OutlinedTextField(
                             value = form.password,
                             onValueChange = { form = form.copy(password = it) },
-                            label = { Text(if (isNew) "Password *" else "New password (optional)") },
+                            label = { Text("First password *") },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             singleLine = true,
@@ -777,12 +819,13 @@ private fun TeamMemberFormDialog(
                         )
                     }
                 }
-                if (error.isNotEmpty()) Text(error, color = AppColors.Red, style = MaterialTheme.typography.bodySmall)
+            }
             }
         },
         confirmButton = {
             AppButton(
                 onClick = {
+                    onClearError()
                     when {
                         newRoleMode && form.roleName.isBlank() -> error = "Give the role a name"
                         newRoleMode -> { error = ""; onSave(form) }

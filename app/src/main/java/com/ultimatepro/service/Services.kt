@@ -15,6 +15,7 @@ import com.ultimatepro.UltimateProApp
 import com.ultimatepro.data.local.TokenStore
 import com.ultimatepro.data.repository.CrmRepository
 import com.ultimatepro.ui.common.NotificationPreferences
+import com.ultimatepro.ui.company.companyBitmap
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -33,7 +34,10 @@ class FcmService : FirebaseMessagingService() {
         val body  = message.notification?.body  ?: message.data["body"]  ?: ""
         val type  = message.data["type"] ?: ""
 
-        CoroutineScope(Dispatchers.IO).launch {
+        // This runs on a worker thread; the alert must be up before the method returns, or the phone
+        // may stop the app first.
+        runBlocking(Dispatchers.IO) {
+            if (!repo.isLoggedIn()) return@runBlocking      // signed out here: nothing to show
             // Check user's notification preferences before showing
             val enabled = when (type) {
                 "new_job"                      -> notifPrefs.newJobs.first()
@@ -43,86 +47,69 @@ class FcmService : FirebaseMessagingService() {
                 "estimate_signed"              -> notifPrefs.estimateSigned.first()
                 else                           -> true
             }
-            if (!enabled) return@launch
+            if (!enabled) return@runBlocking
 
-            val channelId = when {
-                type.startsWith("call")     -> UltimateProApp.CH_CALLS
-                type == "incoming_sms"      -> UltimateProApp.CH_GENERAL
-                else                        -> UltimateProApp.CH_GENERAL
+            val data = message.data
+            val company = data["company_name"].orEmpty()
+            // One alert per offer: a repeat replaces it instead of leaving two pairs of buttons.
+            val offerToken = data["offer_token"]?.takeIf { it.isNotBlank() }
+            val id = data["offer_id"]?.takeIf { it.isNotBlank() }?.hashCode() ?: System.currentTimeMillis().toInt()
+
+            val open = Intent(this@FcmService, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                AlertLink.routeFor(data)?.let { putExtra(AlertLink.EXTRA_ROUTE, it) }
+                putExtra(AlertLink.EXTRA_COMPANY, data["company_id"])
             }
-
-            // Build deep-link intent based on notification type
-            val intent = Intent(this@FcmService, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                message.data.forEach { (k, v) -> putExtra(k, v) }
-                when (type) {
-                    "new_job", "job_status",
-                    "partner_job", "partner_confirm" -> {
-                        message.data["job_id"]?.let { putExtra("navigate_to", "job/$it") }
-                    }
-                    "new_booking" -> {
-                        message.data["job_id"]?.takeIf { it.isNotBlank() }
-                            ?.let { putExtra("navigate_to", "job/$it") }
-                            ?: putExtra("navigate_to", "jobs")
-                    }
-                    "estimate_signed" -> {
-                        message.data["estimate_id"]?.let { putExtra("navigate_to", "estimate/$it") }
-                    }
-                    "incoming_sms" -> {
-                        val convId = message.data["conversation_id"]
-                        val jobId  = message.data["job_id"]?.takeIf { it.isNotBlank() }
-                        when {
-                            jobId != null    -> putExtra("navigate_to", "job/$jobId")
-                            convId != null   -> putExtra("navigate_to", "phone/sms/$convId")
-                            else             -> putExtra("navigate_to", "phone")
-                        }
-                    }
-                    // QA#147: newer alert types. A customer text opens the thread to reply in;
-                    // anything else opens its job, estimate or thread when the push names one.
-                    "customer_text" -> {
-                        val convId = message.data["conversation_id"]?.takeIf { it.isNotBlank() }
-                        val jobId  = message.data["job_id"]?.takeIf { it.isNotBlank() }
-                        when {
-                            convId != null -> putExtra("navigate_to", "phone/sms/$convId")
-                            jobId != null  -> putExtra("navigate_to", "job/$jobId")
-                            else           -> putExtra("navigate_to", "phone")
-                        }
-                    }
-                    else -> {
-                        val jobId  = message.data["job_id"]?.takeIf { it.isNotBlank() }
-                        val estId  = message.data["estimate_id"]?.takeIf { it.isNotBlank() }
-                        val convId = message.data["conversation_id"]?.takeIf { it.isNotBlank() }
-                        when {
-                            jobId != null  -> putExtra("navigate_to", "job/$jobId")
-                            estId != null  -> putExtra("navigate_to", "estimate/$estId")
-                            convId != null -> putExtra("navigate_to", "phone/sms/$convId")
-                        }
-                    }
-                }
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                this@FcmService, System.currentTimeMillis().toInt(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(this@FcmService, channelId)
+            val builder = NotificationCompat.Builder(this@FcmService, when {
+                    type.startsWith("call") -> UltimateProApp.CH_CALLS
+                    offerToken != null -> UltimateProApp.CH_OFFERS
+                    else -> UltimateProApp.CH_GENERAL
+                })
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
+                .setContentIntent(PendingIntent.getActivity(this@FcmService, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .setPriority(if (type.startsWith("call")) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-
-            val mgr = getSystemService(NotificationManager::class.java)
-            mgr.notify(System.currentTimeMillis().toInt(), notification)
+            val logo = if (company.isNotBlank()) companyBitmap(this@FcmService, company, data["company_logo"]) else null
+            if (logo != null) builder.setLargeIcon(logo)
+            // Its own group: the phone must not fold it in with other alerts and hide the buttons.
+            if (offerToken != null) builder.setGroup("offer-$id").setPriority(NotificationCompat.PRIORITY_HIGH)
+            if (offerToken != null) for ((i, a) in listOf("accept" to "Accept", "reject" to "Decline").withIndex()) {
+                val answer = Intent(this@FcmService, OfferActionReceiver::class.java)
+                    .putExtra("offer_token", offerToken).putExtra("answer", a.first)
+                    .putExtra("notification_id", id).putExtra("company_name", company)
+                builder.addAction(0, a.second, PendingIntent.getBroadcast(this@FcmService, id * 2 + i, answer,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            val companyId = data["company_id"]?.takeIf { it.isNotBlank() && company.isNotBlank() }
+            if (offerToken == null && companyId != null) {
+                // Several alerts fold together per company. Left to the phone they fold across companies,
+                // and tapping that line opens whichever company was open last.
+                val group = "company-$companyId"
+                val home = Intent(this@FcmService, MainActivity::class.java)
+                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(AlertLink.EXTRA_COMPANY, companyId)
+                builder.setGroup(group).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                nm.notify(id, builder.build())
+                nm.notify(group.hashCode(), NotificationCompat.Builder(this@FcmService, UltimateProApp.CH_GENERAL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(company).setSubText(company)
+                    .setLargeIcon(logo)
+                    .setGroup(group).setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                    .setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(this@FcmService, group.hashCode(), home, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                    .build())
+            } else nm.notify(id, builder.build())
         }
     }
 
     override fun onNewToken(token: String) {
-        // Use WorkManager for reliable token upload with retry on failure
-        TokenUploadWorker.enqueue(applicationContext, token)
+        // Also sent at every app start, so a miss here (no connection) is made up then.
+        runBlocking(Dispatchers.IO) { if (repo.isLoggedIn()) withTimeoutOrNull(9_000) { repo.registerFcmToken(token) } }
     }
 }
 

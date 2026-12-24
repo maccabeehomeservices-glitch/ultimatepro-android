@@ -8,6 +8,7 @@ import com.ultimatepro.data.api.ApiService
 import com.ultimatepro.data.local.TokenStore
 import com.ultimatepro.data.session.SessionManager
 import com.ultimatepro.domain.model.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -41,19 +42,27 @@ class CrmRepository @Inject constructor(
     private suspend fun <T> call(block: suspend () -> Response<T>): Result<T> {
         return try {
             val tokenBefore = store.getAccessToken()
+            val userBefore = store.getUserId()
             var resp = block()
             // Only treat a 401 as an EXPIRED SESSION when we actually had a token — otherwise a
             // fresh launch's unauthenticated probe (e.g. /me before login) would fire expire()
             // and, if it lands right after the user signs in, bounce them back to login (a race).
             if (resp.code() == 401 && !isAuthPath(resp) && !tokenBefore.isNullOrBlank()) {
-                if (tryRefresh(tokenBefore)) resp = block()
+                val why = try { Gson().fromJson(resp.errorBody()?.string(), Map::class.java)?.get("reason")?.toString() } catch (e: Exception) { null }
+                val refreshed = tryRefresh(tokenBefore)
+                // The person switched company while this was on its way: it belonged to the other company.
+                if (store.getUserId() != userBefore) return Result.Error("You switched company", 0)
+                if (refreshed) resp = block()
                 if (resp.code() == 401) {
+                    // Removed from this company only: go on in another company of the same person.
+                    if (why == "not_active" && recover(userBefore)) return Result.Error("You are no longer in that company", 0)
                     store.clear()
                     sessionManager.expire()
                     return Result.Error("Your session has expired. Please sign in again.", 401)
                 }
             }
             if (resp.isSuccessful) {
+                resp.raw().request.let { com.ultimatepro.data.session.UnsavedWork.afterCall(it.method, it.url.encodedPath) }
                 Result.Success(resp.body()!!)
             } else {
                 val errorStr = resp.errorBody()?.string() ?: "Unknown error"
@@ -70,7 +79,20 @@ class CrmRepository @Inject constructor(
 
     private fun isAuthPath(resp: Response<*>): Boolean {
         val p = resp.raw().request.url.encodedPath
-        return p.endsWith("/auth/login") || p.endsWith("/auth/register") || p.endsWith("/auth/refresh")
+        return p.endsWith("/auth/login") || p.endsWith("/auth/register") || p.endsWith("/auth/refresh") || p.endsWith("/auth/recover")
+    }
+
+    private suspend fun recover(userBefore: String?): Boolean = refreshMutex.withLock {
+        if (store.getUserId() != userBefore) return@withLock true      // another call already did
+        val rt = store.getRefreshToken()?.takeIf { it.isNotBlank() } ?: return@withLock false
+        try {
+            val r = api.recoverSession(mapOf("refresh_token" to rt))
+            val s = r.body()
+            if (!r.isSuccessful || s == null) return@withLock false
+            saveSession(s)
+            sessionManager.movedTo(CompanyRef(s.company.id, s.company.name, s.company.logo_url))
+            true
+        } catch (e: Exception) { false }
     }
 
     // Serialize refreshes so concurrent 401s don't each rotate the refresh token. If another
@@ -84,7 +106,7 @@ class CrmRepository @Inject constructor(
             val body = r.body()
             val newAccess = body?.get("token")
             if (r.isSuccessful && !newAccess.isNullOrBlank()) {
-                store.updateTokens(newAccess, body["refresh_token"]); true
+                store.updateTokens(rt, newAccess, body["refresh_token"])
             } else false
         } catch (e: Exception) { false }
     }
@@ -110,6 +132,46 @@ class CrmRepository @Inject constructor(
 
     suspend fun isLoggedIn() = store.isLoggedIn()
 
+    // ── One login, several companies (2026-12-24) ────────────────────────
+    val place = store.place
+
+    /** A new pass for another company this person accepted; everything saved here is then that company's. */
+    suspend fun switchCompany(companyId: String): Result<AuthResponse> {
+        val r = call { api.switchCompany(mapOf("company_id" to companyId)) }
+        if (r is Result.Success) saveSession(r.data)
+        return r
+    }
+
+    suspend fun changeMyPassword(current: String, new: String, deviceToken: String?): Result<Map<String, String>> {
+        val rt = store.getRefreshToken().orEmpty()
+        val r = call { api.changePassword(listOfNotNull("current_password" to current, "new_password" to new, deviceToken?.let { "device_token" to it }).toMap()) }
+        if (r is Result.Success) r.data["token"]?.let { store.updateTokens(rt, it, r.data["refresh_token"]) }
+        return r
+    }
+    suspend fun changeMyEmail(email: String, current: String) = call { api.changeEmail(mapOf("email" to email, "current_password" to current)) }
+    suspend fun sendResetLink(userId: String) = call { api.sendResetLink(userId) }
+
+    /**
+     * A kept photo goes up to the company it was taken in, also after the person switched. Null = not
+     * possible now (someone else is signed in): it waits.
+     */
+    suspend fun uploadKept(part: MultipartBody.Part, purpose: String, jobId: String, clientId: String, companyId: String?, email: String?): Result<Map<String, Any?>>? {
+        val here = store.place.first() ?: return null
+        if (companyId.isNullOrBlank() || companyId == here.companyId) return call {
+            val now = store.place.first()
+            if (now?.companyId != here.companyId) throw IllegalStateException("switched company")   // tried again later
+            api.uploadFile(part, purpose, "job", jobId, clientId, "Bearer ${now.token}")
+        }
+        if (here.companies.none { it.id == companyId })
+            return if (!email.isNullOrBlank() && email == here.email) Result.Error("You are no longer in the company of this photo", 403) else null
+        return try {
+            val pass = api.switchCompany(mapOf("company_id" to companyId, "background" to true)).body()?.token ?: return Result.Error("Try again", 0)
+            val r = api.uploadFile(part, purpose, "job", jobId, clientId, "Bearer $pass")
+            if (r.isSuccessful) Result.Success(r.body() ?: emptyMap())
+            else Result.Error(try { Gson().fromJson(r.errorBody()?.string(), Map::class.java)?.get("error")?.toString() } catch (e: Exception) { null } ?: "Error ${r.code()}", r.code())
+        } catch (e: Exception) { Result.Error(e.message ?: "Network error", 0) }
+    }
+
     suspend fun getCurrentUser(): User? = store.getUserJson()?.let {
         try { gson.fromJson(it, User::class.java) } catch (e: Exception) { null }
     }
@@ -127,7 +189,12 @@ class CrmRepository @Inject constructor(
     // Resolved per-section permission levels from /me (live refresh, e.g. Option B).
     suspend fun getMyPermissions(): Map<String, String> =
         when (val r = call { api.getMe() }) {
-            is Result.Success -> com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>, r.data["toggles_resolved"] as? Map<*, *>)
+            is Result.Success -> {
+                (r.data["user"] as? Map<*, *>)?.get("id")?.toString()?.let { id ->
+                    store.updateCompanies(id, r.data["company"]?.let { gson.toJson(it) }, r.data["companies"]?.let { gson.toJson(it) })
+                }
+                com.ultimatepro.domain.model.flattenPerms(r.data["permissions_resolved"] as? Map<*, *>, r.data["toggles_resolved"] as? Map<*, *>)
+            }
             is Result.Error   -> emptyMap()
         }
 
@@ -139,7 +206,8 @@ class CrmRepository @Inject constructor(
         call { api.updateFcmToken(mapOf("fcm_token" to token)) }
 
     suspend fun registerFcmToken(token: String, deviceInfo: String? = null) =
-        call { api.registerFcmToken(mapOf("token" to token, "device_info" to deviceInfo)) }
+        // data_only: this app draws the alert itself (company logo, Accept / Decline).
+        call { api.registerFcmToken(mapOf("token" to token, "device_info" to (deviceInfo ?: "android ${android.os.Build.MODEL}"), "data_only" to true)) }
 
     suspend fun unregisterFcmToken(token: String) =
         call { api.unregisterFcmToken(mapOf("token" to token)) }
@@ -149,7 +217,8 @@ class CrmRepository @Inject constructor(
             r.token, r.refresh_token,
             gson.toJson(r.user), gson.toJson(r.company),
             r.user.role, r.user.company_id, r.user.id,
-            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved, r.toggles_resolved))
+            gson.toJson(com.ultimatepro.domain.model.flattenPerms(r.permissions_resolved, r.toggles_resolved)),
+            gson.toJson(r.companies.orEmpty())
         )
     }
 

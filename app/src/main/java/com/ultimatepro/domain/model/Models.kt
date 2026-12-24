@@ -33,7 +33,11 @@ data class AuthResponse(
     val permissions_resolved: Map<String, Any?>? = null,
     // Switches arrive in their own field (older servers nested them as permissions_resolved.toggles).
     val toggles_resolved: Map<String, Any?>? = null,
+    // One login, several companies (2026-12-24): the companies this person accepted.
+    val companies: List<CompanyRef>? = null,
 )
+
+data class CompanyRef(val id: String = "", val name: String = "", val logo_url: String? = null, val role: String? = null)
 
 // Permission RANK + check, mirroring backend utils/permissions.js (the server enforces the same
 // model; screens hide what it refuses).
@@ -138,6 +142,7 @@ data class User(
     val custom_role_name: String? = null,
     val reminder_channels: @RawValue Map<String, Any?>? = null,  // read-only: job reminder channels the person chose
     val invite_pending: Boolean = false,      // login invite emailed, password not set yet
+    val invite_sent: Boolean? = null,   // answer to adding a person: did the invite email go out
     val last_login: String? = null,
     val created_at: String? = null
 ) : Parcelable {

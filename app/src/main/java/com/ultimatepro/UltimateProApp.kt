@@ -38,6 +38,11 @@ class UltimateProApp : Application() {
                 CH_CALLS, "Incoming Calls", NotificationManager.IMPORTANCE_HIGH
             ).apply { description = "Real-time caller ID popups and call alerts" })
 
+            // An offer runs out: it pops up on top, with Accept and Decline in view.
+            mgr.createNotificationChannel(NotificationChannel(
+                CH_OFFERS, "Job offers", NotificationManager.IMPORTANCE_HIGH
+            ).apply { description = "Jobs offered to you, with Accept and Decline" })
+
             mgr.createNotificationChannel(NotificationChannel(
                 CH_GENERAL, "Job Alerts", NotificationManager.IMPORTANCE_DEFAULT
             ).apply { description = "Job assignments, status updates, reminders" })
@@ -51,6 +56,7 @@ class UltimateProApp : Application() {
     companion object {
         const val CH_CALLS    = "calls"
         const val CH_GENERAL  = "general"
+        const val CH_OFFERS   = "offers"
         const val CH_LOCATION = "location"
     }
 }

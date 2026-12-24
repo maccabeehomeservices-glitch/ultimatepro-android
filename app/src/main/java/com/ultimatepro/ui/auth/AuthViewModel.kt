@@ -16,7 +16,11 @@ import javax.inject.Inject
 data class AuthState(
     val loading: Boolean = false,
     val error: String?   = null,
-    val done: Boolean    = false
+    val done: Boolean    = false,
+    // Two or more companies: pick one after sign-in.
+    val choose: List<com.ultimatepro.domain.model.CompanyRef>? = null,
+    val currentId: String? = null,
+    val opening: String? = null,
 )
 
 @HiltViewModel
@@ -31,6 +35,10 @@ class AuthViewModel @Inject constructor(
     private val _loggedIn = MutableStateFlow(false)
     val loggedIn: StateFlow<Boolean> = _loggedIn.asStateFlow()
 
+    // False until the saved session was read; a signed-in person must not see the sign-in page meanwhile.
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
     // Resolved per-section permission levels (Phase 3a). Used to hide controls/nav.
     private val _permissions = MutableStateFlow<Map<String, String>>(emptyMap())
     val permissions: StateFlow<Map<String, String>> = _permissions.asStateFlow()
@@ -41,7 +49,7 @@ class AuthViewModel @Inject constructor(
     val role: StateFlow<String?> = _role.asStateFlow()
 
     init {
-        viewModelScope.launch { _loggedIn.value = repo.isLoggedIn() }
+        viewModelScope.launch { _loggedIn.value = repo.isLoggedIn(); _ready.value = true }
         // P2.2: when the network layer signals an unrecoverable 401 (e.g. a reseed-invalidated
         // token whose refresh also fails), drop to logged-out → App() routes to the login screen.
         viewModelScope.launch {
@@ -70,15 +78,27 @@ class AuthViewModel @Inject constructor(
         if (fresh.isNotEmpty()) _permissions.value = fresh
     }
 
-    fun login(email: String, password: String) = viewModelScope.launch {
+    /** [fromAlert]: an alert is waiting to open; it knows its company, so there is nothing to pick. */
+    fun login(email: String, password: String, fromAlert: Boolean = false) = viewModelScope.launch {
         _state.value = AuthState(loading = true)
         when (val r = repo.login(email, password)) {
             is Result.Success -> {
                 _loggedIn.value = true
-                _state.value = AuthState(done = true)
+                val list = r.data.companies.orEmpty()
+                _state.value = if (list.size > 1 && !fromAlert) AuthState(choose = list, currentId = r.data.company.id) else AuthState(done = true)
                 registerFcmTokenIfAvailable()
             }
             is Result.Error   -> _state.value = AuthState(error = r.message)
+        }
+    }
+
+    fun choose(companyId: String) = viewModelScope.launch {
+        val s = _state.value
+        if (companyId == s.currentId) { _state.value = AuthState(done = true); return@launch }
+        _state.value = s.copy(opening = companyId, error = null)
+        when (val r = repo.switchCompany(companyId)) {
+            is Result.Success -> _state.value = AuthState(done = true)
+            is Result.Error   -> _state.value = s.copy(opening = null, error = r.message)
         }
     }
 

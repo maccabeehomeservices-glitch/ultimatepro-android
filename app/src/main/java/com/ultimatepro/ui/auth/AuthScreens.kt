@@ -35,6 +35,7 @@ import com.ultimatepro.ui.common.ShineHairline
 fun LoginScreen(
     onSuccess: () -> Unit,
     onRegister: () -> Unit,
+    fromAlert: Boolean = false,
     vm: AuthViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsState()
@@ -65,7 +66,15 @@ fun LoginScreen(
 
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
                 elevation = CardDefaults.cardElevation(8.dp)) {
-                Column(Modifier.padding(24.dp)) {
+                state.choose?.let { list ->
+                    Column(Modifier.padding(24.dp)) {
+                        Text("Choose a company", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("You can switch later from the company name at the top.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+                        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp)) }
+                        com.ultimatepro.ui.company.CompanyList(list, null, state.opening) { vm.choose(it.id) }
+                    }
+                } ?: Column(Modifier.padding(24.dp)) {
                     Text("Sign In", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Welcome back", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(24.dp))
@@ -86,7 +95,7 @@ fun LoginScreen(
                         visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
                         singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { if (email.isNotBlank() && password.isNotBlank()) vm.login(email, password) })
+                        keyboardActions = KeyboardActions(onDone = { if (email.isNotBlank() && password.isNotBlank()) vm.login(email, password, fromAlert) })
                     )
 
                     AnimatedVisibility(visible = state.error != null) {
@@ -102,7 +111,7 @@ fun LoginScreen(
 
                     Spacer(Modifier.height(20.dp))
                     AppButton(
-                        onClick = { vm.login(email, password) },
+                        onClick = { vm.login(email, password, fromAlert) },
                         label = "Sign In",
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         enabled = email.isNotBlank() && password.isNotBlank() && !state.loading,
@@ -112,7 +121,7 @@ fun LoginScreen(
             }
 
             Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
+            if (state.choose == null) Row(verticalAlignment = Alignment.CenterVertically) {   // David's 73: framed button
                 Text("Don't have an account? ", color = Color.White.copy(0.75f))
                 com.ultimatepro.ui.common.AppButton(onClick = onRegister, label = "Sign Up")
             }

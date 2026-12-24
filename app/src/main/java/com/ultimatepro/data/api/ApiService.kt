@@ -17,6 +17,16 @@ interface ApiService {
     @POST("auth/refresh")
     suspend fun refresh(@Body body: Map<String, String>): Response<Map<String, String>>
 
+    // One login, several companies (2026-12-24)
+    @POST("auth/switch")
+    suspend fun switchCompany(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<AuthResponse>
+    @POST("auth/recover")
+    suspend fun recoverSession(@Body body: Map<String, String>): Response<AuthResponse>
+    @PUT("auth/email")
+    suspend fun changeEmail(@Body body: Map<String, String>): Response<Map<String, Any?>>
+    @POST("users/{id}/reset-link")
+    suspend fun sendResetLink(@Path("id") id: String): Response<Map<String, Any?>>
+
     @GET("auth/me")
     suspend fun getMe(): Response<Map<String, Any>>
 
@@ -851,10 +861,11 @@ interface ApiService {
 
     // ── FCM Token Registration ────────────────────────────────────────────
     @POST("notifications/fcm-token")
-    suspend fun registerFcmToken(@Body body: Map<String, @JvmSuppressWildcards String?>): Response<Map<String, String>>
+    suspend fun registerFcmToken(@Body body: Map<String, @JvmSuppressWildcards Any?>): Response<Map<String, Any?>>
 
-    @DELETE("notifications/fcm-token")
-    suspend fun unregisterFcmToken(@Body body: Map<String, String>): Response<Map<String, String>>
+    // Retrofit's @DELETE takes no body, and the server reads the token from the body.
+    @HTTP(method = "DELETE", path = "notifications/fcm-token", hasBody = true)
+    suspend fun unregisterFcmToken(@Body body: Map<String, String>): Response<Map<String, Any?>>
 
     // ── Notifications ─────────────────────────────────────────────────────
     @GET("notifications")
@@ -893,7 +904,8 @@ interface ApiService {
         @Query("purpose")     purpose: String?     = "photos",
         @Query("entity_type") entityType: String?  = null,
         @Query("entity_id")   entityId: String?    = null,
-        @Query("client_id")   clientId: String?    = null   // David 2026-12-22: same photo sent again = same photo, not a copy
+        @Query("client_id")   clientId: String?    = null,  // David 2026-12-22: same photo sent again = same photo, not a copy
+        @Header("Authorization") auth: String?     = null   // the pass of the company the photo was taken in
     ): Response<Map<String, Any?>>
 
     @GET("uploads")

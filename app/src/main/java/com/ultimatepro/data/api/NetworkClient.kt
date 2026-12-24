@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
         val token = runBlocking { tokenStore.getAccessToken() }
-        val request = if (token != null) {
+        // A call that brings its own pass (a kept photo of another company) keeps it.
+        val request = if (token != null && chain.request().header("Authorization") == null) {
             chain.request().newBuilder()
                 .addHeader("Authorization", "Bearer $token")
                 .build()

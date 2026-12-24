@@ -1,6 +1,9 @@
 package com.ultimatepro.ui.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 // David 2026-12-11 (his 78 / QA#126): everyone (technicians included, owner included) can edit
@@ -53,6 +57,21 @@ class MyAccountViewModel @Inject constructor(private val repo: CrmRepository) : 
         when (val r = repo.updateMyDetails(first.trim(), last.trim(), phone.trim())) {
             is Result.Success -> { _s.update { it.copy(saving = false, message = "Your details were saved") }; load(); onDone() }
             is Result.Error -> _s.update { it.copy(saving = false, message = r.message) }
+        }
+    }
+
+    // Only the person changes their own password and email (David 2026-12-24). onDone(error or null, text).
+    fun changePassword(current: String, new: String, onDone: (String?, String) -> Unit) = viewModelScope.launch {
+        val device = try { com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await() } catch (e: Exception) { null }
+        when (val r = repo.changeMyPassword(current, new, device)) {
+            is Result.Success -> onDone(null, "Your password was changed. Use it the next time you sign in.")
+            is Result.Error -> onDone(r.message, "")
+        }
+    }
+    fun changeEmail(email: String, current: String, onDone: (String?, String) -> Unit) = viewModelScope.launch {
+        when (val r = repo.changeMyEmail(email.trim(), current)) {
+            is Result.Success -> onDone(null, r.data["message"]?.toString() ?: "We sent a link to the new address.")
+            is Result.Error -> onDone(r.message, "")
         }
     }
 
@@ -95,18 +114,27 @@ fun MyAccountDialog(onDismiss: () -> Unit, vm: MyAccountViewModel = hiltViewMode
     var last by remember(s.last) { mutableStateOf(s.last) }
     var phone by remember(s.phone) { mutableStateOf(s.phone) }
     var confirmLeave by remember { mutableStateOf(false) }
+    var signIn by remember { mutableStateOf<String?>(null) }      // "password" | "email"
+    var signInDone by remember { mutableStateOf<String?>(null) }
+    val close = { com.ultimatepro.data.session.UnsavedWork.discarded(); onDismiss() }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = close,
         title = { Text("My Account") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (s.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 OutlinedTextField(first, { first = it }, label = { Text("First name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(last, { last = it }, label = { Text("Last name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Sign-in email: ${s.email}. Your email, password and access are managed separately.",
+                HorizontalDivider()
+                Text("Sign-in", style = MaterialTheme.typography.labelMedium)
+                Text(s.email, style = MaterialTheme.typography.bodyMedium)
+                Text("Only you can change your email and password.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                signInDone?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Green) }
+                AppButton(onClick = { signInDone = null; signIn = "password" }, label = "Change password", modifier = Modifier.fillMaxWidth())
+                AppButton(onClick = { signInDone = null; signIn = "email" }, label = "Change email", modifier = Modifier.fillMaxWidth())
                 HorizontalDivider()
                 Text(if (s.onTeam) "You are on the team." else "You are not on the team.", style = MaterialTheme.typography.bodyMedium)
                 if (s.onTeam) AppButton(onClick = { confirmLeave = true }, label = "Leave team", labelColor = AppColors.Red, modifier = Modifier.fillMaxWidth())
@@ -115,8 +143,9 @@ fun MyAccountDialog(onDismiss: () -> Unit, vm: MyAccountViewModel = hiltViewMode
             }
         },
         confirmButton = { AppButton(onClick = { vm.save(first, last, phone) {} }, label = "Save", enabled = first.isNotBlank() && !s.saving, loading = s.saving) },
-        dismissButton = { AppButton(onClick = onDismiss, label = "Close") },
+        dismissButton = { AppButton(onClick = close, label = "Close") },
     )
+    signIn?.let { what -> SignInDialog(what, vm, onDismiss = { signIn = null }) { signInDone = it; signIn = null } }
     if (confirmLeave) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
@@ -126,4 +155,51 @@ fun MyAccountDialog(onDismiss: () -> Unit, vm: MyAccountViewModel = hiltViewMode
             dismissButton = { AppButton(onClick = { confirmLeave = false }, label = "Cancel") },
         )
     }
+}
+
+@Composable
+private fun SignInDialog(what: String, vm: MyAccountViewModel, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var current by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val password = what == "password"
+
+    @Composable
+    fun secret(value: String, label: String, on: (String) -> Unit) = OutlinedTextField(value, on, label = { Text(label) }, singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (password) "Change password" else "Change email") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                error?.let { Text(it, color = AppColors.Red, style = MaterialTheme.typography.bodySmall) }
+                if (!password) OutlinedTextField(email, { email = it }, label = { Text("New email") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+                secret(current, "Current password") { current = it }
+                if (password) { secret(next, "New password") { next = it }; secret(again, "New password again") { again = it } }
+                else Text("We send a link to the new address. Your email changes when you open it.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            AppButton(label = if (password) "Change password" else "Send link", loading = busy,
+                enabled = !busy && current.isNotBlank() && (if (password) next.isNotBlank() else email.isNotBlank()),
+                onClick = {
+                    val done: (String?, String) -> Unit = { err, text -> busy = false; if (err == null) onDone(text) else error = err }
+                    error = null
+                    when {
+                        password && next.length < 8 -> error = "The new password must be at least 8 characters"
+                        password && next != again -> error = "The two new passwords are not the same"
+                        password -> { busy = true; vm.changePassword(current, next, done) }
+                        else -> { busy = true; vm.changeEmail(email, current, done) }
+                    }
+                })
+        },
+        dismissButton = { AppButton(onClick = onDismiss, label = "Cancel", enabled = !busy) },
+    )
 }

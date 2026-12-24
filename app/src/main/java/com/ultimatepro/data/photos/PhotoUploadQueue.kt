@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -48,6 +49,7 @@ data class PendingPhoto(
     val jobId: String,
     val purpose: String,
     val createdAt: Long,
+    val companyId: String? = null, val email: String? = null,   // where and by whom it was taken (null: kept before 2026-12-24)
     val failed: String? = null,   // set when the server refused it for good (shown with Retry / Remove)
 ) {
     @Transient var file: File? = null
@@ -86,7 +88,9 @@ object PhotoUploadQueue {
             val d = dir(app)
             val jpg = File(d, "$id.jpg")
             if (!shrink(bytes, jpg)) jpg.writeBytes(bytes)   // could not decode: send it as it is
-            File(d, "$id.json").writeText(gson.toJson(PendingPhoto(id, jobId, purpose, System.currentTimeMillis())))
+            // It stays with the company it was taken in, also when the person switches before it is up.
+            val place = EntryPointAccessors.fromApplication(app, PhotoUploadEntryPoint::class.java).repo().place.first()
+            File(d, "$id.json").writeText(gson.toJson(PendingPhoto(id, jobId, purpose, System.currentTimeMillis(), place?.companyId, place?.email)))
             refresh(app)
             schedule(app, id)
         }
@@ -178,7 +182,8 @@ class PhotoUploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         val p = PhotoUploadQueue.read(applicationContext, id) ?: return androidx.work.ListenableWorker.Result.success()
         val repo = EntryPointAccessors.fromApplication(applicationContext, PhotoUploadEntryPoint::class.java).repo()
         val part = MultipartBody.Part.createFormData("file", "photo.jpg", p.file!!.asRequestBody("image/jpeg".toMediaTypeOrNull()))
-        return when (val r = repo.uploadFile(part, p.purpose, "job", p.jobId, p.id)) {
+        return when (val r = repo.uploadKept(part, p.purpose, p.jobId, p.id, p.companyId, p.email)) {
+            null -> androidx.work.ListenableWorker.Result.retry()
             is com.ultimatepro.data.repository.Result.Success -> { PhotoUploadQueue.done(applicationContext, id); androidx.work.ListenableWorker.Result.success() }
             is com.ultimatepro.data.repository.Result.Error -> when {
                 // No signal, timeout, server busy or signed out: keep it and try again (backoff).

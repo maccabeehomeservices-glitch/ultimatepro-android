@@ -20,6 +20,12 @@ class SessionManager @Inject constructor() {
     private val _expired = MutableStateFlow(false)
     val expired: StateFlow<Boolean> = _expired.asStateFlow()
 
+    private val _moved = MutableStateFlow<com.ultimatepro.domain.model.CompanyRef?>(null)
+    /** Removed from the company that was open: the session is already in this other company of the person. */
+    val moved: StateFlow<com.ultimatepro.domain.model.CompanyRef?> = _moved.asStateFlow()
+    fun movedTo(c: com.ultimatepro.domain.model.CompanyRef) { _moved.value = c }
+    fun movedDone() { _moved.value = null }
+
     /** Called from the network layer when the session is unrecoverable. Non-suspend. */
     fun expire() { _expired.value = true }
 

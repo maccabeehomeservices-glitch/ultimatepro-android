@@ -11,6 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.unit.dp
+import com.ultimatepro.AppStart
+import com.ultimatepro.data.session.UnsavedWork
+import com.ultimatepro.domain.model.CompanyRef
+import com.ultimatepro.service.AlertLink
+import com.ultimatepro.ui.company.*
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.Icons
@@ -66,6 +74,9 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.EntryPoints
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+
+private val SEARCH_SCREENS = setOf(Route.LOGIN, Route.REGISTER, Route.DASHBOARD, Route.JOBS, Route.CUSTOMERS, Route.PHONE, Route.ESTIMATES, Route.INVOICES,
+    Route.PAYMENTS, Route.PRICEBOOK_MANAGE, Route.PRICEBOOK_ALL + "?type={type}", Route.PRICEBOOK_CATEGORY)
 
 object Route {
     const val LOGIN              = "login"
@@ -175,6 +186,7 @@ private val bottomTabs = listOf(
 
 @Composable
 fun App(
+    start: AppStart,
     darkTheme: Boolean = false,
     onToggleDark: (Boolean) -> Unit = {}
 ) {
@@ -182,6 +194,7 @@ fun App(
         val navController = rememberNavController()
         val authVm: AuthViewModel = hiltViewModel()
         val loggedIn by authVm.loggedIn.collectAsState()
+        val sessionRead by authVm.ready.collectAsState()
         val context = LocalContext.current
 
         // P3.7: re-fetch resolved permissions whenever the app returns to the
@@ -203,30 +216,63 @@ fun App(
 
         // Handle deep links from push notification intents
         val activity = LocalContext.current as? Activity
-        LaunchedEffect(loggedIn) {
-            if (!loggedIn) return@LaunchedEffect
-            val raw = activity?.intent?.getStringExtra("navigate_to") ?: return@LaunchedEffect
-            // Map short-form "job/$id" → actual nav route "jobs/$id"
-            val route = when {
-                raw.startsWith("job/")        -> "jobs/${raw.removePrefix("job/")}"
-                raw.startsWith("estimate/")   -> "estimates/${raw.removePrefix("estimate/")}"
-                raw == "jobs"                 -> Route.JOBS
-                else                          -> raw  // phone/sms/{convId} matches directly
-            }
-            navController.navigate(route) {
+        // One login, several companies (David 2026-12-24)
+        val companyVm: CompanyViewModel = hiltViewModel()
+        val place by companyVm.place.collectAsState()
+        val link by start.link.collectAsState()
+        val switchedTo by start.switchedTo.collectAsState()
+        val moved by companyVm.moved.collectAsState()
+        val switchBusy by companyVm.busy.collectAsState()
+        val switchError by companyVm.error.collectAsState()
+        var picking by remember { mutableStateOf(false) }
+        var askSwitch by remember { mutableStateOf<CompanyRef?>(null) }      // unsaved work: ask before switching
+        var askOpen by remember { mutableStateOf<AlertLink?>(null) }         // the same before opening an alert
+        var linkFailed by remember { mutableStateOf(false) }
+        val entry by navController.currentBackStackEntryAsState()
+        val screen = entry?.destination?.route
+        val signedInScreen = place != null && screen != null && screen != Route.LOGIN && screen != Route.REGISTER
+
+        // Between the switch and the fresh start, nothing of the old company may stand under the new name.
+        var shownFor by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(signedInScreen) { shownFor = if (signedInScreen) place?.userId else null }
+        val changing = signedInScreen && shownFor != null && shownFor != place?.userId
+
+        fun switchTo(c: CompanyRef, route: String? = null) {
+            companyVm.switchTo(c.id) { to -> UnsavedWork.clearAll(); activity?.let { AppStart.restart(it, to, route) } }
+        }
+        fun openLink(l: AlertLink) {
+            if (l.companyId != null && l.companyId != place?.companyId) { linkFailed = true; switchTo(CompanyRef(id = l.companyId), l.route); return }
+            navController.navigate(l.route) {
                 popUpTo(Route.DASHBOARD) { inclusive = false }
                 launchSingleTop = true
             }
-            // Consume the extra so rotation/recompose doesn't re-navigate
-            activity.intent.removeExtra("navigate_to")
+        }
+
+        LaunchedEffect(place?.userId) { if (place != null) companyVm.registerDevice() }
+        LaunchedEffect(moved) { moved?.let { c -> companyVm.movedDone(); UnsavedWork.clearAll(); activity?.let { AppStart.restart(it, c) } } }
+        LaunchedEffect(switchedTo, signedInScreen) { if (switchedTo != null && signedInScreen) { kotlinx.coroutines.delay(4000); start.switchedTo.value = null } }
+        LaunchedEffect(entry) { UnsavedWork.onScreen(entry) }
+        @OptIn(ExperimentalLayoutApi::class)
+        val typing = WindowInsets.isImeVisible
+        // Lists have only a search field; their keyboard is still closing when the next screen opens.
+        LaunchedEffect(typing, screen) { if (typing && screen !in SEARCH_SCREENS) { kotlinx.coroutines.delay(800); UnsavedWork.typing() } }
+
+        // A tapped alert opens in the company it is from, once somebody is signed in.
+        LaunchedEffect(link, signedInScreen) {
+            val l = link ?: return@LaunchedEffect
+            if (!signedInScreen) return@LaunchedEffect
+            start.link.value = null
+            if (UnsavedWork.present) askOpen = l else openLink(l)
         }
 
         // P2.2: auto-logout. When the session dies at runtime (a 401 clears the token and
         // trips SessionManager → loggedIn=false), route to the login screen and clear the
         // back stack. Guarded on a true→false transition so it never fires on the initial
         // launch or the login→dashboard flow.
-        val wasLoggedIn = remember { mutableStateOf(loggedIn) }
-        LaunchedEffect(loggedIn) {
+        // 2026-12-24: read from the stored session; after a fresh sign-in this view model's own flag stays false.
+        val wasLoggedIn = remember { mutableStateOf(false) }
+        LaunchedEffect(place == null) {
+            val loggedIn = place != null
             if (wasLoggedIn.value && !loggedIn) {
                 navController.navigate(Route.LOGIN) {
                     popUpTo(0) { inclusive = true }
@@ -241,7 +287,11 @@ fun App(
         // keyboard and it covered fields near the bottom (estimate / invoice / job notes). Pad every
         // screen by the keyboard here, once; a focused field then scrolls up above the keyboard.
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().imePadding()) {
-        NavHost(
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+        // The company's logo and name at the top of every signed-in screen.
+        place?.takeIf { signedInScreen }?.let { CompanyBar(it) { companyVm.clearError(); picking = true } }
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f).then(if (signedInScreen) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+        if (sessionRead) NavHost(
             navController    = navController,
             startDestination = if (loggedIn) Route.DASHBOARD else Route.LOGIN,
             enterTransition  = { slideInHorizontally { it } + fadeIn() },
@@ -252,7 +302,7 @@ fun App(
             // Auth
             composable(Route.LOGIN) {
                 LoginScreen(onSuccess = { navController.navigate(Route.DASHBOARD) { popUpTo(0) } },
-                    onRegister = { navController.navigate(Route.REGISTER) })
+                    onRegister = { navController.navigate(Route.REGISTER) }, fromAlert = link?.companyId != null)
             }
             composable(Route.REGISTER) {
                 RegisterScreen(onSuccess = { navController.navigate(Route.DASHBOARD) { popUpTo(0) } },
@@ -884,7 +934,31 @@ fun App(
                 ProfitSimulatorScreen(onBack = { navController.popBackStack() })
             }
         }
+        }
+        }
         com.ultimatepro.ui.common.SaveToastOverlay(Modifier.align(androidx.compose.ui.Alignment.TopCenter).statusBarsPadding())
+        switchedTo?.takeIf { signedInScreen }?.let { SwitchedLine(it, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp)) }
+        if (changing) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
+        }
+        val here = place
+        if (picking && here != null) CompanyPickerDialog(here, switchBusy, switchError.takeIf { !linkFailed },
+            onPick = { c ->
+                if (c.id == here.companyId) picking = false
+                else if (UnsavedWork.present) askSwitch = c
+                else { linkFailed = false; switchTo(c) }
+            }, onDismiss = { picking = false })
+        askSwitch?.let { c -> UnsavedDialog("You have changes that are not saved. Switching to ${c.name} loses them.", "Switch", onStay = { askSwitch = null; picking = false }) {
+            askSwitch = null; linkFailed = false; switchTo(c)
+        } }
+        askOpen?.let { l -> UnsavedDialog("You have changes that are not saved. Opening this alert loses them.", "Open it", onStay = { askOpen = null }) {
+            askOpen = null; UnsavedWork.clearAll(); openLink(l)
+        } }
+        // An alert of a company this person is not in any more (or somebody else is signed in now).
+        if (linkFailed && switchError != null) AlertDialog(
+            onDismissRequest = { linkFailed = false; companyVm.clearError() },
+            text = { Text(switchError.orEmpty()) },
+            confirmButton = { com.ultimatepro.ui.common.AppButton(onClick = { linkFailed = false; companyVm.clearError() }, label = "OK") })
         }
     }
 }
