@@ -41,6 +41,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2451,24 +2453,25 @@ fun JobDetailScreen(
             // Bottom action row
             if (job.status !in listOf("deleted", "cancelled", "completed")) {
                 item { Column {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppButton(
                             onClick = { jobInvoice?.let { onViewInvoice(it.id) } },
-                            label = "Send Receipt",
-                            modifier = Modifier.weight(1f),
-                            enabled = jobInvoice != null
+                            label = "Send",   // David 2026-12-24: the receipt with a $ says what is sent
+                            leadingIcon = com.ultimatepro.ui.common.ReceiptDollarIcon,
+                            modifier = Modifier.weight(0.95f).fillMaxHeight().semantics { contentDescription = "Send receipt" },
+                            enabled = jobInvoice != null, tight = true
                         )
                         AppButton(
                             onClick = { showCancelJob = true },   // David's 102: asks why first
                             label = "Cancel Job",
-                            modifier = Modifier.weight(1f),
-                            labelColor = AppColors.Red
+                            modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                            labelColor = AppColors.Red, tight = true, wrap = true
                         )
                         AppButton(
                             onClick = onComplete,
                             label = "Completed",
-                            modifier = Modifier.weight(1f),
-                            labelColor = AppColors.Green
+                            modifier = Modifier.weight(1.1f).fillMaxHeight(),
+                            labelColor = AppColors.Green, tight = true
                         )
                     }
                     // David 2026-12-19: no separate Close by hand button; Charge Payment opens Manual closing.

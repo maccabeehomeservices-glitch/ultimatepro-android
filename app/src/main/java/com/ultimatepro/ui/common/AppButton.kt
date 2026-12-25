@@ -66,6 +66,7 @@ fun AppButton(
     leadingPainter: Painter? = null,
     fillMaxWidth: Boolean = false,
     wrap: Boolean = false,                    // long labels (company names, large text) take more lines
+    tight: Boolean = false,                   // three buttons in a row: less side padding, so labels are not cut
 ) {
     // David 2026-12-11 (his 73): every button has the frame, so the ghost style now draws the same
     // pearl frame and colours as every other button (status label colours still apply).
@@ -110,7 +111,7 @@ fun AppButton(
         }
         .clickable(enabled = active, onClick = onClick)
         .padding(
-            horizontal = if (ghost) 12.dp else 18.dp,
+            horizontal = if (tight) 8.dp else if (ghost) 12.dp else 18.dp,
             vertical = if (ghost) 9.dp else 10.dp
         )
 
@@ -122,15 +123,15 @@ fun AppButton(
         when {
             loading -> {
                 CircularProgressIndicator(color = iconTint, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (tight) 5.dp else 8.dp))
             }
             leadingIcon != null -> {
                 Icon(leadingIcon, null, tint = iconTint, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (tight) 5.dp else 8.dp))
             }
             leadingPainter != null -> {
                 Icon(leadingPainter, null, tint = iconTint, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (tight) 5.dp else 8.dp))
             }
         }
         Text(
