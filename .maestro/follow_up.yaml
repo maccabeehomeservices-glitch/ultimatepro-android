@@ -1,11 +1,11 @@
-# David 2026-12-24: the Follow-up line under Scheduled on Job Details (it replaced Tags), its card, and the
-# Follow-up status in the status list. Adds a date to the first open job and removes it again.
+# David 2026-12-24: the Follow-up line under Scheduled on Job Details (it replaced Tags), its card and
+# Remove. Needs JOB_NUMBER: an open staging E2E job scheduled today.
 appId: com.ultimatepro.staging
 ---
 - runFlow: login.yaml
 - tapOn:
     text: "Jobs"
-- tapOn: "(DEMO-J|JOB)-.*"
+- tapOn: ".*${JOB_NUMBER}.*"
 - scrollUntilVisible:
     element:
       text: "Follow-up"
