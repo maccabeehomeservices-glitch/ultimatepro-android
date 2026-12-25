@@ -1274,23 +1274,32 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                         AppButton(onClick = onRestore, label = "Restore", ghost = true, labelColor = Color(0xFFD97706))
                     }
                 } else {
+                    // Large phone text: "Created Dec 25" does not fit beside the status and tech, so it gets its own line.
+                    val createdAlone = job.scheduled_start.isNullOrBlank() && job.created_at != null &&
+                        androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+                    if (createdAlone) Text(
+                        "Created ${formatJobInstant(job.created_at, job.effective_timezone, "MMM d")}",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CalendarMonth, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(4.dp))
+                        if (!createdAlone) Icon(Icons.Default.CalendarMonth, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!createdAlone) Spacer(Modifier.width(4.dp))
                         // TZ display fix: render the list time in the job's zone (same helper as
                         // Calendar + Job Detail), not the old SimpleDateFormat device-local path.
-                        val schedText = if (job.scheduled_start.isNullOrBlank()) "Unscheduled"
+                        // David 2026-12-25: with no scheduled date the card shows the day the job was made
+                        // (the status is already on the right).
+                        val schedText = if (job.scheduled_start.isNullOrBlank())
+                            job.created_at?.let { "Created " + formatJobInstant(it, job.effective_timezone, "MMM d") } ?: "Unscheduled"
                             else job.scheduled_end?.takeIf { it != job.scheduled_start }?.let { end ->  // P2.19 window
                                 "${formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d · h:mm a")} – ${formatJobInstant(end, job.effective_timezone, "h:mm a zzz")}"
                             } ?: formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d · h:mm a zzz")
                         // David 2026-12-23 (larger phone text): the date took all the room first and the
                         // status was left a sliver, so "Unscheduled" broke letter by letter. Now the status
                         // and tech keep their one line and the date fits the space that is left.
-                        com.ultimatepro.ui.common.FitText(
+                        if (createdAlone) Spacer(Modifier.weight(1f)) else com.ultimatepro.ui.common.FitText(
                             schedText,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (schedText == "Unscheduled")
+                            color = if (job.scheduled_start.isNullOrBlank())
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurface,
                         )
@@ -1936,7 +1945,11 @@ fun JobDetailScreen(
                             }
                         }
                         else Spacer(Modifier.width(1.dp))
-                        if (job.scheduled_start == null) Text("Not scheduled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (job.scheduled_start == null) Column(horizontalAlignment = Alignment.End) {
+                            Text("Not scheduled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // David 2026-12-25: "The creation date still shows on the job".
+                            job.created_at?.let { Text("Created ${formatJobInstant(it, job.effective_timezone, "MMM d, yyyy")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                         else Column(horizontalAlignment = Alignment.End) {
                             Text(formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d, yyyy"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             // P2.19: arrival window when a distinct end exists.

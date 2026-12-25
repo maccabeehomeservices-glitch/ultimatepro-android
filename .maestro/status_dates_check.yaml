@@ -1,0 +1,14 @@
+# Move the job (MOVE), then it must be under the chip IN and not under the chip OUT.
+appId: com.ultimatepro.staging
+---
+- runScript: status_dates.js
+- tapOn: "${IN}"
+- waitForAnimationToEnd
+- tapOn: "${OUT}"
+- extendedWaitUntil:
+    visible: "No jobs found"
+    timeout: 20000
+- tapOn: "${IN}"
+- extendedWaitUntil:
+    visible: ".*JOB-00001.*"
+    timeout: 20000

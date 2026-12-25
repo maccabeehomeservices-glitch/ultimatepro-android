@@ -1,0 +1,80 @@
+# David 2026-12-25: every status change moves where a job sits in the Jobs list; moved to Unscheduled, its
+# scheduled date is erased and the creation date shows. Needs JOB_EMAIL, JOB_PASSWORD, JOB_ID (a job made
+# today, never closed before (closing again keeps the first close date), the only one of its TEST company)
+# and YESTERDAY (YYYY-MM-DD).
+appId: com.ultimatepro.staging
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- extendedWaitUntil:
+    visible: "Sign In"
+    timeout: 90000
+- tapOn: "Email"
+- inputText: "${JOB_EMAIL}"
+- tapOn: "Password"
+- inputText: "${JOB_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    text: "Sign In"
+    index: 1
+- extendedWaitUntil:
+    visible: "Jobs Today"
+    timeout: 120000
+- tapOn:
+    text: "Jobs"
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: date, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: en_route, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: in_progress, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: holding, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: follow_up, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: cancelled, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: completed, IN: Today, OUT: Yesterday }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: close_date, IN: Yesterday, OUT: Today }
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
+# Unscheduled: under its creation day, with "Created" instead of the erased date; also under All.
+- runFlow:
+    file: status_dates_check.yaml
+    env: { MOVE: unscheduled, IN: Today, OUT: Yesterday }
+- assertVisible: "Created [A-Z][a-z]{2} [0-9]+"
+- swipe: { start: "80%, 21%", end: "5%, 21%" }
+- swipe: { start: "80%, 21%", end: "5%, 21%" }
+- swipe: { start: "80%, 21%", end: "5%, 21%" }
+- tapOn: "All"
+- extendedWaitUntil:
+    visible: "Created [A-Z][a-z]{2} [0-9]+"
+    timeout: 20000
