@@ -934,30 +934,6 @@ private fun sortFor(dateRange: String, customTo: String?): String = when (dateRa
     else -> "upcoming"
 }
 
-/** Humanize an ISO datetime: null → "Unscheduled", today → "Today, 2:00 PM", etc. */
-@SuppressLint("SimpleDateFormat")
-private fun humanizeScheduled(iso: String?): String {
-    if (iso.isNullOrBlank()) return "Unscheduled"
-    val date = try { java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX").parse(iso) }
-        catch (_: Exception) { try { java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss").parse(iso) } catch (_: Exception) { null } }
-        ?: return "Unscheduled"
-    val tdy = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }
-    val schedDay = Calendar.getInstance().apply {
-        time = date
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }
-    val daysDiff = ((schedDay.timeInMillis - tdy.timeInMillis) / (1000L * 60 * 60 * 24)).toInt()
-    val timeFmt = java.text.SimpleDateFormat("h:mm a").format(date)
-    return when {
-        daysDiff == 0 -> "Today, $timeFmt"
-        daysDiff == 1 -> "Tomorrow, $timeFmt"
-        daysDiff in -6..6 -> "${java.text.SimpleDateFormat("EEE, MMM d").format(date)} · $timeFmt"
-        else -> "${java.text.SimpleDateFormat("MMM d, yyyy").format(date)} · $timeFmt"
-    }
-}
-
 // ── Job List ───────────────────────────────────────────────────────────────
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1275,7 +1251,11 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                     }
                 } else {
                     // Large phone text: "Created Dec 25" does not fit beside the status and tech, so it gets its own line.
-                    val createdAlone = job.scheduled_start.isNullOrBlank() && job.created_at != null &&
+                    // The card prints the day the job sits on, so the two never disagree (David 2026-12-25): its
+                    // appointment while that is the same day, else the day of its status ("Dec 25", next to Completed).
+                    fun dayOf(iso: String?) = formatJobInstant(iso, job.effective_timezone, "yyyy-MM-dd")
+                    val movedOn = job.activity_date?.takeIf { job.status !in listOf("unscheduled", "scheduled") && dayOf(it) != dayOf(job.scheduled_start) }
+                    val createdAlone = movedOn == null && job.scheduled_start.isNullOrBlank() && job.created_at != null &&
                         androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
                     if (createdAlone) Text(
                         "Created ${formatJobInstant(job.created_at, job.effective_timezone, "MMM d")}",
@@ -1287,7 +1267,8 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                         // Calendar + Job Detail), not the old SimpleDateFormat device-local path.
                         // David 2026-12-25: with no scheduled date the card shows the day the job was made
                         // (the status is already on the right).
-                        val schedText = if (job.scheduled_start.isNullOrBlank())
+                        val schedText = if (movedOn != null) formatJobInstant(movedOn, job.effective_timezone, "MMM d")
+                            else if (job.scheduled_start.isNullOrBlank())
                             job.created_at?.let { "Created " + formatJobInstant(it, job.effective_timezone, "MMM d") } ?: "Unscheduled"
                             else job.scheduled_end?.takeIf { it != job.scheduled_start }?.let { end ->  // P2.19 window
                                 "${formatJobInstant(job.scheduled_start, job.effective_timezone, "MMM d · h:mm a")} – ${formatJobInstant(end, job.effective_timezone, "h:mm a zzz")}"
@@ -1299,7 +1280,7 @@ private fun JobListCard(job: Job, onClick: () -> Unit, onRestore: () -> Unit, my
                             schedText,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (job.scheduled_start.isNullOrBlank())
+                            color = if (movedOn == null && job.scheduled_start.isNullOrBlank())
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurface,
                         )

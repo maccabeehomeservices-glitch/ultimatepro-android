@@ -54,6 +54,8 @@ appId: com.ultimatepro.staging
 - runFlow:
     file: status_dates_check.yaml
     env: { MOVE: cancelled, IN: Today, OUT: Yesterday }
+# The card prints the day it sits on (today), not its appointment (yesterday, 10 AM to 12 PM).
+- assertNotVisible: ".*10:00 AM.*"
 - runFlow:
     file: status_dates_check.yaml
     env: { MOVE: scheduled, IN: Yesterday, OUT: Today }
